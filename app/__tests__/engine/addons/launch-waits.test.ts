@@ -6,13 +6,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
-const h = vi.hoisted(() => ({ env: null as unknown, live: false, stage: "ready", priceSlot: null as bigint | null, byData: new Map<string, unknown>() }));
+const h = vi.hoisted(() => ({ env: null as unknown, live: false, stage: "ready", priceSlot: null as bigint | null, atLive: null as (() => void) | null, byData: new Map<string, unknown>() }));
 vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getConfig: () => ({ network: "devnet", rpcUrl: "https://api.devnet.solana.com" }), getNetwork: () => "devnet" }));
 vi.mock("@percolator/lean", async (o) => { const m = await o<{ companions: Record<string, object> }>(), of = (b: Uint8Array) => h.byData.get(Buffer.from(b).toString()); return { ...m, parseMarket: of, parseInsPool: of, companions: { ...m.companions, launcher: { ...m.companions.launcher, parseMarketRecord: of }, feedRelay: { ...m.companions.feedRelay, parseRelayCfg: of } } }; });
 vi.mock("@/lib/engine/addons/launcher/token-costs", async (o) => ({ ...(await o<object>()), marketCostsMore: () => false }));
 vi.mock("@/lib/engine/addons/token-launch/plans", async (o) => ({ ...(await o<object>()), tokenLaunchEnv: async () => h.env }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readWalletQuote: async () => 10_000_000_000n, readEnableChain: async () => ({ stage: h.stage }) }));
-vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: (_r: unknown, slot: bigint) => { if (h.live) h.priceSlot ??= slot; return h.live; }, startsTooLow: () => false }));
+vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: (_r: unknown, slot: bigint) => { if (h.live && h.priceSlot === null) { h.priceSlot = slot; h.atLive?.(); } return h.live; }, startsTooLow: () => false }));
 import { MAGIC, MODULE_INS_RECEIPT_SIZE, companions } from "@percolator/lean";
 import { JUST_OPENED, NOT_FINISHED, OPEN_ELSEWHERE, OPEN_UNTOLD, OTHER_TAB, UNCHECKED, UNKNOWN_FIRST, launchTokenFlow } from "@/lib/engine/addons/token-launch/flow";
 import { claimLaunch, keepPending, stoppedOnChain, CLAIM_MS, CLAIM_SETTLE_MS } from "@/lib/engine/addons/token-launch/state";
@@ -22,7 +22,7 @@ const R = 1_000, KEPT_MS = 15_000, k = () => Keypair.generate().publicKey;
 const slotNow = () => Math.floor(Date.now() / 400);
 type Row = { pubkey: PublicKey; account: { data: Buffer; owner: PublicKey } };
 const locks = () => { const held = new Set<string>(); return { request: async (n: string, _o: unknown, f: (l: unknown) => Promise<void>) => { if (held.has(n)) return f(null); held.add(n); try { await f({}); } finally { held.delete(n); } } }; };
-beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("navigator", { locks: locks() }); h.live = false; h.stage = "ready"; h.priceSlot = null; h.byData.clear(); });
+beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("navigator", { locks: locks() }); h.live = false; h.stage = "ready"; h.priceSlot = null; h.atLive = null; h.byData.clear(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 /** the launcher's records of one wallet; `stage` of each: priced and live, or with its market ended */
@@ -143,10 +143,13 @@ describe("the lists of a press's looks", () => {
     expect(await w.launch(() => { w.node.behind = 10; w.recs.add("priced"); })).toBe(JUST_OPENED);
     expect(w.seen.wallet).toBe(0);
   });
-  it("one that does not reach it is asked 40 times, and then the press says that it could not check", async () => {
+  it("one that does not reach it is asked again for 15 s, and then the press says that it could not check", async () => {
     const w = world(); w.recs.add("ended");
     expect(await w.launch(() => { w.node.behind = 100_000; })).toBe(UNCHECKED);
-    expect(scans(w)).toBe(1 + 40);
+    const asked = w.calls.length; await w.run(120 * R);
+    expect(w.calls.length).toBe(asked);
+    expect(scans(w)).toBeGreaterThan(1 + 8);
+    expect(scans(w)).toBeLessThan(1 + 14);
     expect(w.seen.wallet).toBe(0);
     expect(notes(w)).toEqual([]);
   });
@@ -157,11 +160,12 @@ describe("the lists of a press's looks", () => {
   ] as const)
     it(`${what} is given up after 15 s`, async () => {
       const w = world(); w.recs.add("ended"); let from = 0;
-      expect(await w.launch(() => {
+      h.atLive = () => {
         from = Date.now();
         (w.ctx.conn as unknown as { getProgramAccounts: () => Promise<never> }).getProgramAccounts = () => { w.calls.push("scan"); return answer(); };
-      })).toBe(UNCHECKED);
-      expect(w.seen.ended - from).toBeLessThanOrEqual(19 * R); // the price is seen within a few seconds of its being there
+      };
+      expect(await w.launch()).toBe(UNCHECKED);
+      expect(w.seen.ended - from).toBeLessThanOrEqual(19 * R); // from the look that saw the price
       await w.run(120 * R);
       expect(scans(w)).toBe(1 + asks);
       expect(w.seen.wallet).toBe(0);
@@ -175,19 +179,23 @@ describe("the lists of a press's looks", () => {
   });
   it("a market with a price that is not open: the stake in it is asked of the list of that moment", async () => {
     const w = world(); h.stage = "no-risk"; w.stake(k()); const made = w.recs.add("priced");
-    expect(await w.launch(() => { w.stake(made.market); })).toBe(OPEN_ELSEWHERE);
+    h.atLive = () => w.stake(made.market);
+    expect(await w.launch()).toBe(OPEN_ELSEWHERE);
     expect(w.seen.wallet).toBe(0);
   });
   it("a note of an earlier version: after the price its stake is asked of the list of that moment", async () => {
     const w = world(); w.stake(k()); const made = w.recs.add("priced"); w.recs.accounts.delete(made.relay.toBase58());
     keepPending(w.notes, [w.cfg], w.me, { record: made.record.toBase58(), market: made.market.toBase58(), mint: w.mint, symbol: "X", relay: Array.from({ length: 32 }, () => 1), at: Date.now(), until: 1_000_000 });
-    expect(await w.launch(() => { w.stake(made.market); })).toBe(NOT_FINISHED);
+    h.atLive = () => w.stake(made.market);
+    expect(await w.launch()).toBe(NOT_FINISHED);
     expect(w.seen.wallet).toBe(0);
   });
   it("... and when that list cannot be had, the press says that it could not check", async () => {
     const w = world(); w.stake(k()); const made = w.recs.add("priced"); w.recs.accounts.delete(made.relay.toBase58());
     keepPending(w.notes, [w.cfg], w.me, { record: made.record.toBase58(), market: made.market.toBase58(), mint: w.mint, symbol: "X", relay: Array.from({ length: 32 }, () => 1), at: Date.now(), until: 1_000_000 });
-    expect(await w.launch(() => { w.node.behind = 100_000; })).toBe(UNCHECKED);
+    h.atLive = () => { w.node.behind = 100_000; };
+    expect(await w.launch()).toBe(UNCHECKED);
+    expect(w.named).toContain(Number(h.priceSlot)); // it was the look after the price that could not be had
     expect(w.seen.wallet).toBe(0);
   });
   it("a list that is refused once because the node is busy is asked again", async () => {
@@ -216,7 +224,8 @@ describe("the claim of a press, by its note", () => {
   for (const [what, then] of [["holds it", undefined], ["has let it go again", (free: () => void) => free()]] as const)
     it(`a press whose claim another tab took over, and ${what}, stops before the wallet`, async () => {
       const w = world(); w.slowPlans(CLAIM_MS + 8 * R);
-      expect(await w.launch(otherTab(w, then), 400 * R)).toBe(OTHER_TAB);
+      h.atLive = otherTab(w, then);
+      expect(await w.launch(undefined, 400 * R)).toBe(OTHER_TAB);
       expect(w.seen.wallet).toBe(0);
       expect(notes(w)).toEqual([]);
     });
