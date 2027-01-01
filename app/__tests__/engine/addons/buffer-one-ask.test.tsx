@@ -72,6 +72,10 @@ it.each(WAYS.flatMap((w) => MARKETS.map(([what, grow, lose]) => [w.name, what, w
   const next = busy(w, grow, lose); show(w);
   expect(await presses(w, next)).toBe(2);
 });
+it.each(WAYS)("$name: fees that grow past the limit between every two presses are asked about each time: from 2 cents by 20 cents, out at the 12th press", async (w) => {
+  let fees = 2n * CENT; h.stakes = [stake(w, 100n * U)]; waits(fees); show(w);
+  expect(await presses(w, () => { fees += 20n * CENT; waits(fees); })).toBe(12);
+}, 30_000);
 it.each([[500n * U, 9n], [5n * U, 9n]] as const)("take: fees of %s grow by %s%% between presses: out at the second press", async (first, percent) => {
   const w = WAYS[1]!; let fees = first; h.stakes = [stake(w, 100n * U)]; waits(fees); show(w);
   expect(await presses(w, () => { fees += (fees * percent) / 100n; waits(fees); })).toBe(2);
