@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
 import { isValidReferralCodeShape } from "@/lib/waitlist/referralCode";
-import { SOURCE_PENDING } from "@/lib/waitlist/mainnet-list";
+import { WITHOUT_PENDING } from "@/lib/waitlist/mainnet-list";
 
 export const runtime = "nodejs";
 // Short cache — users will be refreshing this after sharing to watch
@@ -41,7 +41,7 @@ export async function GET(req: Request) {
       .select("id", { count: "exact", head: true })
       .eq("referred_by_code", code)
       // An address that nobody confirmed does not count yet.
-      .or(`source.is.null,source.neq.${SOURCE_PENDING}`);
+      .or(WITHOUT_PENDING);
     if (error) {
       console.error("[my-referrals] query error", error);
       return NextResponse.json({ count: 0, reason: "query" });

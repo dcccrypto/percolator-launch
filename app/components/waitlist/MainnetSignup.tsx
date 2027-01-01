@@ -145,8 +145,8 @@ export function MainnetSignup() {
           <p className="font-semibold text-[var(--text)]">You&apos;re on the list.</p>
           <p className="mt-1">
             {state === "done"
-              ? "New here? One step left: press the button in the mail we're sending you. Without it we won't write to you again. It may be in spam. Signed up before? Nothing more to do."
-              : "New here? We still have to confirm your address by mail, and can't send it right now. Enter it here again tomorrow. Signed up before? Nothing more to do."}
+              ? "If this address is new, we mail it once, with a button to press. Until you press it we can't write to you about mainnet. No mail? Look in spam, or write to contact@percolator.trade. Pressed it already, or signed up before 2027? Nothing more to do."
+              : "If this address is new, we still have to confirm it by mail, and can't send that right now. Enter it here again tomorrow. Confirmed it already, or signed up before 2027? Nothing more to do."}
           </p>
         </div>
       ) : (
@@ -155,10 +155,10 @@ export function MainnetSignup() {
             <label htmlFor="mainnet-email" className="sr-only">
               Email
             </label>
-            {/* 16px on phones: iOS zooms the page into smaller fields. */}
+            {/* 16px on phones: iOS zooms the page into smaller fields. No name: a press
+                before the script has loaded must not put the address into the URL. */}
             <input
               id="mainnet-email"
-              name="email"
               type="email"
               inputMode="email"
               autoComplete="email"

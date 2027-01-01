@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
 import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
+import { ONLY_EARLIER } from "@/lib/waitlist/mainnet-list";
 import { requireAdminSession } from "@/lib/admin-session";
 import { renderReferralCodeEmail } from "@/lib/waitlist/email-template";
 
@@ -38,7 +39,8 @@ export async function GET(req: Request) {
       .select("id", { count: "exact", head: true })
       .not("email", "is", null)
       .not("referral_code", "is", null)
-      .is("referral_code_emailed_at", null);
+      .is("referral_code_emailed_at", null)
+      .or(ONLY_EARLIER);
     if (error) {
       console.error("[backfill-emails GET] count error", error);
       return NextResponse.json({ pending: 0 });
@@ -86,6 +88,7 @@ export async function POST(req: Request) {
       .not("email", "is", null)
       .not("referral_code", "is", null)
       .is("referral_code_emailed_at", null)
+      .or(ONLY_EARLIER)
       .limit(BATCH_SIZE);
 
     if (error) {
@@ -135,7 +138,8 @@ export async function POST(req: Request) {
       .select("id", { count: "exact", head: true })
       .not("email", "is", null)
       .not("referral_code", "is", null)
-      .is("referral_code_emailed_at", null);
+      .is("referral_code_emailed_at", null)
+      .or(ONLY_EARLIER);
 
     return NextResponse.json({
       processed: rows.length,

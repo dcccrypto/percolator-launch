@@ -346,7 +346,8 @@ function WelcomeBackPanel({
           </div>
         ) : null}
         <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-          We&apos;ll tell you when mainnet opens. There is nothing more to do.
+          Signed up with an email? There is nothing more to do. With a wallet only? Leave an email too, under
+          &quot;Get told when mainnet opens&quot;: that is how we can reach you.
         </p>
       </div>
       {referralCode && <ReferralCard code={referralCode} shareUrl={shareUrl} />}

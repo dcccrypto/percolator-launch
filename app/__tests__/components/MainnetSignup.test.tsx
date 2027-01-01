@@ -51,6 +51,8 @@ describe("MainnetSignup", () => {
     expect(container.textContent).toMatch(/No date yet; an external audit comes first/);
     expect(container.textContent).not.toMatch(/Q[1-4]|202\d|soon|token|airdrop|reward|priority|early access|code/i);
     expect(gate.mounts).toBe(0);
+    // A plain browser submit carries named fields only.
+    expect([...new FormData(container.querySelector("form")!).keys()]).toEqual([]);
   });
 
   it("wrong address: says so and asks nobody", async () => {
@@ -78,7 +80,7 @@ describe("MainnetSignup", () => {
     await enter("a@example.com");
     await human();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "You're on the list.New here? One step left: press the button in the mail we're sending you. Without it we won't write to you again. It may be in spam. Signed up before? Nothing more to do.",
+      "You're on the list.If this address is new, we mail it once, with a button to press. Until you press it we can't write to you about mainnet. No mail? Look in spam, or write to contact@percolator.trade. Pressed it already, or signed up before 2027? Nothing more to do.",
     );
   });
 
@@ -87,7 +89,7 @@ describe("MainnetSignup", () => {
     answer(200, { ok: true, mail: "later" });
     await enter("a@example.com");
     await human();
-    expect(screen.getByRole("status")).toHaveTextContent(/can't send it right now\. Enter it here again tomorrow/);
+    expect(screen.getByRole("status")).toHaveTextContent(/can't send that right now\. Enter it here again tomorrow/);
   });
 
   it.each([

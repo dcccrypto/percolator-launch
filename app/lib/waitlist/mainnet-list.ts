@@ -15,6 +15,11 @@
 export const SOURCE_PENDING = "mainnet-2027";
 export const SOURCE_CONFIRMED = "mainnet-2027-confirmed";
 
+/** PostgREST filter: everybody but the addresses nobody confirmed. */
+export const WITHOUT_PENDING = `source.is.null,source.neq.${SOURCE_PENDING}`;
+/** PostgREST filter: only the people who signed up before the mainnet list. */
+export const ONLY_EARLIER = `source.is.null,source.not.in.(${SOURCE_PENDING},${SOURCE_CONFIRMED})`;
+
 /** The characters the HTML standard allows in an email field, so an address has one spelling. */
 const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
@@ -41,6 +46,6 @@ export const isRowId = (s: unknown): s is string => typeof s === "string" && UUI
 /**
  * The link in the mail. The row id is random (122 bits) and is shown nowhere else,
  * so holding it proves the mail arrived. It sits behind "#", which browsers do not
- * send to servers, so it does not end up in access logs or analytics.
+ * send to servers.
  */
 export const confirmUrl = (rowId: string) => `https://percolator.trade/waitlist/confirm#${rowId}`;

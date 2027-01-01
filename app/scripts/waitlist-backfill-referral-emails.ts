@@ -23,6 +23,7 @@
 
 import { Resend } from "resend";
 import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
+import { ONLY_EARLIER } from "@/lib/waitlist/mainnet-list";
 
 const FROM = "Percolator <waitlist@percolator.trade>";
 const BATCH_SIZE = 100;
@@ -58,6 +59,7 @@ async function main() {
       .not("email", "is", null)
       .not("referral_code", "is", null)
       .is("referral_code_emailed_at", null)
+      .or(ONLY_EARLIER)
       .limit(BATCH_SIZE);
     if (error) {
       console.error("[backfill] select failed", error);

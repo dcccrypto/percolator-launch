@@ -296,7 +296,7 @@ export function renderConfirmEmail(link: string): { html: string; text: string; 
   const when =
     "There is no date for mainnet yet; an external audit comes first. Devnet is open now, with test money, at devnet.percolator.trade.";
   const notYou =
-    "Not you? Then do nothing. We don't write again to an address that nobody confirmed.";
+    "Not you? Then do nothing. We won't write about mainnet to an address that nobody confirmed.";
   const cta = { label: "Yes, this is my address", href: link };
 
   const html = renderEmail({
