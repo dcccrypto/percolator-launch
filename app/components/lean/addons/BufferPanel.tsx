@@ -25,7 +25,7 @@ import { Button, ButtonLink, Card, Field, MarketLabel, StatTile } from "@/compon
 import { moneyToast } from "./money-toast";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { STAKE_SAYS } from "@/lib/engine/addons/views/stake";
-import { MAY_STAY, STAYS_HELP, askedTooMuch, heldInLock, heldUntil, keptOf, staysLine, type Own } from "@/lib/engine/addons/views/opening-stake";
+import { MAY_STAY, staysHelp, askedTooMuch, heldInLock, heldUntil, keptOf, staysLine, type Own } from "@/lib/engine/addons/views/opening-stake";
 import { keptAtPress, mayTake, useStakeRule } from "./useStakeRule";
 
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
@@ -164,7 +164,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
             return (
               <div key={k} data-testid="buffer-row" data-state={st.at} className={wrap}>
                 <div className={row ? "sm:min-w-52" : "contents"}><StatTile label={mineLabel} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(stakeNow(s))}
-                  help={stays > 0n && !rule.why ? `${STAYS_HELP}${shut ? "" : ` What is above it can be withdrawn, ${bufferWait(s)} after you ask.`}` : st.at === "in" && !shut ? `The insurance fund pays first when a trader owes more than they have; if losses use it up, the market closes. You can withdraw ${bufferWait(s)} after you ask.` : "The insurance fund pays first when a trader owes more than they have."}
+                  help={stays > 0n && !rule.why ? `${staysHelp(!!rule.notice)}${shut ? "" : ` What is above it can be withdrawn, ${bufferWait(s)} after you ask.`}` : st.at === "in" && !shut ? `The insurance fund pays first when a trader owes more than they have; if losses use it up, the market closes. You can withdraw ${bufferWait(s)} after you ask.` : "The insurance fund pays first when a trader owes more than they have."}
                   sub={said ? <span data-testid="buffer-stays" className={st.at === "in" ? undefined : "text-ink"}>{said}</span> : st.at === "in" ? `Withdraw takes ${bufferWait(s)}` : <span className="text-ink">{asked && asked.stays >= 10_000n ? `You asked for ${usd(asked.pays)}, the other ${usd(asked.stays)} stays in. ` : ""}{st.at === "waiting" ? `You can withdraw in about ${st.left}. Until then it still pays losses.` : "Ready. Until you withdraw it still pays losses."}</span>} /></div>
                 <div className={`flex flex-wrap gap-2 ${row ? "sm:min-w-42 sm:justify-end" : ""}`}>
                   {st.at === "in" && !s.pool.closed && <Button data-testid="buffer-deposit" aria-expanded={what === "in"} disabled={off} onClick={() => setOpen(what === "in" ? null : { k, what: "in" })}>Deposit</Button>}
