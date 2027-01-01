@@ -2,7 +2,7 @@
 /** The ways out of a loss buffer since program update 1, with the chain's answers made by hand: no limit in a resolved market, the waiting fees paid out in front, and what the panel offers meanwhile. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { SWRConfig } from "swr";
+import { SWRConfig, mutate as forget } from "swr";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
@@ -27,8 +27,9 @@ const stake = (o: { cash?: bigint; unlock?: bigint; most?: bigint } = {}): Stake
   return { address: key(), receipt: { shares }, pool: { address: key(), market, marketId: 1n, withdrawDelaySlots: 150n, cooldownSlots: 0n, slot: 1_000n, cash, money: cash, pool: { totalShares: shares, dex }, closed: cash ? null : "the pool has lost everything" }, worth: cash, cooldownUntil: 0n, request: o.unlock === undefined ? null : { shares, most: (o.most ?? 100n) * U, unlockSlot: o.unlock } } as never;
 };
 const at = { receipt: key(), owner: wallet };
-const show = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
-beforeEach(() => { h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; h.refuse = 0; h.no = "custom program error: 0x38d"; h.asks = false; h.records = ""; }); afterEach(() => { cleanup(); vi.useRealTimers(); });
+// the panel reads again 1.5 s after a press, also when its row is over by then: a cache of one row's own is gone by that time, so the rows share SWR's and empty it
+const show = () => render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
+beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; h.refuse = 0; h.no = "custom program error: 0x38d"; h.asks = false; h.records = ""; }); afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("a resolved market: the take is for the shares' full part, not the request's limit", async () => {
   h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = { resolved: true, fees: 0n, toBuffer: 0n };
