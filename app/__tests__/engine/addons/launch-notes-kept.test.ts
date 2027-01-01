@@ -1,10 +1,11 @@
 // @vitest-environment node
 /** The notes of launches in this browser: each has the only keys of its launch, so a new launch pushes none out, and an answer that does not show a market yet takes none away. */
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ read: {} as Record<string, unknown> }));
 vi.mock("@/lib/engine/addons/token-launch/state", async (o) => ({ ...(await o<object>()), readTokenLaunch: async (_c: unknown, _w: unknown, record: PublicKey) => h.read[record.toBase58()] ?? { stage: "market", buffered: true } }));
 vi.mock("@/lib/engine/addons/launcher/reads", async (o) => ({ ...(await o<object>()), ourCfgs: async (c: { dep: { launcher: { cfg: PublicKey; older: PublicKey[] } } }) => [c.dep.launcher.cfg, ...c.dep.launcher.older] }));
+import { browserLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { unfinishedHere } from "@/lib/engine/addons/token-launch/flow";
 import { MISSING_MS, keepPending, pendingLaunches, type PendingLaunch } from "@/lib/engine/addons/token-launch/state";
 
@@ -33,4 +34,14 @@ it("with the clock set back meanwhile the wait begins again", async () => {
 });
 it("a market that the answer shows as ended, with nothing of the creator's in it, takes its note along at once; with the stake in it the note stays", async () => {
   const p = note("A"), q = note("B"); keepPending(store, cfg, me, p); keepPending(store, cfg, me, q); stands(p, { stage: "closed", buffered: false }); stands(q, { stage: "closed", buffered: true, missing: true }); await look(); clock += 2 * MISSING_MS; await look(); expect(kept()).toEqual(["B"]);
+});
+it("a good answer on a page that only lists ends the wait too; that page writes nothing else, and drops nothing", async () => {
+  const p = note("A"), q = note("B"); keepPending(store, cfg, me, q); keepPending(store, cfg, me, p); const was = [...m], list = () => unfinishedHere({ ctx, store, creator: me, now: () => clock }, true); stands(p, GONE); await list(); expect([...m]).toEqual(was);
+  await look(); stands(p, { stage: "market", buffered: true }); await list(); expect(pendingLaunches(store, cfg, me)).toEqual([p, q]); stands(p, GONE); clock += MISSING_MS; await look(); expect(kept()).toEqual(["A", "B"]);
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+it("a browser whose storage is full: this page still has the note of its new launch, and writes it once there is room", () => {
+  let full = false; const disk = new Map<string, string>(); vi.stubGlobal("window", { localStorage: { getItem: (x: string) => disk.get(x) ?? null, setItem: (x: string, v: string) => { if (full) throw new Error("QuotaExceededError"); disk.set(x, v); }, removeItem: (x: string) => void disk.delete(x) } });
+  const s = browserLaunchStore(), names = (x: typeof s) => pendingLaunches(x, cfg, me).map((p) => p.symbol); keepPending(s, cfg, me, note("A")); full = true; keepPending(s, cfg, me, note("B")); expect(names(s)).toEqual(["B", "A"]);
+  full = false; keepPending(s, cfg, me, note("C")); expect(names(s)).toEqual(["C", "B", "A"]); expect(names(browserLaunchStore())).toEqual(["C", "B", "A"]);
 });

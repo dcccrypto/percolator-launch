@@ -1,49 +1,72 @@
 /**
- * A stake on its way from the insurance fund to the wallet. The page reads the two places apart, so for some seconds the money can be read in both of them or in neither. What a press took out
- * is written down here, and the portfolio's sum counts it in one place: with the stakes until the wallet shows it, in the wallet from then on. Where neither can be told, it is left out and said.
- * In this page's memory only: after a reload the chain answers for both.
+ * A stake on its way from the insurance fund to the wallet. The page reads the two places apart, so for some seconds the money can be read in both of them or in neither. From the approval of a
+ * withdrawal on, until the two reads agree again, the portfolio's sum goes by one read of both: the wallet's account and the stakes' receipts in one answer, of one moment of the chain. Whether the
+ * withdrawal has landed, was pressed twice, or other money came in beside it: in one moment each dollar is in one place. Without that read the money is left out of the sum and named.
+ * In this page's memory only: after a reload the two reads are both new.
  */
+import { AccountLayout, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { PublicKey } from "@solana/web3.js";
+import { parseModuleInsReceipt } from "@percolator/lean";
+import type { AddonsContext } from "./context";
 import { stakeNow, type StakeView } from "./buffer";
 
-/** an answer that was asked for this long after a transaction was confirmed is taken to have seen it: the app's RPC repeats an answer for a second, and a node can be some slots behind */
-export const SEEN_MS = 10_000;
-/** how long a press without a clear answer can still land: about a minute of blocks, and the time until that answer came */
-export const MAY_LAND_MS = 150_000;
+/** how long a press without a clear answer can still land: about a minute of blocks, and the time until that answer came; and some seconds for a node that is behind */
+export const MAY_LAND_MS = 160_000;
+/** the two reads are not trusted before they were asked for this long after the approval: a node that is behind can still answer from before it, also after a good answer */
+export const QUIET_MS = 20_000;
+/** one answer holds this many accounts; the first is the wallet's */
+const MOST = 100;
 
-interface Leaving { owner: string; receipt: string; shares: bigint; pays: bigint; /** all of the stake, not a part */ all: boolean; /** what the wallet showed when it was approved; null = not known */ before: bigint | null; sentAt: number; doneAt?: number; /** the wallet has shown it */ arrived?: true }
-const leaving = new Set<Leaving>();
-export interface Takes { /** the chain has confirmed it */ done: () => void; /** it did not go through; `unclear`: it still may */ failed: (unclear: boolean) => void }
+export interface Leaving { owner: string; receipt: string; stake: StakeView; pays: bigint; sentAt: number }
+let leaving: readonly Leaving[] = []; const told = new Set<() => void>();
+const change = (next: readonly Leaving[]) => { leaving = next; told.forEach((f) => f()); };
+/** for useSyncExternalStore */
+export const leavingNow = (): readonly Leaving[] => leaving;
+export const onLeaving = (f: () => void): (() => void) => { told.add(f); return () => void told.delete(f); };
 
-/** a withdrawal of `pays` from this stake was approved. `before`: the wallet's balance as the page shows it at that moment */
-export function stakeLeaves(s: StakeView, owner: string, pays: bigint, before: bigint | null | undefined): Takes {
-  const t: Leaving = { owner, receipt: s.address.toBase58(), shares: s.receipt.shares, pays, all: !s.request || s.request.shares >= s.receipt.shares, before: before ?? null, sentAt: Date.now() };
-  leaving.add(t);
-  return { done: () => { t.doneAt = Date.now(); }, failed: (unclear) => { if (!unclear) leaving.delete(t); } };
+/** a withdrawal of `pays` from this stake was approved. The answer is for a press that certainly did not go through */
+export function stakeLeaves(stake: StakeView, owner: string, pays: bigint): () => void {
+  const t: Leaving = { owner, receipt: stake.address.toBase58(), stake, pays, sentAt: Date.now() }; change([...leaving, t]);
+  return () => change(leaving.filter((x) => x !== t));
 }
 
 /** `at`: when the read began; null = not known */
 export interface ReadAt<T> { value: T; at: number | null }
-const plus = (v: bigint): bigint => (v > 0n ? v : 0n), least = (v: bigint): bigint => v - v / 100n;
+/** the wallet and the shares of each receipt (0 = it is closed), at one moment. `of`: the receipts that were asked for */
+export interface Together { at: number; of: string; wallet: bigint; shares: ReadonlyMap<string, bigint> }
+
+/** the receipts to ask for: those that money leaves, and the others of the wallet beside them */
+export const receiptsOf = (open: readonly Leaving[], rows: readonly StakeView[]): string[] => [...new Set([...open.map((t) => t.receipt), ...rows.map((s) => s.address.toBase58())])].slice(0, MOST - 1);
+export async function readTogether(ctx: Pick<AddonsContext, "conn" | "lean">, owner: PublicKey, receipts: readonly string[]): Promise<Together> {
+  const at = Date.now(), { quoteMint, programs } = ctx.lean.deployment, [purse, ...held] = await ctx.conn.getMultipleAccountsInfo([getAssociatedTokenAddressSync(quoteMint, owner, true), ...receipts.map((r) => new PublicKey(r))], "confirmed");
+  const shares = receipts.map((r, i) => { const a = held[i]; return [r, a?.owner.equals(programs.insuranceModule) ? parseModuleInsReceipt(Buffer.from(a.data)).shares : 0n] as const; });
+  return { at, of: receipts.join(), wallet: purse ? AccountLayout.decode(Buffer.from(purse.data)).amount : 0n, shares: new Map(shares) };
+}
+
+const plus = (v: bigint): bigint => (v > 0n ? v : 0n);
+/** what a stake that was read as `s` is worth with this many shares */
+const worthOf = (s: StakeView, shares: bigint): bigint => (shares === s.receipt.shares ? plus(stakeNow(s)) : s.receipt.shares > 0n ? plus((s.worth * shares) / s.receipt.shares) : 0n);
 /**
- * What the stakes add to a sum that has the wallet in it. `sum`: what is known. `unsure`: money that may be in the wallet's figure already or not, and is not in `sum`. `coming`: what of `sum` has left
- * the fund and is not in the wallet's figure yet
+ * The wallet and the stakes, to be added up. `together`: the read of both, where there is one. `unsure`: money on its way that is in neither figure, because it is not known where it is
  */
-export function stakesBeside(owner: string, rows: ReadAt<readonly StakeView[]>, wallet: ReadAt<bigint | null | undefined>): { sum: bigint; unsure: bigint; coming: bigint } {
-  const settled = (t: Leaving) => (t.doneAt ?? t.sentAt + MAY_LAND_MS) + SEEN_MS, past = (at: number | null, t: Leaving) => at !== null && at >= settled(t);
-  const rowOf = (t: Leaving) => rows.value.find((s) => s.address.toBase58() === t.receipt && s.receipt.shares >= t.shares);
-  const mine = [...leaving].filter((t) => t.owner === owner), has = wallet.value ?? null;
-  // both reads are newer than it: they are right by themselves
-  for (const t of mine) if (past(rows.at, t) && past(wallet.at, t)) leaving.delete(t);
-  const open = mine.filter((t) => leaving.has(t)), out = open.filter((t) => !t.arrived), base = out[0]?.before ?? null, all = out.reduce((n, t) => n + least(t.pays), 0n);
-  const still = has !== null && base !== null && has === base && out.every((t) => t.before === base), came = has !== null && base !== null && has >= base + all;
-  for (const t of out) if (came || (past(wallet.at, t) && !(still && rowOf(t)))) t.arrived = true;
-  let sum = 0n, unsure = 0n, coming = 0n;
-  for (const s of rows.value) if (!open.some((t) => rowOf(t) === s)) sum += plus(stakeNow(s));
-  for (const t of open) {
-    const row = rowOf(t), worth = row ? plus(stakeNow(row)) : 0n, rest = row && !t.all ? plus(worth - t.pays) : 0n, part = row ? worth - rest : t.pays;
-    if (t.arrived) sum += row && past(rows.at, t) ? worth : rest;
-    else if (still) { sum += rest + part; if (!row || t.doneAt !== undefined) coming += part; }
-    else { sum += rest; unsure += part; }
+export function purseAndStakes(open: readonly Leaving[], rows: ReadAt<readonly StakeView[]>, wallet: ReadAt<bigint | null | undefined>, together: Together | undefined): { wallet: bigint | null | undefined; stakes: bigint; unsure: bigint } {
+  const sum = (xs: readonly StakeView[]) => xs.reduce((n, s) => n + plus(stakeNow(s)), 0n), from = Math.min(...open.map((t) => t.sentAt));
+  // nothing leaves, or both were read before it did
+  if (!open.length || (rows.at !== null && wallet.at !== null && rows.at < from && wallet.at < from)) return { wallet: wallet.value, stakes: sum(rows.value), unsure: 0n };
+  const rowOf = (receipt: string) => rows.value.find((s) => s.address.toBase58() === receipt), last = new Map(open.map((t) => [t.receipt, t]));
+  if (together && together.at >= from && together.of === receiptsOf(open, rows.value).join()) {
+    const asked = [...together.shares].reduce((n, [r, shares]) => n + worthOf(rowOf(r) ?? last.get(r)!.stake, shares), 0n);
+    return { wallet: together.wallet, stakes: asked + sum(rows.value.filter((s) => !together.shares.has(s.address.toBase58()))), unsure: 0n };
   }
-  return { sum, unsure, coming };
+  // what the press leaves in the fund is there in either case
+  const stays = [...last.values()].reduce((n, t) => n + plus(stakeNow(t.stake) - t.pays), 0n);
+  return { wallet: wallet.value, stakes: sum(rows.value.filter((s) => !last.has(s.address.toBase58()))) + stays, unsure: [...last.values()].reduce((n, t) => n + t.pays, 0n) };
+}
+
+/** The two reads say what the one read said, after the money has left and some time has gone by; or both were asked for when nothing of the press could land any more. From then on they are right by themselves */
+export function settle(owner: string, rows: ReadAt<readonly StakeView[]>, wallet: ReadAt<bigint | null | undefined>, together: Together | undefined): void {
+  const sharesNow = (r: string) => rows.value.find((s) => s.address.toBase58() === r)?.receipt.shares ?? 0n, agree = !!together && wallet.value === together.wallet && [...together.shares].every(([r, n]) => sharesNow(r) === n);
+  const over = (t: Leaving) => { const after = (ms: number) => rows.at !== null && wallet.at !== null && rows.at >= t.sentAt + ms && wallet.at >= t.sentAt + ms;
+    return after(MAY_LAND_MS) || (agree && together!.at >= t.sentAt && after(QUIET_MS) && (together!.shares.get(t.receipt) ?? t.stake.receipt.shares) < t.stake.receipt.shares); };
+  if (leaving.some((t) => t.owner === owner && over(t))) change(leaving.filter((t) => t.owner !== owner || !over(t)));
 }

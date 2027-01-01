@@ -24,6 +24,7 @@ import { LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bufferState, planBufferAdd, planBufferAsk, planLockedAsk, planLockedTake, readBuffers } from "@/lib/engine/addons/buffer";
+import { readTogether } from "@/lib/engine/addons/taken";
 import { MAX_TX_BYTES, planWireSize } from "@/lib/engine/addons/views/enable";
 import { readMarketItems, visibleItems } from "@/lib/engine/addons/views/read";
 import { planStakeEnd, stakeEndStillPriced } from "@/lib/engine/addons/seat/plans";
@@ -93,7 +94,8 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     s.settle(market); expect((await s.stakes(market)).find((b) => b.lock)!.lock).toEqual(FREE);
     expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); await expect(planLockedTake(s.c, at)).rejects.toThrow(/opens in/);
     s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); const ready = (await s.stakes(market)).find((b) => b.lock)!, st = bufferState(ready); expect(st.at).toBe("ready"); const pays = st.at === "ready" ? st.pays : 0n, had = s.usdc();
-    await expect(planLockedTake(s.c, { ...at, shown: pays * 2n })).rejects.toThrow(/Nothing was sent/); expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays); expect(pays).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD);
+    /** the wallet and the stake in one answer */ const inOne = async () => { invalidateReads(); const r = ready.address.toBase58(), t = await readTogether(s.c, s.me, [r]); return [t.wallet, t.shares.get(r)]; }; expect(await inOne()).toEqual([had, ready.receipt.shares]); expect(ready.receipt.shares).toBeGreaterThan(0n);
+    await expect(planLockedTake(s.c, { ...at, shown: pays * 2n })).rejects.toThrow(/Nothing was sent/); expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays); expect(pays).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD); expect(await inOne()).toEqual([had + pays, 0n]);
     expect((await s.stakes(market)).filter((b) => b.lock)).toEqual([]); await expect(planLockedTake(s.c, at)).rejects.toThrow();
   }, 60_000);
   it("resolved, with fees that came in after the ask: the take pays them out in front, and the lock gives the creator the full part, over what the request named", async () => {
