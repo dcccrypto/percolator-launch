@@ -30,14 +30,18 @@ export function normaliseEmail(raw: unknown): string | null {
   return email.length <= 254 && EMAIL_RE.test(email) ? email : null;
 }
 
-/** The mailbox behind an address: "+tags" go, and Gmail's dots go. Used to count mails, never stored. */
-export function mailboxOf(email: string): string {
+/**
+ * A Postgres pattern for every spelling of the mailbox behind an address: any
+ * "+tag", and for Gmail any dots and both of its domains.
+ */
+export function mailboxPattern(email: string): string {
   const at = email.lastIndexOf("@");
-  let local = email.slice(0, at).split("+")[0]!;
-  let domain = email.slice(at + 1);
-  if (domain === "googlemail.com") domain = "gmail.com";
-  if (domain === "gmail.com") local = local.replace(/\./g, "");
-  return `${local}@${domain}`;
+  const local = email.slice(0, at).split("+")[0]!;
+  const domain = email.slice(at + 1);
+  const literal = (t: string) => t.replace(/[^a-z0-9]/g, "\\$&");
+  const gmail = domain === "gmail.com" || domain === "googlemail.com";
+  const name = gmail ? [...local.replace(/\./g, "")].map(literal).join("\\.?") : literal(local);
+  return `^${name}${gmail ? "\\.?" : ""}(\\+.*)?@${gmail ? "g(oogle)?mail\\.com" : literal(domain)}$`;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

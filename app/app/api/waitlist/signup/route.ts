@@ -14,9 +14,10 @@ import { getClientIp, hashIp, networkOf } from "@/lib/waitlist/client-ip";
 import { verifyTurnstile } from "@/lib/waitlist/turnstile";
 import { isDisposableEmail } from "@/lib/waitlist/disposable-domains";
 import {
+  SOURCE_CONFIRMED,
   SOURCE_PENDING,
   confirmUrl,
-  mailboxOf,
+  mailboxPattern,
   normaliseEmail,
 } from "@/lib/waitlist/mainnet-list";
 
@@ -30,80 +31,46 @@ const REPLY_TO = "contact@percolator.trade";
 //   • one mail per address: a row is claimed before its mail goes out;
 //   • one mail per mailbox in 30 days, "+tags" and Gmail dots ignored;
 //   • WAITLIST_EMAIL_HOURLY_CAP (500) and WAITLIST_EMAIL_DAILY_CAP (2000) over
-//     all addresses.
-// In production no mail goes out while these can not be counted. The sign-up
-// itself is stored either way.
-interface MailLimits {
-  perMailbox: Ratelimit;
-  hourly: Ratelimit;
-  daily: Ratelimit;
-}
-let _mailLimits: MailLimits | null = null;
+//     all addresses. Presses at the same moment can pass it by a few.
+// They are counted in the list itself (`referral_code_emailed_at`), so they need no
+// other service. While they can not be counted no mail goes out.
+const HOUR_MS = 60 * 60 * 1000;
+const cap = (raw: string | undefined, fallback: number) => Math.max(1, Number(raw) || fallback);
 
-function getMailLimits(): MailLimits | null {
-  if (_mailLimits) return _mailLimits;
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  const redis = new Redis({ url, token });
-  const cap = (raw: string | undefined, fallback: number) =>
-    Math.max(1, Number(raw ?? fallback) || fallback);
-  _mailLimits = {
-    perMailbox: new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(1, "30 d"),
-      prefix: "rl:wl-mailbox",
-      analytics: false,
-    }),
-    hourly: new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(cap(process.env.WAITLIST_EMAIL_HOURLY_CAP, 500), "1 h"),
-      prefix: "rl:wl-em-global",
-      analytics: false,
-    }),
-    daily: new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(cap(process.env.WAITLIST_EMAIL_DAILY_CAP, 2000), "24 h"),
-      prefix: "rl:wl-em-day",
-      analytics: false,
-    }),
-  };
-  return _mailLimits;
-}
-
-/** One slot of a limiter. A limiter that does not answer in time reports success
- *  with reason "timeout"; for mail that counts as no. */
-async function takeSlot(limiter: Ratelimit, key: string): Promise<boolean> {
-  const r = await limiter.limit(key);
-  return r.success && r.reason !== "timeout";
+/** Confirm mails sent in the last `ms`, to one mailbox or to all. */
+async function mailsSent(ms: number, to?: { mailbox: string; exceptRow: string }): Promise<number> {
+  let query = getWaitlistServiceSupabase()
+    .from("waitlist")
+    .select("id", { count: "exact", head: true })
+    .in("source", [SOURCE_PENDING, SOURCE_CONFIRMED])
+    .gte("referral_code_emailed_at", new Date(Date.now() - ms).toISOString());
+  if (to) query = query.filter("email", "match", to.mailbox).neq("id", to.exceptRow);
+  const { count, error } = await query;
+  // A HEAD answer carries no error text, so a missing count is the error.
+  if (error || typeof count !== "number") throw new Error(`mail count ${error?.code ?? "missing"}`);
+  return count;
 }
 
 /** May any mail go out now? Asked for every sign-up, before the address is looked
  *  at, so the answer says nothing about the address. */
 async function mailIsOpen(): Promise<boolean> {
   try {
-    const limits = getMailLimits();
-    if (!limits) return process.env.NODE_ENV !== "production";
-    if (!(await takeSlot(limits.hourly, "global")) || !(await takeSlot(limits.daily, "global"))) {
-      console.warn("[waitlist] mail cap reached");
-      return false;
-    }
-    return true;
+    const [hour, day] = await Promise.all([mailsSent(HOUR_MS), mailsSent(24 * HOUR_MS)]);
+    const open =
+      hour < cap(process.env.WAITLIST_EMAIL_HOURLY_CAP, 500) &&
+      day < cap(process.env.WAITLIST_EMAIL_DAILY_CAP, 2000);
+    if (!open) console.warn("[waitlist] mail cap reached");
+    return open;
   } catch (err) {
-    console.warn("[waitlist] mail limits unavailable, no mail", err);
+    console.warn("[waitlist] no mail:", err instanceof Error ? err.message : "unknown");
     return false;
   }
 }
 
-/** sha256 hex of the mailbox, so no address ends up in Redis logs or dashboards. */
-function mailboxRateKey(email: string): string {
-  return createHash("sha256").update(mailboxOf(email)).digest("hex");
-}
-
 // ── Per-IP signup limiter ─────────────────────────────────────────────────
 // Caps attempts that passed the person check to N per network per 24h (default 10:
-// many phones share one address). When Upstash isn't configured or is down the
-// attempt goes through; the mail limits above then hold back the mail.
+// many phones share one address). When Upstash isn't configured or doesn't answer,
+// each server instance counts for itself, which is weaker: a new instance starts at 0.
 //
 // The Redis key is a SHA-256: never put PII in keys that surface in dashboards.
 let _ipLimiter: Ratelimit | null = null;
@@ -119,13 +86,9 @@ function getIpLimiter(): Ratelimit | null {
 
   try {
     const redis = new Redis({ url, token });
-    const perIpCap = Math.max(
-      1,
-      Number(process.env.WAITLIST_IP_DAILY_CAP ?? 10),
-    );
     _ipLimiter = new Ratelimit({
       redis,
-      limiter: Ratelimit.slidingWindow(perIpCap, "24 h"),
+      limiter: Ratelimit.slidingWindow(perIpCap(), "24 h"),
       prefix: "rl:wl-ip",
       analytics: false,
     });
@@ -133,6 +96,19 @@ function getIpLimiter(): Ratelimit | null {
     _ipLimiter = null;
   }
   return _ipLimiter;
+}
+
+const perIpCap = () => cap(process.env.WAITLIST_IP_DAILY_CAP, 10);
+
+const ownCount = new Map<string, { n: number; until: number }>();
+function underOwnCount(key: string): boolean {
+  const now = Date.now();
+  if (ownCount.size > 10_000) for (const [k, v] of ownCount) if (v.until <= now) ownCount.delete(k);
+  const seen = ownCount.get(key);
+  const entry = seen && seen.until > now ? seen : { n: 0, until: now + 24 * HOUR_MS };
+  entry.n += 1;
+  ownCount.set(key, entry);
+  return entry.n <= perIpCap();
 }
 
 function ipRateKey(clientIp: string): string {
@@ -391,39 +367,26 @@ export async function POST(req: Request) {
   }
 
   // ── Per-IP rate limit ───────────────────────────────────────────────────
-  // Bounds total signup attempts per source IP, including fast-path
-  // lookups. Positioned AFTER the captcha gate so a missing/invalid
-  // token short-circuits without consuming the budget — otherwise an
-  // attacker could exhaust the per-IP cap with garbage tokens. Fail-
-  // open when Upstash isn't configured or when we couldn't extract a
-  // client IP at all, so local dev / CI / proxy oddities don't block
-  // legitimate traffic.
+  // Bounds attempts per network, lookups included. AFTER the captcha gate, so an
+  // attacker cannot use up somebody's budget with garbage tokens. Skipped when the
+  // platform gave no usable address.
   if (clientIp !== null) {
-    const ipLimiter = getIpLimiter();
-    if (ipLimiter) {
-      // Wrap the limit() call itself in try/catch so a transient
-      // Upstash blip (network error, partial outage) doesn't bubble
-      // up as an unhandled 500 to the user. Fail-open matches the
-      // posture documented on the limiter init paths at the top of
-      // this file — an Upstash outage is operator-visible via the
-      // failing health-check, not via blocked signups.
-      try {
-        const r = await ipLimiter.limit(ipRateKey(clientIp));
-        if (!r.success) {
-          return NextResponse.json(
-            {
-              error:
-                "too many signups from this network — try again later",
-            },
-            { status: 429 },
-          );
-        }
-      } catch (err) {
-        console.warn(
-          "[waitlist-signup] ip rate-limit check failed, falling open",
-          err,
-        );
-      }
+    const key = ipRateKey(clientIp);
+    let allowed: boolean;
+    try {
+      const ipLimiter = getIpLimiter();
+      if (!ipLimiter) throw new Error("not configured");
+      const r = await ipLimiter.limit(key);
+      if (r.reason === "timeout") throw new Error("timeout");
+      allowed = r.success;
+    } catch {
+      allowed = underOwnCount(key);
+    }
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "too many signups from this network — try again later" },
+        { status: 429 },
+      );
     }
   }
 
@@ -549,18 +512,14 @@ async function mailConfirmLink(email: string): Promise<void> {
     if (error) throw new Error(`claim ${error.code}`);
     if (!row) return;
 
-    const limits = getMailLimits();
-    const key = mailboxRateKey(email);
     let failure: string | null = null;
     try {
-      if (limits && !(await takeSlot(limits.perMailbox, key))) {
-        failure = "mailbox had a mail";
-      } else {
-        failure = await sendConfirmLink(email, row.id as string);
-        if (failure) await limits?.perMailbox.resetUsedTokens(key);
-      }
+      const mailbox = { mailbox: mailboxPattern(email), exceptRow: row.id as string };
+      failure = (await mailsSent(30 * 24 * HOUR_MS, mailbox))
+        ? "mailbox had a mail"
+        : await sendConfirmLink(email, row.id as string);
     } catch (err) {
-      failure = err instanceof Error ? err.name : "unknown";
+      failure = err instanceof Error ? err.message : "unknown";
     }
     if (failure) {
       console.warn("[waitlist] confirm mail not sent:", failure);

@@ -11,6 +11,7 @@ type Row = Record<string, unknown> & { id: string };
 const h = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[],
   dbDown: false,
+  countDown: false,
   later: [] as (() => Promise<void>)[],
   sent: [] as { to: string; text: string; html: string; subject: string; replyTo?: string }[],
   resendError: null as null | { name: string },
@@ -68,15 +69,19 @@ function table() {
       const query = (patch: Record<string, unknown> | null) => {
         const tests: ((r: Record<string, unknown>) => boolean)[] = [];
         const run = () => {
-          if (h.dbDown) return { data: null, error: { code: "57P03" } };
+          if (h.dbDown) return { data: null, count: null, error: { code: "57P03" } };
           const hit = h.rows.filter((r) => tests.every((t) => t(r)));
           if (patch) hit.forEach((r) => Object.assign(r, patch));
-          return { data: hit[0] ?? null, error: null };
+          return { data: hit[0] ?? null, count: h.countDown && counting ? null : hit.length, error: null };
         };
+        let counting = false;
         const q = {
-          select: () => q,
+          select: (_c?: string, o?: { head?: boolean }) => ((counting = !!o?.head), q),
           eq: (c: string, v: unknown) => (tests.push((r) => r[c] === v), q),
           in: (c: string, v: unknown[]) => (tests.push((r) => v.includes(r[c])), q),
+          neq: (c: string, v: unknown) => (tests.push((r) => r[c] !== v), q),
+          gte: (c: string, v: string) => (tests.push((r) => !!r[c] && String(r[c]) >= v), q),
+          filter: (c: string, op: string, v: string) => (tests.push((r) => op === "match" && new RegExp(v).test(String(r[c]))), q),
           is: (c: string, v: unknown) => (tests.push((r) => (r[c] ?? null) === v), q),
           maybeSingle: async () => run(),
           then: (ok: (x: unknown) => unknown) => Promise.resolve(run()).then(ok),
@@ -84,7 +89,7 @@ function table() {
         return q;
       };
       return {
-        select: () => query(null),
+        select: (c?: string, o?: { head?: boolean }) => query(null).select(c, o),
         update: (patch: Record<string, unknown>) => query(patch),
         insert: async (row: Record<string, unknown>) => {
           if (h.dbDown) return { error: { code: "57P03", details: String(row.email) } };
@@ -125,7 +130,7 @@ async function confirm(id: unknown) {
 beforeEach(() => {
   vi.resetModules();
   vi.unstubAllEnvs();
-  Object.assign(h, { rows: [], dbDown: false, later: [], sent: [], resendError: null, used: new Map(), limitKeys: [], redis: "up", human: true });
+  Object.assign(h, { rows: [], dbDown: false, countDown: false, later: [], sent: [], resendError: null, used: new Map(), limitKeys: [], redis: "up", human: true });
   vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://r");
   vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "t");
   vi.stubEnv("RESEND_API_KEY", "k");
@@ -240,17 +245,45 @@ describe("limits on the mail to strangers", () => {
     expect((await press({ email: "b@example.com" })).body.mail).toBe("later");
   });
 
-  it.each(["timeout", "throws"] as const)("no mail while the counter %s; the address is kept", async (redis) => {
-    h.redis = redis;
+  it("no mail while the mails can not be counted; the address is kept", async () => {
+    h.countDown = true;
     expect((await press({ email: "a@example.com" })).body).toEqual({ ok: true, mail: "later" });
     expect(h.rows).toHaveLength(1);
     expect(h.sent).toHaveLength(0);
+    h.countDown = false;
+    await press({ email: "a@example.com" });
+    expect(h.sent).toHaveLength(1);
   });
 
-  it("no mail in production without a counter at all", async () => {
-    vi.stubEnv("UPSTASH_REDIS_REST_URL", "");
+  it("the mail does not need the counters of another service", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    expect((await press({ email: "a@example.com" })).body.mail).toBe("later");
+    h.redis = "throws";
+    expect((await press({ email: "a@example.com" })).body.mail).toBe("sent");
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("an hour later the cap is open again; after 30 days a mailbox can get another mail", async () => {
+    vi.stubEnv("WAITLIST_EMAIL_HOURLY_CAP", "1");
+    await press({ email: "a@example.com" });
+    const ago = (h_: number) => new Date(Date.now() - h_ * 3600_000).toISOString();
+    row("a@example.com").referral_code_emailed_at = ago(2);
+    expect((await press({ email: "b@example.com" })).body.mail).toBe("sent");
+    row("b@example.com").referral_code_emailed_at = ago(2);
+    await press({ email: "a+1@example.com" });
+    expect(h.sent).toHaveLength(2);
+    row("a@example.com").referral_code_emailed_at = ago(31 * 24);
+    await press({ email: "a+1@example.com" });
+    expect(h.sent).toHaveLength(3);
+  });
+
+  it("the mailbox pattern takes its own spellings and nobody else's", async () => {
+    const { mailboxPattern } = await import("@/lib/waitlist/mainnet-list");
+    const hits = (of: string, other: string) => new RegExp(mailboxPattern(of)).test(other);
+    expect(hits("a.b+x@gmail.com", "ab@googlemail.com")).toBe(true);
+    expect(hits("a.b@x.com", "a.b+1@x.com")).toBe(true);
+    for (const other of ["ab@x.com", "aXb@x.com", "xa.b@x.com", "a.b@xXcom", "a.bc@x.com"]) expect(hits("a.b@x.com", other)).toBe(false);
+    expect(hits(".*@x.com", "anybody@x.com")).toBe(false);
+    expect(hits("a|b@x.com", "b@x.com")).toBe(false);
   });
 
   it("a mail that was held back or refused goes out on the next try", async () => {
@@ -266,6 +299,12 @@ describe("limits on the mail to strangers", () => {
     for (let i = 0; i < 10; i++) expect((await press({ email: `a${i}@example.com` }, `2001:db8:1:2::${i + 1}`)).status).toBe(200);
     expect((await press({ email: "b@example.com" }, "2001:db8:1:2:ffff::1")).status).toBe(429);
     expect((await press({ email: "b@example.com" }, "2001:db8:1:3::1")).status).toBe(200);
+  });
+
+  it.each(["timeout", "throws"] as const)("ten tries a day also while the counter %s", async (redis) => {
+    h.redis = redis;
+    for (let i = 0; i < 10; i++) expect((await press({ email: `a${i}@example.com` })).status).toBe(200);
+    expect((await press({ email: "b@example.com" })).status).toBe(429);
   });
 
   it("no address in a limiter key", async () => {
