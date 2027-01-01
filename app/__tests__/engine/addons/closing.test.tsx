@@ -61,7 +61,15 @@ describe("the date", () => {
     expect(openBlockLine({ lock: { end: NOW, now: NOW }, priceCheck: "old" })).toBe(closingLine({ end: NOW, ended: true }));
   });
   it("one read without the clock goes by that of the read before; what was over stays over", () => {
-    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } }); expect(over(null)).toEqual({ end: NOW, ended: false, unread: true }); expect(over(NOW)?.ended).toBe(true); expect(over(null)).toEqual({ end: NOW, ended: true }); expect(over(NOW - 25n), "a node that is behind").toEqual({ end: NOW, ended: true }); expect(clockKept({}, null)).toBeNull();
+    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } }); expect(over(null)).toEqual({ end: NOW, ended: false, unread: true }); expect(over(NOW)?.ended).toBe(true); expect(over(NOW)?.ended).toBe(true); expect(over(null)).toEqual({ end: NOW, ended: true }); expect(over(NOW - 25n), "a node that is behind").toEqual({ end: NOW, ended: true }); expect(clockKept({}, null)).toBeNull();
+  });
+  it("one read from a node that is ahead does not keep a market closed: the next good read says open again", () => {
+    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
+    expect([over(NOW - 500n), over(NOW + 4_000n), over(NOW - 499n), over(null), over(NOW - 498n)]).toEqual([false, true, false, false, false]);
+  });
+  it("two reads in a row that say closed hold against one that is behind, and against none", () => {
+    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
+    expect([over(NOW), over(NOW + 30n), over(NOW - 25n), over(null), over(NOW - 20n)]).toEqual([true, true, true, true, true]);
   });
   it("a market on no list, as one whose vault its creator has emptied, is over all the same", () => {
     const it_ = (o: object) => ({ address: MKT, status: 0, creator: k(), trading: { stage: "no-liquidity" }, lock: { end: NOW, now: NOW }, ...o }) as never, k_ = MKT.toBase58(), shown = (o: object) => visibleItems([it_(o)], me);
@@ -178,5 +186,12 @@ describe("the pages", () => {
     seat(12, []); const id = CFG.toBase58().slice(0, 6), open = async (ended: boolean) => { cleanup(); render(<SWRConfig value={{ provider: () => new Map() }}><Holders ctx={ctx} cfgAddress={CFG} ended={ended} busy={false} pressCount={0} onClose={press} /></SWRConfig>); return screen.findByTestId(`lpw-holders-${id}`); };
     const box = await open(false); expect(box.textContent).toMatch(/^12 open positions:.*and 2 more/); expect(screen.queryByTestId(`lpw-close-left-${id}`)).toBeNull();
     await open(true); expect(screen.getByTestId(`lpw-close-left-${id}`)).toBeTruthy();
+  });
+  // the close takes the price on chain: a position with little margin left can come out of it with nothing
+  it("beside each button that closes what is left: what it can take from one at or near liquidation", async () => {
+    const SAID = "a win can be smaller then, or a loss larger. If yours is at or near liquidation, you can lose all that is left of it.";
+    show(item(NOW)); expect(screen.getByTestId("lean-closing").textContent).toContain(SAID);
+    seat(2, []); cleanup(); render(<SWRConfig value={{ provider: () => new Map() }}><Holders ctx={ctx} cfgAddress={CFG} ended busy={false} pressCount={0} onClose={press} /></SWRConfig>);
+    expect((await screen.findByTestId(`lpw-holders-${CFG.toBase58().slice(0, 6)}`)).textContent).toContain(SAID);
   });
 });
