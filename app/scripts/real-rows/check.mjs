@@ -1,5 +1,6 @@
 // Reads vitest's JSON report of the rows in real-rows.json and fails unless every one of them ran and passed: a row that was skipped is not a row that passed.
 //   node check.mjs <report.json>
+//   node check.mjs <report.json> next      the report of the second run: the files of the list's `next`, on its programs
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,24 +25,29 @@ export function judge(report, files, ran = "success") {
   return { ok: problems.length === 0 && passed === total, passed, total, counts, problems };
 }
 
-function main(path) {
-  const list = JSON.parse(readFileSync(new URL("./real-rows.json", import.meta.url), "utf8"));
+/** the files and the programs of the second run: devnet's, with those of `next` in their place */
+export const nextOf = (list) => ({ ...list, files: list.next.files, programs: [...list.programs.filter((p) => !list.next.programs.some((n) => n.name === p.name)), ...list.next.programs.map((p) => ({ ...p, next: list.next.name }))] });
+
+function main(path, part) {
+  const all = JSON.parse(readFileSync(new URL("./real-rows.json", import.meta.url), "utf8"));
+  if (part === "next" && !all.next) { console.log("The list names no next programs: nothing to check."); return; }
+  const list = part === "next" ? nextOf(all) : all;
   let report = null;
   try { report = JSON.parse(readFileSync(path, "utf8")); } catch { /* said by judge */ }
   const j = judge(report, list.files, process.env.ROWS_RAN || undefined);
   const text = [
-    `## Real program rows: ${j.ok ? "GREEN" : "RED"}, ${j.passed} of ${j.total} rows passed`,
+    `## Real program rows${part === "next" ? ` on the next programs (${list.next.name})` : ""}: ${j.ok ? "GREEN" : "RED"}, ${j.passed} of ${j.total} rows passed`,
     `commit ${process.env.ROWS_HEAD || "unknown"}, percolator-sdk test world ${list.sdk}`,
     "",
     ...Object.entries(j.counts).map(([f, c]) => `- ${f}: ${c.passed} of ${c.want}`),
     ...(j.problems.length ? ["", "Why red:", ...j.problems.map((p) => `- ${p.split("\n")[0]}`)] : []),
     "",
-    "Program files the rows were asked to run on (each is read from devnet and must have this sha256 before a row starts):",
-    ...list.programs.map((p) => `- ${p.name}.so ${p.sha256}${p.standIn ? ` (a stand-in ${p.standIn})` : ""}`),
+    "Program files the rows were asked to run on (each is read from devnet, or from percolator-lean where it says next, and must have this sha256 before a row starts):",
+    ...list.programs.map((p) => `- ${p.name}.so ${p.sha256}${p.standIn ? ` (a stand-in ${p.standIn})` : ""}${p.next ? ` (next: ${p.next})` : ""}`),
   ].join("\n");
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
   process.exitCode = j.ok ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main(process.argv[2]);
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main(process.argv[2], process.argv[3]);

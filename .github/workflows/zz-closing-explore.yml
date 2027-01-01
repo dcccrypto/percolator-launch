@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [live, next]
+        what: [none]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -28,17 +28,15 @@ jobs:
         with: { node-version: 22 }
       - { run: pnpm install --frozen-lockfile, working-directory: site }
       - { run: pnpm install --frozen-lockfile, working-directory: sdk/lean }
-      - run: node site/app/scripts/real-rows/fetch.mjs "$GITHUB_WORKSPACE/elf"
-      - if: matrix.build == 'next'
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/dcccrypto/percolator-lean/14afbe57f93deeaec272d47318372f125150e574/companions/e2e/update2/files/new-risk_controller.so.gz | gunzip > elf/risk_controller.so
-          echo "e6019585dfe8bebf503255c0538084e2513e2ce438ebb69eb550b40e09c23d4c  elf/risk_controller.so" | sha256sum -c
+      - run: node site/app/scripts/real-rows/fetch.mjs "$GITHUB_WORKSPACE/elf" "$GITHUB_WORKSPACE/elf-next"
+      - run: python3 -I site/proof/mutate.py "${{ matrix.what }}" site/app/lib/engine/addons/views/closing.ts
       - name: rows
         working-directory: site/app
         env:
           LEAN_SDK: ${{ github.workspace }}/sdk/lean
-          LEAN_ELF_DIR: ${{ github.workspace }}/elf
-          LEAN_ADDON_ELF_DIR: ${{ github.workspace }}/elf
-          LEAN_ORDERS_ELF_DIR: ${{ github.workspace }}/elf
-          LEAN_LOCK_ELF: ${{ github.workspace }}/elf/opening_stake.so
-        run: pnpm exec vitest run __tests__/engine/addons/closing.it.test.ts --retry=0 --reporter=verbose --silent=false
+          TIMES: ${{ vars.NOTHING || '1' }}
+        run: |
+          bad=0
+          for e in elf elf-next; do d="$GITHUB_WORKSPACE/$e"; for i in $(seq $TIMES); do echo "== ${{ matrix.what }} $e $i"
+            LEAN_ELF_DIR=$d LEAN_ADDON_ELF_DIR=$d LEAN_ORDERS_ELF_DIR=$d LEAN_LOCK_ELF=$d/opening_stake.so pnpm exec vitest run __tests__/engine/addons/closing.it.test.ts --retry=0 --reporter=verbose || bad=1; done; done
+          exit $bad
