@@ -32,7 +32,7 @@ export async function sinceDeposit(conn: Pick<Connection, "getSignaturesForAddre
   const list = await conn.getSignaturesForAddress(seat, { limit: 25, ...(atLeast === undefined ? {} : { minContextSlot: Number(atLeast) }) }, "confirmed");
   const i = list.findIndex((x) => !x.err && deposit.sigs.includes(x.signature));
   if ((i < 0 ? list.filter((x) => x.slot > deposit.slot) : list.slice(0, i)).some((x) => !x.err)) return "since";
-  if (i < 0) throw new Error("the node does not list the deposit yet");
+  if (i < 0) throw new Error("the node is behind that signature");
   return true;
 }
 /** the note of an earlier load of this page; one of this load belongs to a press that is still told on the page */
