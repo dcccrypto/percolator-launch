@@ -131,12 +131,14 @@ describe("the creator's part of a payout", () => {
   it("goes to the usual account, which is made when it is not there", async () => {
     const w = world(), a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into).toEqual(w.ata(creator)); expect(a.plan.once).toBeUndefined(); expect(a.plan.instructions).toHaveLength(4);
+    expect(a.plan.aside).toBeUndefined(); // the page says nothing about another account
     const b = await w.claim(); expect(b.no).toBeNull(); expect(b.plan.instructions).toHaveLength(2); // the usual account is made in front also when it is there
   });
   it.each([["belongs to somebody else", key(40), 1], ["is frozen", creator, 2]] as const)("the usual account %s: another account of the creator's takes it, and the next one goes there too", async (_, owner, state) => {
     const w = world(); w.set(w.ata(creator), w.token(owner, state));
     const a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); expect(w.takes(a.into!, creator)).toBe(true); expect(a.plan.once).toEqual(a.into);
+    expect(a.plan.aside).toBe(true); // the page says that it went into another account (CreatorEarnings)
     const b = await w.claim(); expect(b.no).toBeNull(); expect(b.into!.toBase58()).toBe(FIRST); expect(b.plan.instructions).toHaveLength(1); expect(b.plan.once).toBeUndefined();
   });
   it("an account that somebody else made for the creator takes the next payer's payout too: no second one is paid for", async () => {
