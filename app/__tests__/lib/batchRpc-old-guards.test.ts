@@ -1,5 +1,5 @@
-// Browser RPC batching (lib/batchRpc.ts): every waiting read gets a real answer or an error, and reads after a
-// transaction are fresh. Cases from pull request #3868.
+// Browser RPC batching (lib/batchRpc.ts): every waiting read gets a real answer or an error, and equal reads
+// that are not sent yet stay one. Cases from pull request #3868.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const reportRpcOutcome = vi.fn();
@@ -116,7 +116,7 @@ describe("batched RPC reads", () => {
     });
   });
 
-  it("after a transaction a read does not reuse an answer asked for before it", async () => {
+  it("a read that is not sent yet stays shared after a transaction (batchRpc-chunking.test.ts has the one under way)", async () => {
     const f = vi.fn().mockImplementation(async (_u: string, init: { body: string }) => {
       const body = JSON.parse(init.body) as { id: number }[];
       return ok(body.map((b) => ({ jsonrpc: "2.0", result: b.id, id: b.id })));

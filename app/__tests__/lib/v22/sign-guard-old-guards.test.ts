@@ -106,7 +106,7 @@ describe("refused signature line and debug switch", () => {
     },
   });
 
-  it("the warning for a refused signature appears on screen and goes away when dismissed", async () => {
+  it("the warning line is told of a refused signature and is empty again when dismissed", async () => {
     const c = { getGenesisHash: vi.fn(async () => MAINNET_GENESIS), isBlockhashValid: vi.fn(async () => ({ context: { slot: 1 }, value: true })) };
     noteBlockhash(BH, "sendTx attempt 1", c, 1_000);
     const fn = vi.fn();

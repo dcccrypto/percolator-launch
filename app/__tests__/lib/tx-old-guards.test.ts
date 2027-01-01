@@ -125,7 +125,7 @@ describe("waiting for the market", () => {
     const r = new SimulationRefusal({ InstructionError: [0, { Custom: code ?? 0 }] });
     return Object.assign(r, { programId, code });
   };
-  it("only a stale price makes the app wait and retry; other refusals are shown at once", () => {
+  it("refusals that pass by themselves (a stale engine or price) make the app wait; others are shown at once", () => {
     expect(isWaitableRefusal(refusal(String(ids.wrapper), WRAPPER_ERR.EngineStale))).toBe(true);
     expect(isWaitableRefusal(refusal(String(ids.wrapper), 999_999))).toBe(false);
     expect(isWaitableRefusal(refusal(String(ids.matcher), 8002))).toBe(true);
