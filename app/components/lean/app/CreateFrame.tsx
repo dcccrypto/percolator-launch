@@ -37,8 +37,9 @@ const Row: FC = () => (
 );
 
 export const CreateFrame: FC = () => (
-  <div data-testid="create-early" aria-busy="true" className="flex flex-col gap-1">
-    <Card pad><div className="flex h-11 items-center gap-2 rounded-panel bg-raised px-2.5 text-soft"><Icon name="search" size={14} /><span className="truncate">Search opens in a moment</span></div></Card>
+  <div data-testid="create-early" className="flex flex-col gap-1">
+    {/* in the search box's place; a page on its way says so, in words */}
+    <Card pad><div role="status" aria-busy="true" className="flex h-11 items-center gap-2 rounded-panel bg-raised px-2.5 text-soft"><Icon name="search" size={14} /><span className="truncate">This page is loading.</span></div></Card>
     <div className="flex flex-col gap-1">
       <StartWhich />
       <div ref={paintEarly} data-early-tokens="" suppressHydrationWarning>

@@ -88,6 +88,14 @@ describe("/create before the app is there", () => {
     const { container } = render(<CreateFrame />);
     expect(frameRows(container).every((r) => slot(r, "s").textContent === "")).toBe(true);
   });
+  it("two frames in one document, as the streamed HTML has them: each gets its rows", async () => {
+    at("/create");
+    const { container } = render(<><CreateFrame /><CreateFrame /></>);
+    boot();
+    await waitFor(() => expect(slot(frameRows(container)[0]!, "s").textContent).toBe("SYMA"));
+    const all = frameRows(container);
+    expect(all.map((r) => (r.style.display === "none" ? "-" : slot(r, "s").textContent))).toEqual(["SYMA", "<b>x</b>", "-", "-", "SYMA", "<b>x</b>", "-", "-"]);
+  });
   it("a token in the address: no list is shown over it", async () => {
     at(`/create?mint=${mint("A")}`);
     const { container } = render(<CreateFrame />);
