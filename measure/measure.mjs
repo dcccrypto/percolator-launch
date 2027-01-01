@@ -5,7 +5,7 @@ import fs from "fs";
 const [, , dir, ...targets] = process.argv;
 const { chromium } = createRequire(dir + "/")("@playwright/test");
 const TRADE = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC";
-const PAGES = { "/create": ["frame", "listIn", "painted", "tokens", "app"], [TRADE]: ["price", "box", "app"] };
+const PAGES = { "/create": ["frame", "listIn", "painted", "tokens", "app"], [TRADE]: ["price", "box", "app"], "/markets": ["rows"] };
 const b = await chromium.launch();
 for (const t of targets) {
   const [name, origin] = t.split("=");
@@ -37,6 +37,8 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
         set("painted", [...document.querySelectorAll('[data-early-token] [data-early="p"]')].some((x) => x.textContent));
         set("tokens", [...document.querySelectorAll("[data-testid=start-qualifying] li")].some((li) => seen(li) && li.innerText.includes("$")));
         set("app", seen(q("[data-testid=launch-panel]")));
+      } else if (location.pathname === "/markets") {
+        set("rows", seen(q("main")) && /\$\d+\.\d{2,}/.test(q("main").innerText));
       } else {
         set("price", seen(q("main")) && /\$\d+\.\d{2,}/.test(q("main").innerText));
         set("box", [...document.querySelectorAll("button")].some((x) => seen(x) && !x.disabled && /^Long/.test(x.innerText.trim())));
@@ -52,11 +54,12 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
     await p.waitForFunction((k) => k.filter((x) => !["frame", "listIn", "painted"].includes(x)).every((x) => window.__m[x] !== undefined), marks, { timeout: 60_000, polling: 100 });
   } catch { /* what was not reached stays empty */ }
   try { m = await p.evaluate(() => ({ ...window.__m, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
-  await p.waitForTimeout(500);
+  await p.waitForTimeout(path === "/markets" ? 8000 : 500);
   const done = [...js.values()].filter((x) => x.bytes !== undefined), t0 = Math.min(...[...js.values()].map((x) => x.at));
   const script = done.filter((x) => /\.js(\?|$)/.test(x.u) && (x.end - t0) * 1000 <= (m.app ?? 60_000));
   const twice = (part) => asked.filter((u) => u.includes(part)).length;
   const row = { run, page: path === TRADE ? "/trade" : path, name, ...m, jsKB: Math.round(script.reduce((s, x) => s + x.bytes, 0) / 1024), qualifying: twice("/api/lean/qualifying"), head: twice("snapshot?head=") };
+  if (path === "/markets") row.page = "/markets";
   out.push(row); console.log(JSON.stringify(row));
   if (run === 0) await p.screenshot({ path: `shot-${name}-${row.page.slice(1)}.png` });
   await c.close();
@@ -64,7 +67,7 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
 await b.close();
 const med = (a) => { const s = a.filter((x) => x !== undefined).sort((x, y) => x - y); return s.length === a.length ? s[(s.length - 1) >> 1] : s.length ? `${s[(s.length - 1) >> 1]} (${s.length}/${a.length})` : "not reached"; };
 const lines = ["| page | what | " + targets.map((t) => t.split("=")[0]).join(" | ") + " |", "|---|---|" + targets.map(() => "---").join("|") + "|"];
-for (const [path, marks] of Object.entries(PAGES)) for (const k of ["fcp", ...marks, "jsKB"]) {
+for (const [path, marks] of Object.entries(PAGES)) for (const k of ["fcp", ...marks, "jsKB", "qualifying", "head"]) {
   const page = path === TRADE ? "/trade" : path;
   lines.push(`| ${page} | ${k} | ` + targets.map((t) => { const rs = out.filter((r) => r.page === page && r.name === t.split("=")[0]).map((r) => r[k]); return `${med(rs)} [${rs.join(" ")}]`; }).join(" | ") + " |");
 }
