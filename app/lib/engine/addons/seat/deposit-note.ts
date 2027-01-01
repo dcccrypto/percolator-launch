@@ -27,8 +27,8 @@ export function goingOut<W extends { signTransaction?: unknown; signAndSendTrans
   const wrap = (f: unknown, signsOnly: boolean) => f && (async (...a: unknown[]) => { if (!signsOnly) goes(); const r = await (f as (...a: unknown[]) => Promise<unknown>)(...a); if (signsOnly) goes(); return r; });
   return { ...wallet, signTransaction: wrap(wallet.signTransaction, true), signAndSendTransaction: wrap(wallet.signAndSendTransaction, false) } as W;
 }
-/** Has anything else gone through on the seat since a confirmed deposit ("since")? Money is money: after that, none of what is there can be told as that deposit's. Every fill, pay-out and close names the seat. A plain deposit
- * does not (it names the account that holds the money), so the history need not list the deposit itself. A history that is full of newer entries cannot be read back far enough, and counts as "since" */
+/** Has anything else gone through on the seat since a confirmed deposit ("since")? Money is money: after that, none of what is there can be told as that deposit's. A fill, a pay-out and a close, by the owner or by the pool, name the seat. A plain deposit, a
+ * refresh and a liquidation do not (they name the account that holds the money), so the history need not list the deposit itself. A history that is full of newer entries cannot be read back far enough, and counts as "since" */
 export async function sinceDeposit(conn: Pick<Connection, "getSignaturesForAddress">, seat: PublicKey, deposit: { sigs: string[]; slot: number }, /** no node that is behind this, or behind the deposit, answers */ atLeast?: bigint): Promise<true | "since"> {
   const list = await conn.getSignaturesForAddress(seat, { limit: 25, minContextSlot: Math.max(deposit.slot, Number(atLeast ?? 0)) }, "confirmed");
   const newer = (x: { slot: number }) => x.slot >= deposit.slot;
