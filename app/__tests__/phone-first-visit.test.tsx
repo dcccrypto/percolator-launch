@@ -67,7 +67,7 @@ describe("the price of a market that has had no live price yet", () => {
   beforeEach(() => { vi.useFakeTimers(); h.state = "stopped"; });
   it("just launched: it is starting for its first minute, and stopped after it", async () => {
     price(100n); await wait(5_000);
-    expect(screen.getByTestId("lean-live-starting").textContent).toBe("Live price starting"); expect(screen.queryByTestId("lean-live-stopped")).toBeNull();
+    expect(screen.getByTestId("lean-live-starting").textContent).toBe("Live price starting. This is the price on chain."); expect(screen.queryByTestId("lean-live-stopped")).toBeNull();
     await wait(57_000);
     expect(screen.queryByTestId("lean-live-starting")).toBeNull(); expect(screen.getByTestId("lean-live-stopped")).toBeTruthy();
   });
