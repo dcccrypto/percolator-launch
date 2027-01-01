@@ -10,7 +10,7 @@ import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { chartQueryParam } from "@/lib/chart-engine";
-import { noChart } from "@/lib/chart-first";
+import { noChart, whenSheetShut } from "@/lib/chart-first";
 import { tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
 import { expectedFill, priceNow } from "@/lib/engine/addons/seat/cost";
 import { laneFor, pricesKnown } from "@/lib/engine/addons/seat/servers";
@@ -44,14 +44,17 @@ const PlainChart = dynamic(() => plainChart().then((m) => m.LeanPlainChart), { s
 /** the feed account's price is repeated as live this long after its read started (reads come every 30 s) */
 const READ_HOLDS_MS = 45_000;
 
-/** true once the browser has had a quiet moment: the page's numbers are on screen before the chart is built (its files and history are on their way already) */
+/** true once the browser has had a quiet moment: the page's numbers are on screen before the chart is built (its files and history are on their way already), and no order sheet
+ *  lies over it: till then its picture stands there. A chart that has begun goes on */
 function useAfterNumbers(): boolean {
   const [go, setGo] = useState(false);
   useEffect(() => {
+    let stop = () => {};
+    const quiet = () => { stop = whenSheetShut(() => setGo(true)); };
     const w = window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
-    if (w.requestIdleCallback) { const id = w.requestIdleCallback(() => setGo(true), { timeout: 1_500 }); return () => w.cancelIdleCallback?.(id); }
-    const id = setTimeout(() => setGo(true), 200);
-    return () => clearTimeout(id);
+    if (w.requestIdleCallback) { const id = w.requestIdleCallback(quiet, { timeout: 1_500 }); return () => { w.cancelIdleCallback?.(id); stop(); }; }
+    const id = setTimeout(quiet, 200);
+    return () => { clearTimeout(id); stop(); };
   }, []);
   return go;
 }

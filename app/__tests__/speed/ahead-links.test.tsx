@@ -78,4 +78,23 @@ describe("a link of the frame", () => {
     await act(async () => {});
     expect(stop).toHaveBeenCalledTimes(1);
   });
+  it("while the order sheet is open nothing goes on, also at the limit; when it shuts, at once", async () => {
+    const first = await open("/trade/abc"), pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const shut = first.orderSheet();
+    act(() => first.chartStands());
+    await pass(first.LIMIT_MS + 5_000);
+    expect(seen.at(-1)).toBe(false);
+    act(shut);
+    expect(seen.at(-1)).toBeNull();
+  });
+  it("two that hold: the last one counts, each once; one that was taken off is not called", async () => {
+    const first = await open("/trade/abc"), a = first.orderSheet(), b = first.orderSheet(), f = vi.fn(), off = vi.fn();
+    first.whenSheetShut(f); first.whenSheetShut(off)();
+    a(); a();
+    expect(f).not.toHaveBeenCalled();
+    b();
+    expect([f.mock.calls.length, off.mock.calls.length]).toEqual([1, 0]);
+    first.whenSheetShut(f);
+    expect(f).toHaveBeenCalledTimes(2); // none is open: at once
+  });
 });

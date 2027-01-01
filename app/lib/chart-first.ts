@@ -1,11 +1,27 @@
 /**
  * A visit that opens on the trade page: what is only fetched ahead (the other pages and their code) waits until the chart stands, for it shares the line with the chart's library.
  * Then it still waits until the page is left in peace: an order is a row of short requests, each of which would wait behind it.
- * It waits no longer than LIMIT_MS, and not at all where the visit opens on another page. Nothing a page needs for itself passes through here.
+ * It waits no longer than LIMIT_MS or, where the order sheet is open, until it is shut, and not at all where the visit opens on another page. Nothing a page needs for itself passes through here.
  */
 export const LIMIT_MS = 20_000;
 /** after a finger, a click or a key on the page: as long as an order takes until the wallet is asked, on a slow phone */
 export const HANDS_OFF_MS = 5_000;
+
+/** the order sheet of a phone is open (terminal/Phone.tsx): it lies over the chart, and the order has the line and the processor for itself */
+let sheets = 0;
+const shut = new Set<() => void>();
+/** the sheet opens; what comes back is called when it shuts */
+export function orderSheet(): () => void {
+  let on = true; sheets++;
+  return () => { if (!on) return; on = false; if (--sheets === 0) for (const f of [...shut]) { shut.delete(f); f(); } };
+}
+/** now, or when the sheet is shut; what comes back takes `f` off again */
+export function whenSheetShut(f: () => void): () => void {
+  if (sheets === 0) { f(); return () => {}; }
+  const once = () => f();
+  shut.add(once);
+  return () => { shut.delete(once); };
+}
 
 const waiting = new Set<() => void>();
 let over = typeof window !== "undefined" && !/^\/trade(\/|$)/.test(window.location.pathname);
@@ -13,7 +29,7 @@ let stands = false, touched = -Infinity;
 const touch = () => { touched = Date.now(); };
 const TOUCHES = ["pointerdown", "keydown"] as const;
 if (typeof window !== "undefined" && !over) {
-  setTimeout(noChart, LIMIT_MS);
+  setTimeout(() => whenSheetShut(noChart), LIMIT_MS);
   for (const e of TOUCHES) window.addEventListener(e, touch, { capture: true, passive: true });
 }
 
@@ -21,7 +37,7 @@ if (typeof window !== "undefined" && !over) {
 export function chartStands(): void {
   if (over || stands) return;
   stands = true;
-  const look = () => { const left = touched + HANDS_OFF_MS - Date.now(); if (left > 0) setTimeout(look, left); else noChart(); };
+  const look = () => { const left = touched + HANDS_OFF_MS - Date.now(); if (left > 0) setTimeout(look, left); else if (sheets > 0) whenSheetShut(look); else noChart(); };
   look();
 }
 /** there is no chart to wait for (any more): everyone goes on now */

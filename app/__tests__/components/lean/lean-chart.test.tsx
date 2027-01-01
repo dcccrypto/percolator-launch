@@ -59,6 +59,20 @@ afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); })
 const wait = { timeout: 4_000 };
 
 describe("LeanChart", () => {
+  it("waits while the order sheet of a phone is open, its picture stands there; then it is built, and a chart that stands is left alone", async () => {
+    const { orderSheet } = await import("@/lib/chart-first"), shut = orderSheet();
+    render(<LeanChart it={market()} />);
+    await new Promise((r) => setTimeout(r, 1_800));
+    expect(built).toHaveLength(0);
+    expect(screen.getByTestId("chart-skeleton")).toBeDefined();
+    shut();
+    await waitFor(() => expect(built).toHaveLength(1), wait);
+    const again = orderSheet();
+    expect(screen.queryByTestId("chart-skeleton")).toBeNull();
+    again();
+    expect(built).toHaveLength(1);
+  });
+
   it("builds a TradingView widget with the library's own tools and saved layouts", async () => {
     render(<LeanChart it={market()} />);
     await waitFor(() => expect(built).toHaveLength(1), wait);
