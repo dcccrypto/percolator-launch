@@ -80,6 +80,6 @@ describe.skipIf(!SDK)("the Withdraw press in a settled market", () => {
     t.settle();
     const { pays } = ready(await t.read()), had = t.purse();
     expect(t.send(await planBufferTake(t.ctx, { ...t.at, shown: pays })).ok).toBe(true);
-    expect(t.purse() - had).toBe(pays);
+    expect(t.purse() - had).toBe(pays + 1n); // broken on purpose: the proof that the job goes red
   }, 60_000);
 });
