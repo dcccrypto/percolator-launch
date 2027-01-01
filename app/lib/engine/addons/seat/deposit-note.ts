@@ -15,8 +15,6 @@ export function keepDeposit(of: string, n: { buys: boolean; amount: bigint; capi
 /** takes the notice of this market's note off the page: set by whoever showed it */
 const told = new Map<string, () => void>();
 export const toldDeposit = (of: string, unsay: () => void): void => { told.set(of, unsay); };
-/** is a notice of this market's note still to be taken down? */
-export const isTold = (of: string): boolean => told.has(of);
 export const unsayDeposit = (of: string): void => { told.get(of)?.(); told.delete(of); };
 export const dropDeposit = (of: string): void => { unsayDeposit(of); try { store()?.removeItem(KEY + of); } catch { /* the same */ } };
 /** the note as it stands now: the returned call puts that back, for a press that wrote over it and never went out */
@@ -29,10 +27,10 @@ export function goingOut<W extends { signTransaction?: unknown; signAndSendTrans
   const wrap = (f: unknown, signsOnly: boolean) => f && (async (...a: unknown[]) => { if (!signsOnly) goes(); const r = await (f as (...a: unknown[]) => Promise<unknown>)(...a); if (signsOnly) goes(); return r; });
   return { ...wallet, signTransaction: wrap(wallet.signTransaction, true), signAndSendTransaction: wrap(wallet.signAndSendTransaction, false) } as W;
 }
-/** A position that the program closes, which anybody may send: for its margin (op 22), against a seat of the other side (op 23), for the pool (op 21). Nothing leaves the account by it */
-const BY_THE_PROGRAM: readonly (number | undefined)[] = [21, 22, 23];
+/** A position that is closed in a transaction that anybody may send: for its margin (op 22), against a seat of the other side (op 23), for the pool (op 21, filled by op 16; op 16 also fills a close that the owner asked for in an earlier op 15). No token account is among the keys of these */
+const BY_THE_PROGRAM: readonly (number | undefined)[] = [16, 21, 22, 23];
 const MOST_READ = 5;
-/** is the program's own closing all that this transaction did with the seat? */
+/** is such a closing all that this transaction did with the seat? */
 async function onlyClosedByProgram(conn: Pick<Connection, "getTransaction">, program: PublicKey, seat: PublicKey, signature: string): Promise<boolean> {
   const t = await conn.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   if (!t) throw new Error("the node is behind that signature");
@@ -40,8 +38,8 @@ async function onlyClosedByProgram(conn: Pick<Connection, "getTransaction">, pro
   const ours = t.transaction.message.compiledInstructions.filter((x) => keys[x.programIdIndex]?.equals(program) && x.accountKeyIndexes.some((i) => keys[i]?.equals(seat)));
   return ours.length > 0 && ours.every((x) => BY_THE_PROGRAM.includes(x.data[0]));
 }
-/** Has anything else gone through on the seat since a confirmed deposit ("since")? Money is money: after that, none of what is there can be told as that deposit's. A fill, a pay-out and a close by the owner name the seat. A plain deposit, a
- * refresh and Core's own closing do not (they name the account that holds the money), so the history need not list the deposit itself. The program's own closings name it and do not count. A history that is full of newer
+/** Has anything else gone through on the seat since a confirmed deposit ("since")? Money is money: after that, none of what is there can be told as that deposit's. A fill, a pay-out, a wish to close and the account's closing name the seat. A plain deposit, a
+ * refresh and Core's own closing do not (they name the account that holds the money), so the history need not list the deposit itself. The closings above name it and do not count. A history that is full of newer
  * entries, or holds more newer ones than are read, cannot be answered from and counts as "since" */
 export async function sinceDeposit(conn: Pick<Connection, "getSignaturesForAddress" | "getTransaction">, program: PublicKey, seat: PublicKey, deposit: { sigs: string[]; slot: number }, /** no node that is behind this, or behind the deposit, answers */ atLeast?: bigint, /** the node has answered one of the questions */ heard?: () => void): Promise<true | "since"> {
   const list = await conn.getSignaturesForAddress(seat, { limit: 25, minContextSlot: Math.max(deposit.slot, Number(atLeast ?? 0)) }, "confirmed");

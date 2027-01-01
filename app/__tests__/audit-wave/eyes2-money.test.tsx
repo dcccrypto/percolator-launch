@@ -93,11 +93,11 @@ describe("the page is loaded again between the deposit and its order", () => {
     for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
     if (wait) later(wait);
     let cap = now.capital; const was = seats; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { if (now.none) return null; const v = await (was as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, slot: now.seen ?? 100n, seat: { ...v.seat, seq: now.seq ?? 1n }, account: { ...v.account, capital: cap * U } }; });
-    const Desk = () => { const d = useSeat(t.ctx, { ...t.itemA, seat: undefined }, async () => {}); desk = d; (lost as { useLostOrder?: (d: unknown) => void }).useLostOrder?.(d); return <><p>{d.view === undefined ? "reading" : "read"}</p><Toaster /></>; };
-    const load = async () => { render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!; };
+    const Desk = () => { const d = useSeat(t.ctx, { ...t.itemA, seat: undefined }, async () => {}); desk = d; (lost as { useLostOrder?: (d: unknown) => void }).useLostOrder?.(d); return <p>{d.view === undefined ? "reading" : "read"}</p>; };
+    const load = async () => { page = render(<><Desk /><Toaster /></>, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!; };
     reload = async (c) => { cleanup(); cap = c; return load(); }; return load();
   };
-  let desk: ReturnType<typeof useSeat>, world: ReturnType<typeof setup>;
+  let desk: ReturnType<typeof useSeat>, world: ReturnType<typeof setup>, page: ReturnType<typeof render>;
   /** the same tab loaded once more, with `capital` in the seat by now */
   let reload: (capital: bigint) => Promise<string>;
   it("the deposit is in: said, with what to do", async () => {
@@ -189,22 +189,26 @@ describe("the page is loaded again between the deposit and its order", () => {
     expect(await again({ capital: 600n, asked: slow(undefined), history: slow([]) })).toBe("read");
     await waitFor(() => expect(document.body.textContent).toContain(SAID), { timeout: 10_000 });
   }, 20_000);
-  // what is up stays only while it is true
-  const nowHas = (capital: bigint) => { const was = mockState.readSeatView.getMockImplementation() as (...a: unknown[]) => Promise<{ account: object }>; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await was(...a); return { ...v, account: { ...v.account, capital: capital * U } }; }); };
-  it("a notice that is up comes down once the money has left", async () => {
+  // what is up stays only while the account reads as it did when it was said
+  type Read = { seat: object; account: { capital: bigint } } | null;
+  const nowReads = (change: (v: NonNullable<Read>) => Read) => { const was = mockState.readSeatView.getMockImplementation() as (...a: unknown[]) => Promise<NonNullable<Read>>; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => change(await was(...a))); };
+  const has = (capital: bigint) => (v: NonNullable<Read>): Read => ({ ...v, account: { ...v.account, capital: capital * U } });
+  for (const [what, change] of [["once the money has left", has(500n)], ["when part of it has left", has(560n)], ["when other money has come in", has(650n)], ["when the account is closed", (): Read => null], ["when another order number is on the seat", (v: NonNullable<Read>): Read => ({ ...v, seat: { ...v.seat, seq: 2n } })]] as const) it(`a notice that is up comes down ${what}, also while no node answers a question`, async () => {
     expect(await again({ capital: 600n })).toContain(SAID);
-    nowHas(500n); await waitFor(() => expect(document.body.textContent).not.toContain(SAID), { timeout: 8_000 });
+    mockState.history = () => Promise.reject(new Error("429")); mockState.asked = () => Promise.reject(new Error("429"));
+    nowReads(change); await waitFor(() => expect(document.body.textContent).not.toContain(SAID), { timeout: 8_000 });
   }, 15_000);
-  it("... also when other money has come in by the time the page looks", async () => {
+  it("... and stays while the account reads as it did", async () => {
     expect(await again({ capital: 600n })).toContain(SAID);
-    mockState.history = async () => [AFTER]; nowHas(650n); await waitFor(() => expect(document.body.textContent).not.toContain(SAID), { timeout: 8_000 });
+    let reads = 0; nowReads((v) => { reads++; return v; });
+    await waitFor(() => expect(reads).toBeGreaterThan(0), { timeout: 8_000 }); await act(async () => { await sleep(); }); expect(document.body.textContent).toContain(SAID);
   }, 15_000);
-  it("... and stays while the node cannot say", async () => {
+  it("a notice that is up goes when its page is left", async () => {
     expect(await again({ capital: 600n })).toContain(SAID);
-    let asked = 0; mockState.history = () => { asked++; return Promise.reject(new Error("429")); }; nowHas(650n);
-    await waitFor(() => expect(asked).toBeGreaterThan(0), { timeout: 8_000 }); await act(async () => { await sleep(); }); expect(document.body.textContent).toContain(SAID);
-  }, 15_000);
-  for (const op of [21, 22, 23]) it(`the program's own closing (op ${op}) does not silence it`, async () => {
+    page.rerender(<><p>elsewhere</p><Toaster /></>);
+    await waitFor(() => expect(document.body.textContent).not.toContain(SAID));
+  });
+  for (const op of [16, 21, 22, 23]) it(`a closing that anybody may send (op ${op}) does not silence it`, async () => {
     const closed = async () => { mockState.op = op; return [AFTER]; };
     expect(await again({ capital: 600n, history: closed })).toContain(SAID);
   });

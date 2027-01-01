@@ -29,8 +29,8 @@ describe("sinceDeposit", () => {
 
 describe("sinceDeposit: what a later transaction did with the seat", () => {
   const later = [tx("later", 120)];
-  it("the program's own closings take nothing out", async () => { for (const op of [21, 22, 23]) await expect(ask(later, undefined, did([op])).answer).resolves.toBe(true); await expect(ask(later, undefined, did([10, "other"], [21, undefined, false], [22])).answer).resolves.toBe(true); });
-  it("a fill, a pay-out and a close by the owner count", async () => { for (const op of [13, 14, 16, 19]) await expect(ask(later, undefined, did([op])).answer).resolves.toBe("since"); });
+  it("closings that anybody may send do not count", async () => { for (const op of [16, 21, 22, 23]) await expect(ask(later, undefined, did([op])).answer).resolves.toBe(true); await expect(ask(later, undefined, did([10, "other"], [21, undefined, false], [22])).answer).resolves.toBe(true); });
+  it("a fill, a pay-out, a wish to close and the account's closing count", async () => { for (const op of [13, 14, 15, 19]) await expect(ask(later, undefined, did([op])).answer).resolves.toBe("since"); });
   it("a closing beside a pay-out counts", async () => { await expect(ask(later, undefined, did([22], [13])).answer).resolves.toBe("since"); });
   it("a transaction in which the program does nothing with the seat counts", async () => { await expect(ask(later, undefined, did([21, "other"])).answer).resolves.toBe("since"); });
   it("more newer ones than are read count", async () => { const a = ask(Array.from({ length: 6 }, (_, i) => tx(`l${i}`, 130 - i)), undefined, did([22])); await expect(a.answer).resolves.toBe("since"); expect(a.read).not.toHaveBeenCalled(); });
