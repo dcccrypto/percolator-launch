@@ -3,7 +3,7 @@
  * the protocol, the market's loss buffer, the creator's liquidity in it and the creator (program: Launcher.lean handleDistribute; the split is split.ts). Anybody may send it: the price keeper does once a market holds $1 (keeper rewrite/payouts.ts), and "Claim" does it at any time.
  * The amounts come from the chain: what waits is `market.rewardAccrued`, the split is the one written in the market's launch record, what was paid before is `record.cumCreator`.
  */
-import { PublicKey, SYSVAR_CLOCK_PUBKEY, TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
@@ -170,16 +170,15 @@ async function keepingCfgs(ctx: AddonsContext): Promise<readonly PublicKey[]> {
 /**
  * `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
  * For what a leaver may lose, neither of which a second read can lower: `settled`, the market's own status; `atMost`, what of the fees its record gives the loss buffer; null: no record was read.
- * `atEnd`: the market has ended and keeps the stakers' part (at-end.ts). `keeps`: it has not ended and will keep it
+ * `atEnd`: the market has ended and keeps the stakers' part (at-end.ts)
  */
-export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; atEnd?: AtEnd; keeps?: true }
-/** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records.
- * The launcher names the Clock sysvar as `rentTo` of a market of a config that keeps, and of no other: such a market is never closed, and the program keeps nothing for one that can be */
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; atEnd?: AtEnd }
+/** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records. The market of a config that keeps is never closed */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
   const m = parseMarket(Buffer.from(a.data));
   if (m.marketId !== marketId) return null;
-  const stays = !!m.rentTo?.equals(SYSVAR_CLOCK_PUBKEY), keeping = stays && m.status === STATUS.RESOLVED ? await keepingCfgs(ctx) : [];
+  const keeping = m.status === STATUS.RESOLVED ? await keepingCfgs(ctx) : [];
   if (keeping.length) {
     const row = await recordAt(ctx, market, marketId);
     if (row && keeping.some((c) => c.equals(row.rec.cfg))) {
@@ -194,10 +193,10 @@ export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId:
     }
   }
   // the request's limit is lifted by the InsuranceModule of the same update as the launcher
-  const settled = m.status === STATUS.RESOLVED, resolved = settled && (await newSharesThere(ctx)), fees = m.rewardAccrued, none = fees === 0n ? 0n : null, will = stays && !settled ? { keeps: true as const } : {};
-  if (fees === 0n || !part) return { resolved, settled, fees, toBuffer: none, atMost: none, ...will };
+  const settled = m.status === STATUS.RESOLVED, resolved = settled && (await newSharesThere(ctx)), fees = m.rewardAccrued, none = fees === 0n ? 0n : null;
+  if (fees === 0n || !part) return { resolved, settled, fees, toBuffer: none, atMost: none };
   const row = await recordAt(ctx, market, marketId);
-  if (!row) return { resolved, settled, fees, toBuffer: null, atMost: null, ...will };
+  if (!row) return { resolved, settled, fees, toBuffer: null, atMost: null };
   const [pool, newShares] = await Promise.all([m.bufferAuth ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, newSharesThere(ctx)]);
   const buffer = (there: boolean) => feeParts(row.rec, fees, { buffer: there, pool: false }).buffer;
   return { resolved, settled, fees, toBuffer: buffer(takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares))), atMost: buffer(true) };
