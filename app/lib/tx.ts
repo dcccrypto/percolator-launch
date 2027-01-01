@@ -655,6 +655,9 @@ export function estimateFees(
   };
 }
 
+/** the payer's SOL as the node states it, asked in this one place: only a warning before sending rests on it */
+const askPayerBalance = async (connection: Connection, payer: PublicKey): Promise<number> => connection.getBalance(payer);
+
 /**
  * Check that the user has enough SOL to cover transaction fees — and, for
  * flows that create an on-chain account (BUG 17), the rent-exemption lamports
@@ -670,7 +673,7 @@ async function checkSufficientBalance(
   asked?: Promise<number>,
 ): Promise<void> {
   try {
-    const balance = await (asked ?? connection.getBalance(payer));
+    const balance = await (asked ?? askPayerBalance(connection, payer));
     // Add 10% buffer for potential fee fluctuations, plus the exact rent this
     // tx will pay to create an account (0 for a plain trade — never over-charge
     // it), plus MIN_SOL_BALANCE_LAMPORTS as extra headroom on ONLY the
@@ -1112,7 +1115,7 @@ async function sendTxRun({
       // The fee is asked for beside the simulation, not after it: neither needs the other, and the wallet opens a read earlier. It never rejects (getPriorityFee falls back)
       const feeAhead = attempt === 0 && computeUnitsFromSim ? getPriorityFee(connection) : null;
       // The balance likewise: what it is compared with needs the simulation's units, reading it does not. Its failure is looked at where it is used
-      const balanceAhead = attempt === 0 && computeUnitsFromSim ? (async () => connection.getBalance(feePayer))() : undefined;
+      const balanceAhead = attempt === 0 && computeUnitsFromSim ? askPayerBalance(connection, feePayer) : undefined;
       balanceAhead?.catch(() => {});
       let gateGreen = false;
       if (computeUnitsFromSim) {
