@@ -127,7 +127,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const place = cfg && me ? seatKey(cfg, me) : null, now = liveSeat(place); useSyncExternalStore(onLive, liveSeats, liveSeats);
   const view = !at ? undefined : now && (!read.data || newer(now, read.data)) ? now : read.data;
   useEffect(() => { if (place && read.data !== undefined) tellSeat(place, read.data); }, [place, read.data]);
-  const rent = useSWR(ctx && view === null ? "launch-rent" : null, () => rentPerByte(ctx!.conn), { revalidateOnFocus: false }).data;
+  const rent = useSWR(ctx && view === null ? "launch-rent" : null, async () => (await rentPerByte(ctx!.conn), undefined), { revalidateOnFocus: false }).data;
 
   // an empty seat that has traded, or a position that got smaller with no order of its own: did somebody else close it? Asked once for each state of the seat
   const under = useSWR(pool.data && view && ordered(view.seat.seq) && !view.ahead && (!view.account.positions.length || wasCut(view)) ? ["seat-under", at58, `${view.seat.seq}`, `${heldOf(view)}`] : null, () => closedUnder(ctx!.conn, ctx!.dep.risk!.program, view!, view!.account.positions.length ? undefined : pool.data!.percolator), { revalidateOnFocus: false, revalidateIfStale: false, revalidateOnReconnect: false });
