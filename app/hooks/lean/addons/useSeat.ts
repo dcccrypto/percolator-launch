@@ -248,7 +248,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     if (allow && !k) { k = await keysOf().make(); await keysOf().put(at58!, k); }
     // another tab of this browser may have allowed it since this page looked: then there is nothing to sign
     else if (k && amount === 0n) { const v = await freshSeat(); if (keyWorks(v.seat, k.publicKey, slotOf(v, lane?.slot()))) { if (here()) setKey(k); return v; } }
-    const { signature, plan } = await sendTx(p, "Waiting for your wallet…", () => planEnter({ ...base(), amount, fresh: !view, ...(k ? { key: k.publicKey } : {}) }).then((plan) => { planned?.(plan); return plan; }));
+    const { signature, plan } = await sendTx(p, "Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }).then((plan) => { planned?.(plan); return plan; }));
     out.current.add(p); landed?.(); if (k && here()) setKey(k); if (plan.portfolio) madePortfolio(at!, plan.portfolio);
     // a node that does not name the slot yet can show the seat from before the money: that is not money that has left
     let v: SeatView;
