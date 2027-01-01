@@ -3,10 +3,11 @@
 set -euo pipefail
 here="$PWD"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout /tmp/front.key -out /tmp/front.crt 2>/dev/null
-export NEXT_PUBLIC_PERCOLATOR_ENGINE=lean NEXT_PUBLIC_LEAN_DEPLOYMENT_URL=/lean-deployment.json NEXT_PUBLIC_DEFAULT_NETWORK=devnet \
+export NEXT_PUBLIC_PERCOLATOR_ENGINE=lean NEXT_PUBLIC_DEFAULT_NETWORK=devnet \
   NEXT_PUBLIC_LEAN_INDEXER_URL=https://devnet-indexer-aws.percolator.trade NEXT_TELEMETRY_DISABLED=1
+NEXT_PUBLIC_LEAN_DEPLOYMENT="$(node measure/live-deployment.mjs)"; export NEXT_PUBLIC_LEAN_DEPLOYMENT
 for s in base head; do
-  ( cd $s && pnpm install --frozen-lockfile >/dev/null && curl -sf https://devnet.percolator.trade/lean-deployment.json -o app/public/lean-deployment.json && cd app && pnpm exec next build >"$here/build-$s.log" 2>&1 ) || { tail -40 build-$s.log; exit 1; }
+  ( cd $s && pnpm install --frozen-lockfile && cd app && pnpm exec next build ) >"$here/build-$s.log" 2>&1 || { tail -60 build-$s.log; exit 1; }
 done
 (cd base/app && nohup pnpm exec next start -p 3001 >"$here/next-base.log" 2>&1 &)
 (cd head/app && nohup pnpm exec next start -p 3002 >"$here/next-head.log" 2>&1 &)
