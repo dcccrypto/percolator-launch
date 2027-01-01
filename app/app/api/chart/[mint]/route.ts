@@ -34,7 +34,8 @@
  * the client's oracle-price fallback (useTokenChart / TradingChart) still
  * has something to draw instead of erroring out.
  *
- * Response: { candles: CandleData[], poolAddress: string | null, cached: boolean }
+ * Response: { candles: CandleData[], poolAddress: string | null, cached: boolean, at?: number }
+ * (`at`: when these candles were read from the source, unix ms; absent where there are none)
  */
 
 import { type NextRequest, NextResponse } from "next/server";
@@ -313,16 +314,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
     // free (see HISTORICAL_CACHE_HEADERS).
     if (cached && age < ttl) {
       return NextResponse.json(
-        { candles: cached.candles, poolAddress: pool, cached: true },
+        { candles: cached.candles, poolAddress: pool, cached: true, at: cached.at },
         { headers: cacheHeaders },
       );
     }
 
-    if (!candleFlights.has(cacheKey) && !fetches.take(getClientIp(req))) return NextResponse.json({ candles: cached?.candles ?? [], poolAddress: pool, cached: !!cached }, { headers: { ...NO_STORE_HEADERS, "Retry-After": "60" } });
+    if (!candleFlights.has(cacheKey) && !fetches.take(getClientIp(req))) return NextResponse.json({ candles: cached?.candles ?? [], poolAddress: pool, cached: !!cached, ...(cached ? { at: cached.at } : {}) }, { headers: { ...NO_STORE_HEADERS, "Retry-After": "60" } });
     const candles = await joinFlight(candleFlights, cacheKey, () => fetchCandles(pool, canonicalMint, timeframe, aggregate, limit, before));
     if (candles.length > 0) {
       boundedSet(candleCache, cacheKey, { candles, at: Date.now() }, CACHE_MAX_ENTRIES);
-      return NextResponse.json({ candles, poolAddress: pool, cached: false }, { headers: cacheHeaders });
+      return NextResponse.json({ candles, poolAddress: pool, cached: false, at: Date.now() }, { headers: cacheHeaders });
     }
 
     // Empty fetch = usually a GT 429, not "this pool has no history" — for
@@ -333,7 +334,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
     // entry was evicted, where there's nothing to fall back to anyway.)
     if (cached && age < CANDLE_STALE_MAX_MS && cached.candles.length > 0) {
       return NextResponse.json(
-        { candles: cached.candles, poolAddress: pool, cached: true },
+        { candles: cached.candles, poolAddress: pool, cached: true, at: cached.at },
         { headers: NO_STORE_HEADERS },
       );
     }
