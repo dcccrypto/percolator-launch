@@ -33,7 +33,7 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest })
         <summary className="flex min-h-11 cursor-pointer select-none items-center justify-center text-ink underline decoration-line-strong underline-offset-4">Details</summary>
         <div data-testid="start-rules" className="space-y-1 pb-3">
           <p className="text-ink">Which tokens qualify</p>
-          <p>At least {dollars(rules.minLiquidityUsd)} in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora (DLMM pools do not count).</p>
+          <p>At least {dollars(rules.minLiquidityUsd)} in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora (DLMM pools do not count). A pool counts for at most twice its smaller side, and not at all when we find that one owner, or three, could empty it or leave too little in it (except the few we let in by name).</p>
           <p>At least {dollars(rules.minQuoteSideUsd)} of SOL or USDC on the other side of one pool.</p>
           <p>Trading for {rules.minAgeHours} hours or more.</p>
           <p>The price is read from the token&apos;s own pools; two are read together only within {rules.maxDisagreement * 100}% of each other.</p>
