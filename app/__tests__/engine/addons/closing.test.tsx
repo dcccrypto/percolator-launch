@@ -54,12 +54,12 @@ describe("the date", () => {
     expect(closingOf({ lock: { end: 1n, now: null } })?.ended).toBe(false); expect(closingOf({ lock: { end: 1n } })?.ended).toBe(false);
   });
   it("traders read it before it comes; after it nothing opens, whatever else is wrong with the price", () => {
-    expect(closingLine({ end: NOW, ended: false })).toContain(`This market closes on ${lockDate(NOW)}`); expect(openBlockLine({ lock: { end: NOW, now: NOW - 1n } })).toBeNull();
+    expect(closingLine({ end: NOW, ended: false })).toBe(`This market closes on ${lockDate(NOW)}. If you have a position, close it and take your profit before then: after that date a win may not be paid in full. From then on nobody can open here, and anybody may close the positions that are left.`); expect(closingLine({ end: NOW, ended: true })).toMatch(/close it now: .* a win is paid in full/); expect(openBlockLine({ lock: { end: NOW, now: NOW - 1n } })).toBeNull();
     expect(openBlockLine({ lock: { end: NOW, now: NOW }, priceCheck: "old" })).toBe(closingLine({ end: NOW, ended: true }));
   });
   it("a clock that was not read: the date is said, and neither before nor after it", () => {
-    const c = closingOf({ lock: { end: NOW, now: null } })!; expect(c).toEqual({ end: NOW, ended: false, unread: true }); expect(closingLine(c)).toMatch(/^The closing date of this market is /); expect(closingLine(c)).not.toMatch(/closes on|closed on|Close yours/);
-    const m = { market: "m", name: "PENGU", ended: false, pool: false, idle: 0n, hasPosition: true, lock: { end: NOW, now: null } }; expect(ownerNotices({ positions: [], markets: [m], fees: [], buffers: [] }).map((x) => x.text)).toEqual([`The closing date of PENGU is ${lockDay(NOW)}, and you have a position there`]);
+    const c = closingOf({ lock: { end: NOW, now: null } })!; expect(c).toEqual({ end: NOW, ended: false, unread: true }); expect(closingLine(c)).toMatch(/^The closing date of this market is /); expect(closingLine(c)).not.toMatch(/closes on|closed on|close it/i); expect(closingLine(c)).toMatch(/take your profit before then: after that date a win may not be paid in full/);
+    const m = { market: "m", name: "PENGU", ended: false, pool: false, idle: 0n, hasPosition: true, lock: { end: NOW, now: null } }; expect(ownerNotices({ positions: [], markets: [m], fees: [], buffers: [] }).map((x) => x.text)).toEqual([`The closing date of PENGU is ${lockDay(NOW)}: take your profit there before then, a win may not be paid in full later`]);
   });
   it("the creator's vault is called free only when that is known", () => {
     const at = (now: bigint | null, o: object = {}) => ({ status: 0, lock: { end: NOW as bigint | null, now }, ...o });
@@ -70,8 +70,8 @@ describe("the date", () => {
   });
   it("the header tells who holds there, and nobody else", () => {
     const m = { market: "m", name: "PENGU", ended: false, pool: false, idle: 0n, lock: { end: NOW, now: NOW - 1n } }, said = (o: object) => ownerNotices({ positions: [], markets: [{ ...m, hasPosition: true, ...o }], fees: [], buffers: [] }).map((x) => x.text);
-    expect(said({})).toEqual([`PENGU closes on ${lockDay(NOW)}: close your position before then`]); expect(said({ hasPosition: false })).toEqual([]); expect(said({ lock: { end: null } })).toEqual([]);
-    expect(said({ lock: { end: NOW, now: NOW } })).toEqual(["PENGU has closed: your position there may be closed at any time"]);
+    expect(said({})).toEqual([`PENGU closes on ${lockDay(NOW)}: take your profit and close your position before then, a win may not be paid in full later`]); expect(said({ hasPosition: false })).toEqual([]); expect(said({ lock: { end: null } })).toEqual([]);
+    expect(said({ lock: { end: NOW, now: NOW } })).toEqual(["PENGU has closed: close your position there now, a win may not be paid in full later"]);
   });
   it("an emptied vault of a closed market is not said to open again", () => {
     const t = { stage: "no-liquidity" as const, lpEquity: 0n, lpAuth: null }; expect(stageLine(t)).toMatch(/open the market again/); expect(stageLine(t, true)).not.toMatch(/again/);

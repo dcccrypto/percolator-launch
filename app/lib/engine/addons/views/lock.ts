@@ -29,12 +29,12 @@ export const lockDay = (secs: bigint): string => new Date(Number(secs) * 1000).t
 export function closingOf(it: { lock?: { end: bigint | null; now?: bigint | null } }): { end: bigint; ended: boolean; unread?: true } | null {
   const l = it.lock; return !l || l.end === null ? null : { end: l.end, ended: l.now != null && l.now >= l.end, ...(l.now == null ? { unread: true as const } : {}) };
 }
-/** what a trader reads from the day of the notice on: before the date, and after it */
+/** What a trader reads from the day of the notice on: before the date, and after it. Who stays in is closed at the market's price on chain, which can be behind the token's, or held where the vault can pay no more: so the win is named first */
 export const closingLine = (c: { end: bigint; ended: boolean; unread?: true }): string => (c.unread
-  ? `The closing date of this market is ${lockDate(c.end)}. From then on nobody can open here, and anybody may close the positions that are left.`
+  ? `The closing date of this market is ${lockDate(c.end)}. If you have a position, take your profit before then: after that date a win may not be paid in full. From then on nobody can open here, and anybody may close the positions that are left.`
   : c.ended
-  ? `This market closed on ${lockDate(c.end)}. Nobody can open here any more, and anybody may close the positions that are left. You can close yours, and send your money to your wallet.`
-  : `This market closes on ${lockDate(c.end)}. From then on nobody can open here, and anybody may close the positions that are left. Close yours before that to choose the moment yourself.`);
+  ? `This market closed on ${lockDate(c.end)}. If you have a position, close it now: the longer you wait, the less sure it is that a win is paid in full. Nobody can open here any more, and anybody may close the positions that are left. What is yours you can send to your wallet.`
+  : `This market closes on ${lockDate(c.end)}. If you have a position, close it and take your profit before then: after that date a win may not be paid in full. From then on nobody can open here, and anybody may close the positions that are left.`);
 /** the creator's line under the money in a locked vault. `held`: positions keep it in; null = not known. A market that has ended by its status opens to nobody, so its date is only the lock's */
 export function lockedVaultLine(it: { status?: number; lock?: { end: bigint | null; now?: bigint | null } }, held: boolean | null): string | null {
   const c = closingOf(it), over = it.status !== undefined && it.status !== 0; if (!it.lock) return null;

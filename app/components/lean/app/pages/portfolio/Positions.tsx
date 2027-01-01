@@ -10,7 +10,7 @@ import { underLine, useClosedUnder } from "@/hooks/lean/addons/useClosedUnder";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
-import { closingOf, lockDate, lockDay } from "@/lib/engine/addons/views/lock";
+import { closingLine, closingOf, lockDay } from "@/lib/engine/addons/views/lock";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { marketWarnings } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -52,7 +52,7 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; /** op
 const inUnit = (it: MarketItem, per: Per): MarketItem => ((it.unitExp != null && !it.unitGuess) || per === null ? it : { ...it, unitExp: per === 1n ? -6 : per === 1_000n ? -9 : -12 });
 
 /** from the day of the notice on: when this market closes */
-const closes = (it: MarketItem) => { const c = marketGroup(it) === "ended" ? null : closingOf(it); return c ? <span data-testid="lean-position-closes" className="text-warn" title={lockDate(c.end)}>{c.unread ? "Closing date:" : c.ended ? "Closed on" : "Closes on"} {lockDay(c.end)}</span> : null; };
+const closes = (it: MarketItem) => { const c = marketGroup(it) === "ended" ? null : closingOf(it); return c ? <span data-testid="lean-position-closes" className="text-warn" title={closingLine(c)}>{c.unread ? "Closing date:" : c.ended ? "Closed on" : "Closes on"} {lockDay(c.end)}</span> : null; };
 
 export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const { rows, markets, account } = p.positions, [open, setOpen] = useState<string | null>(null), [sending, setSending] = useState(false), w58 = account.wallet?.toBase58();
