@@ -43,6 +43,7 @@ it("left before the chart stands: the others wait for the page that was pressed"
 });
 
 it("the chart's library is asked for behind the page's own code, and only on the trade page", async () => {
+  Object.defineProperty(window.navigator, "vendor", { value: "Google Inc.", configurable: true }); // jsdom says it is made by Apple, where nothing is asked for early (library-ahead.test.ts)
   for (const [at, want] of [["/trade/abc", 1], ["/markets", 0]] as const) {
     vi.resetModules(); window.history.replaceState(null, "", at);
     const asked = vi.fn(); vi.stubEnv("NEXT_PUBLIC_TV_LIBRARY_VERSION", "v1.0.0"); vi.stubEnv("NEXT_PUBLIC_TV_AHEAD", "/charting_library/bundles/library.0a.js"); vi.stubGlobal("fetch", async (u: string) => { asked(u); return new Response("x"); });

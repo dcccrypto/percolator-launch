@@ -56,40 +56,11 @@ describe("the chart library's files", () => {
     (await arrive(at)).fetchLibraryAhead();
     expect(asked).toEqual([]);
   });
-  describe("in Apple's browsers, which do not join a request to one on its way", () => {
-    const soon = async (p: Promise<void>) => { let done = false; void p.then(() => { done = true; }); await new Promise((r) => setTimeout(r, 20)); return done; };
-    beforeEach(() => maker("Apple Computer, Inc."));
-    it("the chart may begin when both are here", async () => {
-      let come = (_: Response) => {}; answer = () => new Promise((r) => { come = r; });
-      const next = () => { come(new Response("x")); };
-      const m = await arrive("/trade/abc"), here = m.libraryHere(5_000);
-      expect(await soon(here)).toBe(false);
-      next();
-      expect(await soon(here)).toBe(false);
-      expect(asked).toEqual([A, B]);
-      next();
-      expect(await soon(here)).toBe(true);
-    });
-    it("the chart does not wait for one that failed, was stopped, was never asked for, or is late", async () => {
-      answer = async () => { throw new TypeError("offline"); };
-      expect(await soon((await arrive("/trade/abc")).libraryHere(5_000))).toBe(true);
-      vi.resetModules();
-      vi.stubGlobal("fetch", vi.fn((_u: string, o: RequestInit) => new Promise((_r, no) => o.signal!.addEventListener("abort", () => no(new DOMException("", "AbortError"))))));
-      const m = await arrive("/trade/abc"), here = m.libraryHere(5_000);
-      expect(await soon(here)).toBe(false);
-      (await import("@/lib/chart-first")).pressed("/stake");
-      expect(await soon(here)).toBe(true);
-      vi.resetModules();
-      expect(await soon((await arrive("/markets")).libraryHere(5_000))).toBe(true);
-      vi.resetModules(); vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-      expect(await soon((await arrive("/trade/abc")).libraryHere(5))).toBe(true);
-    });
-  });
-  it("in the others the chart begins at once, for its own request joins ours", async () => {
-    answer = () => new Promise(() => {});
-    const m = await arrive("/trade/abc"); let done = false; void m.libraryHere(5_000).then(() => { done = true; });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(done).toBe(true);
+  it("are not asked for in Apple's browsers, which do not join the library's own request to one on its way", async () => {
+    maker("Apple Computer, Inc.");
+    (await arrive("/trade/abc")).fetchLibraryAhead();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked).toEqual([]);
   });
   it("are found by name at build time; a library without them gives none", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "tv-"));

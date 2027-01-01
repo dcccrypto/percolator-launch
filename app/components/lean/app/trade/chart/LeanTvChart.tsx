@@ -7,7 +7,6 @@
  */
 import { useCallback, useEffect, useRef, useState, type FC, type MutableRefObject } from "react";
 import { DARK_THEME, LIGHT_THEME, useChartTheme } from "@/hooks/useChartTheme";
-import { libraryHere } from "@/lib/tv/ahead";
 import { TV_READY_TIMEOUT_MS } from "@/lib/tv/config";
 import type { ChartDataProvider } from "@/lib/tv/data/provider";
 import { createTvDatafeed } from "@/lib/tv/datafeed";
@@ -62,10 +61,6 @@ export const LeanTvChart: FC<{
       let TV;
       try { TV = await loadTradingView(); } catch (e) { fail(e instanceof TvLoadError ? `load-${e.reason}` : "load-error"); return; }
       if (dead) return;
-      // one limit for the wait and the chart together
-      const until = Date.now() + TV_READY_TIMEOUT_MS;
-      await libraryHere(TV_READY_TIMEOUT_MS);
-      if (dead) return;
       const saveLoad = new LocalStorageSaveLoadAdapter(storage), saved = await loadSlabLayout(saveLoad, slab), container = box.current;
       if (dead || !container) return;
       const themeName = siteTheme();
@@ -86,7 +81,7 @@ export const LeanTvChart: FC<{
       if (storage.getItem("perc:tv:debug") === "1") (window as { __percTvWidget?: TvWidget }).__percTvWidget = widget;
       const w = widget;
       let late: ReturnType<typeof setTimeout> | undefined;
-      const ok = await Promise.race([w.chartReady().then(() => true, () => false), new Promise<boolean>((r) => { late = setTimeout(() => r(false), until - Date.now()); })]);
+      const ok = await Promise.race([w.chartReady().then(() => true, () => false), new Promise<boolean>((r) => { late = setTimeout(() => r(false), TV_READY_TIMEOUT_MS); })]);
       clearTimeout(late);
       if (dead) return;
       if (!ok) { fail("ready-timeout"); return; }
