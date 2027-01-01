@@ -59,13 +59,16 @@ describe("the chart library's files", () => {
   describe("in Apple's browsers, which do not join a request to one on its way", () => {
     const soon = async (p: Promise<void>) => { let done = false; void p.then(() => { done = true; }); await new Promise((r) => setTimeout(r, 20)); return done; };
     beforeEach(() => maker("Apple Computer, Inc."));
-    it("the first alone is asked for, and the chart may begin when it is here", async () => {
+    it("the chart may begin when both are here", async () => {
       let come = (_: Response) => {}; answer = () => new Promise((r) => { come = r; });
+      const next = () => { come(new Response("x")); };
       const m = await arrive("/trade/abc"), here = m.libraryHere(5_000);
       expect(await soon(here)).toBe(false);
-      come(new Response("x"));
+      next();
+      expect(await soon(here)).toBe(false);
+      expect(asked).toEqual([A, B]);
+      next();
       expect(await soon(here)).toBe(true);
-      expect(asked).toEqual([A]);
     });
     it("the chart does not wait for one that failed, was stopped, was never asked for, or is late", async () => {
       answer = async () => { throw new TypeError("offline"); };

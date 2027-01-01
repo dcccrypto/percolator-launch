@@ -17,7 +17,7 @@ vi.mock("@/components/lean/app/trade/chart/LeanPlainChart", () => ({ LeanPlainCh
 vi.mock("@/hooks/useIsLargeScreen", () => ({ useIsLargeScreen: () => true }));
 vi.mock("@/lib/tv/config", async (orig) => ({ ...(await orig<typeof import("@/lib/tv/config")>()), tvLibraryVersion: () => version }));
 const someWallet = () => ({ toBase58: () => "So11111111111111111111111111111111111111112" });
-/** the early library file, as lib/tv/ahead.ts tells of it */
+/** the early library files, as lib/tv/ahead.ts tells of it */
 let here: (ms: number) => Promise<void> = () => Promise.resolve(), plainBuilt = 0;
 vi.mock("@/lib/tv/ahead", () => ({ fetchLibraryAhead: () => {}, libraryForThisVisit: () => {}, libraryHere: (ms: number) => here(ms) }));
 /** a part of TradingView's panel throws */
@@ -87,7 +87,7 @@ describe("LeanChart", () => {
     expect([built.length, removed.mock.calls.length]).toEqual([2, 1]);
   });
 
-  it("the chart begins when the early library file is here; the wait and the chart share one limit", async () => {
+  it("the chart begins when the early library files are here; the wait and the chart share one limit", async () => {
     let come = () => {}, asked = 0; here = (ms) => { asked = ms; return new Promise((r) => { come = r; }); };
     const limits = vi.spyOn(globalThis, "setTimeout");
     render(<LeanChart it={market()} />);
