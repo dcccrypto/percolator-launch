@@ -53,7 +53,7 @@ async function creatorOf() {
   const sender = async ({ plan }: Any) => { hooks.before?.(plan.label, plan); sizes[plan.label] = planWireSize(plan, me); const r = put(plan.instructions, [creator, ...plan.signers]); if (r !== "ok") throw new Error(`Transaction failed: {"InstructionError":[0,{"Custom":${r.split(" ")[1]}}]}`); sent.push(plan.label); return `sig${sent.length}`; };
   const feed = { status: "ready" as const, feed: x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, priceUsd: null, flags: [] };
   const press = (o: { ctx?: Any; resume?: string; deps?: object; /** the yes to the question */ plainOk?: Any } = {}): Promise<Any> => { invalidateReads(); return launchTokenFlow({ ctx: o.ctx ?? c, wallet: { publicKey: me, signTransaction: async (t: Transaction) => t }, store, feed: async () => feed, sender, sleep: async () => {}, ...o.deps } as Any,
-    { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", stakeLocked: true, choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(o.resume ? { resume: new PublicKey(o.resume) } : {}), ...(o.plainOk ? { plainOk: o.plainOk } : {}) }).then((r) => ({ said: r.state.stage as string, market: new PublicKey(r.market) as PublicKey | null, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, market: null, plain: false, ...(e instanceof LockAsk ? { ask: e } : {}) })); };
+    { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", /* a page of a deployment without the lock does not say it */ ...(o.ctx === plain ? {} : { stakeLocked: true }), choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(o.resume ? { resume: new PublicKey(o.resume) } : {}), ...(o.plainOk ? { plainOk: o.plainOk } : {}) }).then((r) => ({ said: r.state.stage as string, market: new PublicKey(r.market) as PublicKey | null, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, market: null, plain: false, ...(e instanceof LockAsk ? { ask: e } : {}) })); };
   const stopBefore = (label: string) => { hooks.before = (l) => { if (l === label) { hooks.before = undefined; throw new Error("User rejected the request."); } }; };
   const left = async () => { invalidateReads(); return unfinishedHere({ ctx: c, store, creator: me }); }, stakes = async (market: PublicKey, ctx1 = c) => { invalidateReads(); return (await readBuffers(ctx1, me)).filter((b) => b.pool.market.equals(market)); };
   const end = (market: PublicKey) => { w.warp((w.market(market).maxStaleness as bigint) + 10n); w.send([startWindDown(w.programs.percolator, { market })]).must(); }, settle = (market: PublicKey) => { w.send([resolveMarket(w.programs.percolator, { market })]).must(); invalidateReads(); };
@@ -192,7 +192,10 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     for (const lock of [true, false]) for (const when of ["before", "in it"]) {
       const { s, record, lands, noLock } = await onItsWay(), says: string[] = []; if (!lock) noLock(); if (when === "before") says.push(lands());
       // the page asks for the price feed after it has looked at the launch, and before it pays
-      const r = await s.press({ resume: record, ...(when === "in it" ? { deps: { feed: async () => { if (!says.length) says.push(lands()); return s.feed; } } } : {}) });
+      const again = { resume: record, ...(when === "in it" ? { deps: { feed: async () => { if (!says.length) says.push(lands()); return s.feed; } } } : {}) };
+      let r = await s.press(again);
+      // without the lock, and the stake not there yet: asked before the server is, and the yes goes on to where it lands
+      if (r.ask) { expect([lock, when, says]).toEqual([false, "in it", []]); r = await s.press({ ...again, plainOk: r.ask.answer }); }
       expect(says).toEqual(["ok"]); expect(r).toMatchObject({ said: "ready", plain: false }); expect(s.sent).toEqual([ACCOUNTS, MARKET, PRICE, OPEN]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(paid);
     }
   }, 120_000);

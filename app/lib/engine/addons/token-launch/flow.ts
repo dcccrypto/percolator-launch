@@ -53,7 +53,7 @@ export const FEED_START_MS = 90_000, FIRST_PRICE_MS = 180_000, FEED_LOOK_MS = 75
 export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 /** this token cannot have a market (any more): the reasons are sentences for the user */
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
-export const askNoLock = (made: boolean): string => `Your insurance stake cannot go into the program's lock this time. No USDC went in. Without the lock the program does not hold your stake; only this site's rule keeps it in. Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
+export const askNoLock = (made: boolean): string => `Your insurance stake cannot go into the program's lock this time. This press sent no USDC. Without the lock the program does not hold your stake; only this site's rule keeps it in. Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
 /** the page had said the lock and the stake cannot go into it: no plain deposit of it is signed for before the creator has answered */
 export class LockAsk extends LaunchPaused { override name = "LockAsk"; answer: PlainOk = { finish: false }; constructor(/** the launch to go on with; null = no market was made */ readonly record: string | null) { super(askNoLock(record !== null)); } }
 export const WALLET_TOO_LONG = "Your wallet makes this transaction too large to send, so it was not sent.";
