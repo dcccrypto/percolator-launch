@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createApproveInstruction, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MktOff, parseMarket, parseModuleInsReceipt, resolveMarket, startWindDown } from "@percolator/lean";
-import { SDK, U, realWorld } from "./real-world";
+import { SDK, U, inFourParts, liquidityShare, realWorld } from "./real-world";
 import { getTransactionDecoder } from "@solana/kit";
 const net = vi.hoisted(() => ({ broadcast: null as null | ((tx: unknown) => string), feeds: null as unknown }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), broadcastSignedTx: async (_c: unknown, tx: unknown) => net.broadcast!(tx) }));
@@ -38,7 +38,8 @@ const HELD = { at: "locked", end: null, amount: DEFAULT_BUFFER }, FREE = { ...HE
 /** what a node says of a program's data account: LiteSVM keeps none */
 const programData = (elf: Buffer) => { const b = Buffer.concat([Buffer.alloc(45), elf]); b.writeUInt32LE(3, 0); b.writeBigUInt64LE(BigInt(++deploys), 4); return b; }; let deploys = 0;
 async function creatorOf() {
-  const s = await realWorld(), { w, x, conn, ctx } = s, creator = Keypair.generate(), me = creator.publicKey, mint = ctx.lean.deployment.quoteMint, ata = getAssociatedTokenAddressSync(mint, me); w.fund(me);
+  const s = await inFourParts(() => realWorld()), { w, x, conn, ctx } = s, creator = Keypair.generate(), me = creator.publicKey, mint = ctx.lean.deployment.quoteMint, ata = getAssociatedTokenAddressSync(mint, me); w.fund(me);
+  expect(liquidityShare(s)).toBe(4_800n); // the split of devnet's launches
   w.svm.addProgramFromFile(LOCKER.toBase58(), ELF);
   w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, mint), createTransferInstruction(w.tokenAccount(me, HAS), ata, me, HAS)], [creator]).must();
   const full: Any = Object.assign(Object.create(conn), { getBalance: async () => 5_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: `${w.tokens(ata)}` } }), getBlockHeight: async () => Number(w.slot),

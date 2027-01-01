@@ -12,15 +12,7 @@ import { launchCfg, planClaim, readEarnings } from "@/lib/engine/addons/launcher
 import { planWireSize } from "@/lib/engine/addons/views/enable";
 import { forgetScans } from "@/lib/engine/scan";
 import { invalidateReads } from "@/lib/engine/poll";
-import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
-
-/** the market that `make` makes is under the split of four parts, as every launch is now (the SDK's test world reads no setting for it) */
-async function inFourParts<T>(make: () => Promise<T>): Promise<T> {
-  const { LaunchWorld } = (await import(/* @vite-ignore */ `${SDK}/test/e2e/launch-world.ts`)) as { LaunchWorld: { prototype: { userMarket: (...a: unknown[]) => unknown; fourParts: () => void } } };
-  const was = LaunchWorld.prototype.userMarket;
-  LaunchWorld.prototype.userMarket = function (this: typeof LaunchWorld.prototype, ...a: unknown[]) { this.fourParts(); return was.apply(this, a); };
-  try { return await make(); } finally { LaunchWorld.prototype.userMarket = was; }
-}
+import { SDK, U, deliver, inFourParts, realWorld, sitDown } from "./real-world";
 
 describe.skipIf(!SDK)("the creator's usual token account belongs to somebody else", () => {
   it.each([

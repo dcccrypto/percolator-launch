@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The insurance fund's Withdraw press in a settled market, through the app's own plans, on the REAL programs: what the button shows is what the wallet gets.
+ * The insurance fund's Withdraw press in a settled market, through the app's own plans, on the REAL programs: the wallet gets the figure that the button is given (`bufferState().pays`; no button is drawn here).
  * settled-stake.test.ts holds the instruction that is built; these rows hold the payment. Needs the SDK's checkout and the program files (see real-world.ts); run by the "Real program rows" workflow.
  */
 import { readFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import { bufferState, planBufferAdd, planBufferAsk, planBufferTake, readBuffers 
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
 import { PROGRAM_LOADER, programDataOf } from "@/lib/engine/addons/views/programs-now";
-import { SDK, U, deliver, realWorld } from "./real-world";
+import { SDK, U, deliver, inFourParts, liquidityShare, realWorld } from "./real-world";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
 type Any = any;
@@ -25,7 +25,8 @@ function answersForTheLauncher(ctx: Any) {
 
 /** a wallet with 200 in the insurance fund of a market that runs */
 async function staked() {
-  const s = await realWorld("user"), { w, x, wallet, ctx } = s, owner = wallet.publicKey;
+  const s = await inFourParts(() => realWorld("user")), { w, x, wallet, ctx } = s, owner = wallet.publicKey;
+  expect(liquidityShare(s)).toBe(4_800n); // the split of devnet's launches
   answersForTheLauncher(ctx);
   const { mint } = await ctx.lean.client.vaultAccounts(), ata = getAssociatedTokenAddressSync(mint, owner), src = w.tokenAccount(owner, 300n * U);
   w.send([createAssociatedTokenAccountIdempotentInstruction(owner, ata, owner, mint), createTransferInstruction(src, ata, owner, 300n * U)], [wallet]).must();
@@ -43,6 +44,8 @@ async function staked() {
   const first = await read(), at = { receipt: first.address, owner };
   return { ...s, send, read, purse, fund, settle, at, first };
 }
+/** to a hundredth of a cent: the shares' arithmetic rounds down */
+const near = (got: bigint, want: bigint) => { expect(got - want).toBeLessThanOrEqual(100n); expect(want - got).toBeLessThanOrEqual(100n); };
 const ready = (s: Any) => { const st = bufferState(s); if (st.at !== "ready") throw new Error(`the request is ${st.at}, not ready`); return st; };
 
 describe.skipIf(!SDK)("the Withdraw press in a settled market", () => {
@@ -60,8 +63,12 @@ describe.skipIf(!SDK)("the Withdraw press in a settled market", () => {
     const { pays } = ready(await t.read()), had = t.purse();
     // the shares' part, above or under what was asked for, as the fund went
     expect(pays > asked).toBe(pct > 1000n); expect(pays < asked).toBe(pct < 1000n);
+    near(pays, (asked * pct) / 1000n);
     expect(t.send(await planBufferTake(t.ctx, { ...t.at, shown: pays })).ok).toBe(true);
     expect(t.purse() - had).toBe(pays);
+    // a part leaves the other shares in the fund
+    if (amount) near((await t.read()).receipt.shares, receipt.shares - (receipt.shares * amount) / worth);
+    else expect((await readBuffers(t.ctx, t.at.owner)).filter((b) => b.receipt.shares > 0n)).toEqual([]);
   }, 60_000);
   it("goes out when the market was settled after the page was drawn, and pays the shares' part", async () => {
     const t = await staked();

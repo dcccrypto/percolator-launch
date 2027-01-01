@@ -35,6 +35,15 @@ export const deliver = (w: Any, keys: readonly Keypair[], refused?: (code: unkno
   const list = ixs as TransactionInstruction[], named = (k: Keypair) => list.some((q) => q.keys.some((m) => m.isSigner && m.pubkey.equals(k.publicKey)));
   const r = w.send(list, [...keys.filter(named), ...(signers as Keypair[])]) as { ok: boolean; code?: unknown }; if (!r.ok) refused?.(r.code); return r;
 };
+/** the market that `make` makes is under the split of four parts, as every launch on devnet is (the SDK's test world reads no setting for it) */
+export async function inFourParts<T>(make: () => Promise<T>): Promise<T> {
+  const { LaunchWorld } = (await at("launch-world")) as { LaunchWorld: { prototype: { userMarket: (...a: unknown[]) => unknown; fourParts: () => void } } };
+  const was = LaunchWorld.prototype.userMarket;
+  LaunchWorld.prototype.userMarket = function (this: typeof LaunchWorld.prototype, ...a: unknown[]) { this.fourParts(); return was.apply(this, a); };
+  try { return await make(); } finally { LaunchWorld.prototype.userMarket = was; }
+}
+/** the liquidity share of the Launcher config that `s` launches under: 4,800 in four parts, 0 in three */
+export const liquidityShare = (s: RealWorld): bigint => (s.w.data(s.w.lcfg.publicKey) as Buffer).readBigUInt64LE(440);
 /** a seat with money, and a position when `qty` is not 0 */
 export async function sitDown(s: RealWorld, money: bigint, qty: bigint, buys = true) {
   const { w, x, wallet, desk, conn } = s, po = companions.poolOrders, me = wallet.publicKey, account = Keypair.generate(), nacl = (await import("tweetnacl")).default;

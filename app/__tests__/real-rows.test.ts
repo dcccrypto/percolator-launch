@@ -62,6 +62,9 @@ describe("the list", () => {
     for (const f of Object.keys(list.files)) expect(existsSync(join(app, f)), f).toBe(true);
     expect(new Set(list.programs.map((p) => p.name)).size).toBe(list.programs.length);
   });
+  it("is run with no retry: the config retries three times in CI, and a row that passes on a later try has not passed", () => {
+    expect(readFileSync(join(app, "..", ".github", "workflows", "real-rows.yml"), "utf8")).toMatch(/pnpm exec vitest run \$files --retry=0 /);
+  });
   it("holds the opening-stake build that the page expects", () => {
     expect(list.programs.find((p) => p.name === "opening_stake")).toMatchObject({ len: STAKE_LOCK_BUILD.bytes, sha256: STAKE_LOCK_BUILD.sha256 });
   });
