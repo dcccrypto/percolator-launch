@@ -106,18 +106,20 @@ export const AGREED_MS = 120_000;
 export const mostLeft = (waiting: bigint): bigint => { const more = waiting / 10n; return ((waiting + (more > 10n * CENT ? more : 10n * CENT) + CENT - 1n) / CENT) * CENT; };
 /**
  * The yes to `feesStayFirst`: one way out of one stake, asked `at`, while no more than `upTo` waits in the market and no more than `own` of it would be the leaver's. It holds until a press of it
- * has gone through. `of`, `fund`: what waited at the question, and what of that the market's record gives the buffer (null: not read)
+ * has gone through. `split`: what the market's record gives the buffer, in hundredths of a percent (null: not known)
  */
-export interface Yes { at: number; upTo: bigint; own: bigint; of: bigint; fund: bigint | null }
-export class FeesStayFirst extends Error { readonly yes: Omit<Yes, "at">; constructor(waiting: bigint, own: bigint, fund: bigint | null = null) { super(feesStayFirst(waiting, own)); this.yes = { upTo: mostLeft(waiting), own: mostLeft(own), of: waiting, fund }; } }
+export interface Yes { at: number; upTo: bigint; own: bigint; split: bigint | null }
+export class FeesStayFirst extends Error { readonly yes: Omit<Yes, "at">; constructor(waiting: bigint, own: bigint, split: bigint | null = null) { super(feesStayFirst(waiting, own)); this.yes = { upTo: mostLeft(waiting), own: mostLeft(own), split }; } }
+/** the record's split, from a reading in which it gives the buffer `fund` of `fees`. The program rounds that down to an atom: from a cent of fees on only one split fits, of less it is not known */
+const splitOf = (fees: bigint, fund: bigint): bigint | null => (fees < CENT ? null : (fund * 10_000n + fees - 1n) / fees);
 /**
- * Does the yes cover what this plan leaves behind? If not, `FeesStayFirst` with the sums of the plan. Where the buffer's part was not read with it, it is worked out from a reading that had it
- * (`of`, `fund`): the same part of what waits now, since the record's split is for good. Returns that part
+ * Does the yes cover what this plan leaves behind? If not, `FeesStayFirst` with the sums of the plan. Where the buffer's part was not read with it, it is what the split known before gives of what
+ * waits now: that is in the market's record for good. With none known, all that waits counts. Returns the split as far as it is known now
  */
-function covered(p: OutPlan, yes: Yes | undefined, read: Pick<Yes, "of" | "fund"> | undefined): bigint | null {
-  const waiting = p.waiting!, fund = p.fund ?? (read?.fund != null ? (read.fund * waiting + read.of - 1n) / read.of : null), own = p.ownOf!(fund);
-  if (!yes || waiting > yes.upTo || own > yes.own) throw new FeesStayFirst(waiting, own, fund);
-  return fund;
+function covered(p: OutPlan, yes: Yes | undefined, known: bigint | null): bigint | null {
+  const waiting = p.waiting!, split = (p.fund == null ? null : splitOf(waiting, p.fund)) ?? known, own = p.ownOf!(p.fund ?? (split === null ? null : (waiting * split) / 10_000n));
+  if (!yes || waiting > yes.upTo || own > yes.own) throw new FeesStayFirst(waiting, own, split);
+  return split;
 }
 /**
  * The most that is lost to the leaver by fees that stay: the part of them that the market's record gives the buffer, for the shares that go (`shares`). Where no record was read, all that waits counts.
@@ -146,7 +148,7 @@ type StakeRead = Awaited<ReturnType<typeof readStake>>;
  * null where it was not read; `ownOf`: what `own` is if that is this much
  */
 export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; own?: bigint; fund?: bigint | null; ownOf?: (fund: bigint | null) => bigint };
-/** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through; "looked" = the same, and the record is not waited for again */
+/** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through; "looked" = the same, at the second look of a press: nothing is waited for or asked again but the stake and the market */
 export type Alone = boolean | "refused" | "looked";
 /** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that */
 const PART_MS = 8_000, PAYOUT_MS = 12_000;
@@ -186,10 +188,10 @@ export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alon
   const ready = async (alone: Alone): Promise<OutPlan> => {
     let p = await make(alone);
     if (p.feesStay) {
-      const read = { of: p.waiting!, fund: covered(p, yes, yes) };
+      const split = covered(p, yes, yes?.split ?? null);
       // the record and the payout were waited for after the stake was read, 20 s at most: the wallet opens on the stake and the market as they are now
       invalidateDeduped(); p = await readAgain(d, () => make("looked"));
-      if (p.feesStay) covered(p, yes, read);
+      if (p.feesStay) covered(p, yes, split);
     }
     built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; return p;
   };
