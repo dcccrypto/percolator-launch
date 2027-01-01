@@ -178,6 +178,12 @@ const nextConfig = {
         source: "/charting_library/bundles/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
+      // The first data of two pages, asked for as soon as the answer's headers are in: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts).
+      // A header and not a <link> in the page: the router fetches pages ahead from other pages, and a <link> there would be acted on; a header is only on a page that is opened.
+      ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab"]].map(([source, file]) => ({
+        source: source!,
+        headers: [{ key: "Link", value: `<${file}>; rel=preload; as=fetch; crossorigin=anonymous` }],
+      })) : []),
       // Unhashed public/ assets (art, icons, audio, PnL card art): next start / Vercel serve them
       // with max-age=0, so every page view revalidated each one (a 304 round trip apiece). An hour
       // of browser cache plus a day of stale-while-revalidate; a replaced file shows within the hour.
