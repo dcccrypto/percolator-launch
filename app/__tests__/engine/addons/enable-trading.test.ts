@@ -6,6 +6,7 @@ import { PORTFOLIO_SIZE, companions } from "@percolator/lean";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   defaultDials, validateEnable, planOpen, planProvide, planWireSize, tradingStateOf, tradeBlockReason, openTradingFlow, ENABLE_WAIT_TRIES, MAX_TX_BYTES, REFILL_HOLD_MS,
+  endedNow, ENDED_FILLED, MARKET_ENDED_SIGNED,
 } from "@/lib/engine/addons/views/enable";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
@@ -174,12 +175,12 @@ describe("the plans (SDK builders) fit one transaction each", () => {
 // ---------------------------------------------------------------- the flow resumes from chain state
 describe("openTradingFlow is chain-driven", () => {
   type Send = { plan: { label: string; instructions: TransactionInstruction[] }; wallet: { signTransaction: (t: unknown) => Promise<unknown> } };
-  type Read = { stage: string; lpAuth?: PublicKey; market?: typeof M; walletBalance?: bigint };
+  type Read = { stage: string; lpAuth?: PublicKey; market?: typeof M; walletBalance?: bigint; closed?: boolean };
   /** `reads` is what each chain read returns, in order (the last one repeats); `sent` records each send's plan */
   const harness = (reads: Read[]) => {
     const lpPortfolio = k();
     let n = 0;
-    const read = vi.fn(async () => { const r = reads[Math.min(n++, reads.length - 1)]; return { stage: r.stage, cfg: r.stage === "no-risk" ? null : { lpAuth: r.lpAuth ?? creator, lpPortfolio }, cfgAddress: null, market: r.market ?? M, lpEquity: 0n, lpAuth: null, walletBalance: r.walletBalance ?? 5000n * U }; });
+    const read = vi.fn(async () => { const r = reads[Math.min(n++, reads.length - 1)]; return { stage: r.stage, cfg: r.stage === "no-risk" ? null : { lpAuth: r.lpAuth ?? creator, lpPortfolio }, cfgAddress: null, market: r.market ?? M, lpEquity: 0n, lpAuth: null, walletBalance: r.walletBalance ?? 5000n * U, closed: r.closed }; });
     const sent: { label: string; instructions: TransactionInstruction[] }[] = [];
     const sender = vi.fn(async ({ plan, wallet }: Send) => { await wallet.signTransaction({}); sent.push(plan); return `sig${sent.length}`; });
     const d = { ctx: mkCtx(), wallet: { publicKey: creator, signTransaction: async (t: unknown) => t }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
@@ -239,7 +240,7 @@ describe("openTradingFlow is chain-driven", () => {
     const h = harness([{ stage: "no-risk" }]);
     await expect(h.run()).rejects.toThrow(/not shown it yet/);
     expect(h.sent).toHaveLength(1);
-    expect(h.read).toHaveBeenCalledTimes(1 + ENABLE_WAIT_TRIES);
+    expect(h.read).toHaveBeenCalledTimes(2 + ENABLE_WAIT_TRIES); // the first read, the one after the signature that looks for an ended market (#4255), then the same waits as before
   });
   it("after a send, a read that fails (rate limit) is tried again: the press still ends done, with the one send", async () => {
     const h = harness([{ stage: "no-risk" }, { stage: "ready" }]);
@@ -304,5 +305,76 @@ describe("openTradingFlow is chain-driven", () => {
       await expect(h.run({ record: k() })).rejects.toThrow(why);
       expect(h.sender).not.toHaveBeenCalled();
     }
+  });
+  // #4255: a market that ends while the wallet asks, or after the money went in
+  it("(a) the market ends after the wallet signed and before the sending: nothing is broadcast, and the press says nothing was sent", async () => {
+    const h = harness([{ stage: "no-risk", closed: false }, { stage: "no-risk", closed: true }]);
+    const signed = vi.fn(async (t: unknown) => t); h.d.wallet.signTransaction = signed;
+    await expect(h.run()).rejects.toThrow(MARKET_ENDED_SIGNED);
+    expect(signed).toHaveBeenCalledTimes(1);
+    expect(h.sent).toEqual([]);
+  });
+  it("(b) the market ends only after the money went in: one send, and the press says the USDC is in the vault", async () => {
+    const h = harness([{ stage: "no-risk", closed: false }, { stage: "no-risk", closed: false }, { stage: "ready", closed: true }]);
+    await expect(h.run()).rejects.toThrow(ENDED_FILLED);
+    expect(h.sent).toHaveLength(1);
+  });
+  it("(c) a read after the signature that fails: the opening goes out as today", async () => {
+    const h = harness([{ stage: "no-risk" }, { stage: "ready" }]);
+    let calls = 0; const inner = h.read;
+    const flaky = async () => { if (calls++ === 1) throw new Error("429 Too Many Requests"); return inner(); };
+    const r = await h.run({}, flaky);
+    expect(h.sent).toHaveLength(1);
+    expect(r.signatures).toEqual(["sig1"]);
+    expect(r.state.stage).toBe("ready");
+  });
+  it("(c) a read after the signature that never answers: 2 seconds at most, then the opening goes out as today", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness([{ stage: "no-risk" }, { stage: "ready" }]);
+      let calls = 0; const inner = h.read;
+      const silent = async () => (calls++ === 1 ? new Promise<never>(() => {}) : inner());
+      const t0 = Date.now();
+      const p = h.run({}, silent as never);
+      for (let i = 0; i < 50 && h.sent.length === 0; i++) await vi.advanceTimersByTimeAsync(100);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(2_000);
+      expect((await p).state.stage).toBe("ready");
+      expect(h.sent).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it("the page is left while it looks: what was signed is not sent, with a press of the page and without one", async () => {
+    for (const how of ["press", "stopped"] as const) {
+      const h = harness([{ stage: "no-risk" }, { stage: "no-risk" }, { stage: "ready" }]); let left = false, n = 0; const inner = h.read;
+      const look = async () => { if (n++ === 1) left = true; return inner(); };
+      if (how === "stopped") h.d.stopped = () => left; else h.d.press = { check: () => { if (left) throw new Error("You left the page."); }, changed: () => left } as never;
+      await expect(h.run({}, look as never)).rejects.toThrow(how === "press" ? /left the page/ : /Nothing more was sent/); expect(h.sent).toEqual([]);
+    }
+  });
+  it("a wallet whose key is a getter reaches the sender with it", async () => {
+    const h = harness([{ stage: "no-risk" }, { stage: "no-risk" }, { stage: "ready" }]); class W { get publicKey() { return creator; } async signTransaction(t: unknown) { return t; } }
+    h.d.wallet = new W() as never; await h.run(); expect((h.sender.mock.calls[0]![0] as unknown as { wallet: { publicKey: PublicKey } }).wallet.publicKey.equals(creator)).toBe(true);
+  });
+});
+
+describe("endedNow: whether the market has ended while the wallet asked (#4255)", () => {
+  const d = { ctx: mkCtx(), wallet: { publicKey: creator } } as never as Pick<AddonFlowDeps, "ctx" | "wallet">;
+  const answers = (r: unknown) => vi.fn(async () => r as never);
+  it("true only for a market that reads closed", async () => {
+    expect(await endedNow(d, P.market, answers({ closed: true }))).toBe(true);
+    expect(await endedNow(d, P.market, answers({ closed: false }))).toBe(false);
+    expect(await endedNow(d, P.market, answers({ stage: "ready" }))).toBe(false);
+  });
+  it("a read that fails says false", async () => {
+    expect(await endedNow(d, P.market, vi.fn(async () => { throw new Error("429 Too Many Requests"); }) as never)).toBe(false);
+  });
+  it("a read that never answers, or answers after 2 seconds, says false", async () => {
+    vi.useFakeTimers();
+    try {
+      const never = endedNow(d, P.market, (() => new Promise(() => {})) as never);
+      const late = endedNow(d, P.market, (() => new Promise((ok) => setTimeout(() => ok({ closed: true }), 2_500))) as never);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await never).toBe(false);
+      expect(await late).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 });
