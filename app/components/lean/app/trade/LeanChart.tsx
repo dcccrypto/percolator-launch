@@ -10,7 +10,7 @@ import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { chartQueryParam } from "@/lib/chart-engine";
-import { chartStands } from "@/lib/chart-first";
+import { noChart } from "@/lib/chart-first";
 import { tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
 import { expectedFill, priceNow } from "@/lib/engine/addons/seat/cost";
 import { laneFor, pricesKnown } from "@/lib/engine/addons/seat/servers";
@@ -142,7 +142,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
     else { void plainChart().catch(() => {}); prefetchHistory(market, "15"); }
   }, [engine, market]);
   // no chart to wait for any more; where another page comes, that page says when it is there (pages.tsx), for its own code goes first
-  useEffect(() => () => { if (/^\/trade(\/|$)/.test(window.location.pathname)) chartStands(); }, []);
+  useEffect(() => () => { if (/^\/trade(\/|$)/.test(window.location.pathname)) noChart(); }, []);
   const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setEngine("lwc"); }, []);
 
   // the trader's own fills in this market, as signs on the bars. The same read as the table under the chart

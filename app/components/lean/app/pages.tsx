@@ -7,7 +7,7 @@
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
-import { chartStands, codeOf, whenChartStands } from "@/lib/chart-first";
+import { codeOf, noChart, whenChartStands } from "@/lib/chart-first";
 import { prefetchOnIdle } from "@/lib/prefetch-on-idle";
 import { libraryForThisVisit } from "@/lib/tv/ahead";
 import { PageLoading } from "./PageLoading";
@@ -32,7 +32,7 @@ function fetchNextPages() {
 /** the same page, which says when it is on the screen (its own effects, the ones that ask for data, run before this one) */
 const first = <P extends object>(load: Load<P>, at = ""): Load<P> => () => load().then(({ default: Page }) => ({
   default: function Shown(props: P) {
-    useEffect(() => { if (at !== "trade") chartStands(); fetchNextPages(); }, []); // the trade page was left: nobody waits for its chart
+    useEffect(() => { if (at !== "trade") noChart(); fetchNextPages(); }, []); // the trade page was left: nobody waits for its chart
     return <Page {...(props as P & React.JSX.IntrinsicAttributes)} />;
   },
 }));
