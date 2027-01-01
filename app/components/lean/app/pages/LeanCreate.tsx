@@ -37,7 +37,7 @@ export default function LeanCreate() {
     <Page testid="lean-create-page" title="Launch a market" width="text">
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded} loading={<CreateFrame />}>
         {!ctx || !caps?.tokenMarkets ? <Notice tone="warn" testid="lean-create-unavailable">Launching a market is not available right now.</Notice> : (
-          <LaunchTokenPanel ctx={ctx} mint={mint} marketsOn={marketsOn} unopened={unopened} latest={latest} usdcBalance={wallet ? a.tokenBalance : undefined} faucet={testUsdc} onOpened={() => { void m.refresh(); void a.refresh(); }} />
+          <LaunchTokenPanel ctx={ctx} mint={mint} marketsOn={m.items ? marketsOn : undefined} unopened={unopened} latest={latest} usdcBalance={wallet ? a.tokenBalance : undefined} faucet={testUsdc} onOpened={() => { void m.refresh(); void a.refresh(); }} />
         )}
       </DeploymentGate>
     </Page>

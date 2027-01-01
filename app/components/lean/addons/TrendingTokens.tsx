@@ -18,13 +18,16 @@ const Heads: FC = () => (
   </div>
 );
 
-export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean; /** a row that was pressed before the page was there is here now */ onEarly?: (t: TokenResult) => void }> = ({ hasMarket, action, most = 6, compact = false, onEarly }) => {
+export const TrendingTokens: FC<{ /** not given = the market list is not there yet */ hasMarket?: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean; /** a row that was pressed before the page was there is here now */ onEarly?: (t: TokenResult) => void }> = ({ hasMarket, action, most = 6, compact = false, onEarly }) => {
   // on a first load the <head> script has asked already: its answer is taken once, and what has arrived by now is on the page from the first draw
   const [first] = useState(bootTrending);
   const found = useSWR("qualifying-tokens", async () => (await takeBootTrending()) ?? qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000, ...(first ? { fallbackData: first } : {}) });
   // a later look that says nothing is not taken over a list that is on the page (a failed one leaves the data as it was)
   const kept = useRef<TokenResult[]>([]); if (found.data?.length) kept.current = found.data;
-  const tokens = (found.data?.length ? found.data : kept.current).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
+  const passed = (found.data?.length ? found.data : kept.current).filter((t) => t.check.status === "ok");
+  // until the market list says which token has a market, only those the server knew to have none are offered: a row does not show and then go
+  const open = hasMarket ? passed.filter((t) => !hasMarket(t.mint)) : passed.some((t) => t.free) ? passed.filter((t) => t.free) : passed;
+  const tokens = open.slice(0, most);
   // an answer wins over a failure that came after it; a failure with no answer ever is said as one, also while it is asked again
   const state = tokens.length ? "list" : found.data ? "none" : found.error ? "failed" : "loading";
   useEffect(() => {

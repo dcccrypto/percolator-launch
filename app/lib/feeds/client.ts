@@ -12,6 +12,7 @@ export interface TokenResult {
   mint: string; symbol: string; name: string; icon: string | null; decimals: number; priceUsd: number | null; liquidityUsd: number | null; holders: number | null; ageHours: number | null;
   /** what was traded today, in USD, as far as Jupiter counts it organic (wash trading left out); null = not known */ volume24hUsd?: number | null;
   /** 24 h change in percent, on the trending list only; absent or null = not known */ change24h?: number | null;
+  /** the server knew it to have no price feed, so no market (the trending list's `early`, lib/feeds/early.ts) */ free?: boolean;
   /** share of the supply in the ten largest wallets, percent (Jupiter); null = not known */ topHoldersPct?: number | null; /** the pools its price would come from, "PumpSwap SOL" */ pools?: string[];
   check: { status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[]; /** what a market on it is offered: most positions per side in dollars */ oiCapUsd?: number; testOnly?: boolean; /** not judged yet, not refused: ask again */ later?: boolean };
 }
@@ -62,8 +63,9 @@ export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenResult[]>
 }
 /** the route's answer as the page takes it; null = not a list */
 export function parseQualifying(j: unknown): TokenResult[] | null {
-  const rows = (j as { results?: unknown } | null | undefined)?.results;
-  return Array.isArray(rows) ? (rows as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } })) : null;
+  const { results: rows, early } = (j ?? {}) as { results?: unknown; early?: unknown };
+  const free = new Set(Array.isArray(early) ? early.map((e) => (e as { m?: unknown } | null)?.m) : []);
+  return Array.isArray(rows) ? (rows as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, ...(free.has(x.mint) ? { free: true } : {}), check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } })) : null;
 }
 
 /** create (or wake) the feed of a mint, or (`quote`) only ask what it would take; a refusal is an answer, not an error */

@@ -182,6 +182,8 @@ const nextConfig = {
       // A header and not a <link> in the page: the router fetches pages ahead from other pages, and a <link> there would be acted on; a header is only on a page that is opened.
       ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab"]].map(([source, file]) => ({
         source: source!,
+        // and only on an answer to opening the page: the browser acts on this header for a page fetched ahead too
+        has: [{ type: "header" as const, key: "sec-fetch-dest", value: "document" }],
         headers: [{ key: "Link", value: `<${file}>; rel=preload; as=fetch; crossorigin=anonymous` }],
       })) : []),
       // Unhashed public/ assets (art, icons, audio, PnL card art): next start / Vercel serve them

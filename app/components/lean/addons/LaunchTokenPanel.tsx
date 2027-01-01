@@ -238,7 +238,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       )}
       {alone && T.busy && <Card pad><p data-testid="launch-finishing" className="text-ink">{other ? "Launching" : "Finishing"} {sent?.symbol}.</p></Card>}
 
-      {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} />}
+      {!token && !T.busy && <CreateStart onPick={pick} hasMarket={marketsOn && ((x) => !!marketsOn(x).length)} latest={latest} />}
 
       {token && !other && T.offer?.phase !== "refused" && (
         <LaunchSettings locks={rules.lock} stakeLocked={lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}

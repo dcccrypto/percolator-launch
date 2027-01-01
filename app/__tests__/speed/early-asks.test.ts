@@ -6,7 +6,7 @@ import { bootScript } from "@/lib/engine/snapshot";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); delete (window as unknown as { __LEAN_BOOT__?: unknown }).__LEAN_BOOT__; window.history.pushState({}, "", "/"); });
 
-type Rule = { source: string; headers: { key: string; value: string }[] };
+type Rule = { source: string; has?: unknown; headers: { key: string; value: string }[] };
 const links = async (engine: string): Promise<Rule[]> => {
   vi.resetModules();
   vi.stubEnv("NEXT_PUBLIC_PERCOLATOR_ENGINE", engine);
@@ -26,6 +26,8 @@ describe("early asks", () => {
   it.each([["/create", "/create"], [`/trade/${SLAB}`, "/trade/:slab("]])("%s: one preload, as a fetch without credentials of others, for what the script asks", async (page, source) => {
     const rule = (await links("lean")).filter((r) => r.source.startsWith(source));
     expect(rule).toHaveLength(1);
+    // opening the page only: a page the router fetches ahead must not ask
+    expect(rule[0]!.has).toEqual([{ type: "header", key: "sec-fetch-dest", value: "document" }]);
     const m = /^<([^>]+)>; rel=preload; as=fetch; crossorigin=anonymous$/.exec(rule[0]!.headers[0]!.value)!;
     expect(asked(page)).toContain(m[1]!.replace(":slab", SLAB));
   });

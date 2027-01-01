@@ -161,6 +161,17 @@ describe("the page takes the frame over", () => {
     r.rerender(card({ onEarly }));
     expect(onEarly).toHaveBeenCalledTimes(1);
   });
+  it("until the market list is there, only the tokens the server knew to have none are offered", async () => {
+    at("/create");
+    boot({ results: rows, early: earlyTokens([rows[1]] as never) }); // A has a feed, B none
+    await arrived();
+    const r = render(card({ hasMarket: undefined }));
+    expect(r.queryByTestId(`trending-${mint("A")}`)).toBeNull();
+    expect(r.getByTestId(`trending-${mint("B")}`)).toBeTruthy();
+    // the list says A has no market after all: it is offered
+    r.rerender(card({ hasMarket: () => false }));
+    await waitFor(() => expect(r.getByTestId(`trending-${mint("A")}`)).toBeTruthy());
+  });
   it("says in the frame what it says on the page, in the same boxes", async () => {
     at("/create");
     const frame = render(<CreateFrame />);

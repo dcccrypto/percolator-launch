@@ -19,7 +19,7 @@ const U = 1_000_000;
 const card = `flex min-h-14 w-full items-center gap-3 rounded-btn border border-line px-3 py-2 transition-colors duration-[120ms] hover:border-line-strong hover:bg-raised ${ring}`;
 
 export interface LatestLaunch { market: string; symbol: string; mint: string | null; /** quote atoms in its liquidity now; null = not known */ liquidity: bigint | null; /** slots since it was launched; null = not known */ age: bigint | null }
-export interface CreateStartProps { onPick: (t: TokenResult) => void; /** tokens that have a market already: not offered again */ hasMarket: (mint: string) => boolean; latest: LatestLaunch[] }
+export interface CreateStartProps { onPick: (t: TokenResult) => void; /** tokens that have a market already: not offered again. Not given = the market list is not there yet */ hasMarket?: (mint: string) => boolean; latest: LatestLaunch[] }
 
 export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest }) => {
   const rules = RULES.devnet;
