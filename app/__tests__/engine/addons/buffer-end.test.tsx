@@ -17,6 +17,7 @@ vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { askProblem, planBufferAgain, planBufferAsk, planBufferClose, planBufferTake, sharesFor, stakeNow, NOTHING_LEFT_OUT } from "@/lib/engine/addons/buffer";
 import { FEES_FIRST, leaveIx } from "@/lib/engine/addons/launcher/at-end";
+import { asTheyPayNow } from "@/lib/engine/addons/stake-now";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), launcher = key(), insurance = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: { launcher: { program: launcher, cfg: key() } }, lean: { deployment: { programs: { percolator: key(), insuranceModule: insurance }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
@@ -76,6 +77,18 @@ it("the page: an ended market with a gain after the request offers ask again, an
   expect(screen.getByTestId("buffer-ask-again").textContent).toContain("$3.00 came in after you asked");
   fireEvent.click(screen.getByTestId("buffer-again"));
   await waitFor(() => expect(h.sent).toEqual([["cancel", expect.stringContaining("pool ")]]));
+});
+it("an opening stake in its lock takes no part of the kept fees: it is not counted, and the part is named", async () => {
+  h.waiting = ended(8n);
+  const c = { conn: { getMultipleAccountsInfo: async () => [null] } } as never;
+  const [s] = await asTheyPayNow(c, [{ ...stake(), lock: { at: "free" } } as never], () => {});
+  expect(s!.atEnd).toBeUndefined();
+  expect(s!.leftBehind).toBe(8n * U);
+});
+it("the page: says before the press what a stake in the lock leaves behind", async () => {
+  h.stakes = [{ ...stake(), lock: { at: "free" }, leftBehind: 8n * U }];
+  show();
+  await waitFor(() => expect(screen.getByTestId("buffer-lock-fees").textContent).toContain("cannot take its part, $8.00"));
 });
 it("the page: used up in the buffer, with fees left, is not said to be empty", async () => {
   h.stakes = [stake({ cash: 0n, kept: 8n })]; h.waiting = ended(8n);

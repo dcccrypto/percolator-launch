@@ -6,10 +6,10 @@ import { U64_MAX, type StakeView } from "@percolator/lean";
 import type { AddonsContext } from "./context";
 import { waitingIn, type Waiting } from "./launcher/earnings";
 import { ANSWER_MS, within } from "../within";
-import type { AtEnd } from "./launcher/at-end";
+import { feeShare, type AtEnd } from "./launcher/at-end";
 
 /** `waiting`: kept for a stake that is worth nothing as read: what waits in its market. `unsure`: given back as it was read, because its market or what waits in it could not be read in time */
-export type Stake = StakeView & { waiting?: Waiting; unsure?: true; /** its market has ended and keeps the stakers' part of the fees: not in `worth`, which is the buffer's alone */ atEnd?: AtEnd };
+export type Stake = StakeView & { waiting?: Waiting; unsure?: true; /** its market has ended and keeps the stakers' part of the fees: not in `worth`, which is the buffer's alone */ atEnd?: AtEnd; /** an opening stake in its lock: its part of the kept fees, which the lock's way out does not take */ leftBehind?: bigint };
 
 /** the wait for what waits in a market: 8 s, not 5. A wait of 4 s can lie inside it, for the length of the launcher's program */
 const WAITING_MS = 8_000;
@@ -44,7 +44,8 @@ export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stak
     try {
       const w = await within(waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n), WAITING_MS);
       if (!w) return s;
-      const atEnd = keptFor(s, w.atEnd);
+      const atEnd = keptFor(s, w.atEnd), leftBehind = atEnd ? 0n : feeShare(w.atEnd, s.receipt.shares, s.pool.pool?.totalShares ?? 0n);
+      if (leftBehind > 0n) s = { ...s, leftBehind };
       return s.worth > 0n ? asPaid(s, { resolved: w.resolved, atEnd }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n, atEnd }), waiting: w };
     } catch { unread(); return unsure(s); }
   }));
