@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { usePrivy, useLoginWithEmail } from "@privy-io/react-auth";
 import { useWallets, useSignMessage } from "@privy-io/react-auth/solana";
@@ -9,93 +9,9 @@ import { resolveActiveWallet, usePreferredWallet } from "@/hooks/usePreferredWal
 import { useWaitlistWhoami, type WhoamiState } from "@/hooks/useWaitlistWhoami";
 import { TurnstileGate } from "@/components/waitlist/TurnstileGate";
 import { InfoTabs } from "@/components/waitlist/InfoTabs";
+import { MainnetSignup, mainnetSignupOffered } from "@/components/waitlist/MainnetSignup";
+import { ctaPrimary, ctaSecondary } from "@/components/waitlist/styles";
 import bs58 from "bs58";
-import { track } from "@/lib/analytics";
-import { ANALYTICS_EVENTS } from "@/lib/analytics-config";
-
-/**
- * Reads the inbound referrer code from the URL.
- *
- * Two sources are accepted:
- *   • ?referrer=<code> — set by /r/[code]/page.tsx when someone lands on a
- *     share link. Path-based (/r/AB23XYZ9) is what we generate and share;
- *     ?referrer is the internal forwarding param.
- *   • ?ref=<code> — legacy / direct query-string form. The existing source
- *     handling uses ?ref for analytics, so we deliberately don't read from
- *     there for attribution; mention it only because the search ordering
- *     here is "referrer-first".
- *
- * Returns the uppercased code or empty string. Shape validation lives on
- * the server — bad codes are rejected at submit, not at input.
- */
-function readReferrerFromUrl(): string {
-  if (typeof window === "undefined") return "";
-  const raw = new URL(window.location.href).searchParams.get("referrer");
-  return raw ? raw.trim().toUpperCase() : "";
-}
-
-type CodeStatus =
-  | "empty"
-  | "typing"
-  | "checking"
-  | "valid"
-  | "invalid"
-  | "error";
-
-/**
- * Debounced live-validation against /api/waitlist/check-code.
- *
- * Both Wallet and Email flows gate their submit CTA on `status === "valid"`,
- * so a user with a bogus code gets a green/red signal before being sent
- * through Privy OTP or being asked to sign a wallet message.
- *
- * `"invalid"` means the server actively rejected the code (wrong, revoked,
- * or never existed). `"error"` means we couldn't determine — network
- * failure, server unreachable — and the UI tells the user to retry rather
- * than implying the code is bad.
- */
-function useReferralCodeValidation(code: string): { status: CodeStatus } {
-  const [status, setStatus] = useState<CodeStatus>("empty");
-
-  useEffect(() => {
-    if (!code) {
-      setStatus("empty");
-      return;
-    }
-    if (code.length < 8) {
-      // Too short to plausibly be a real code — keep the rest of the form
-      // locked but don't burn a request on every keystroke.
-      setStatus("typing");
-      return;
-    }
-    setStatus("typing");
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      if (controller.signal.aborted) return;
-      setStatus("checking");
-      try {
-        const res = await fetch(
-          `/api/waitlist/check-code?code=${encodeURIComponent(code)}`,
-          { cache: "no-store", signal: controller.signal },
-        );
-        const json = (await res.json()) as { valid?: boolean };
-        if (controller.signal.aborted) return;
-        setStatus(json.valid ? "valid" : "invalid");
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        // AbortError on cleanup — not a real failure
-        if (err instanceof Error && err.name === "AbortError") return;
-        setStatus("error");
-      }
-    }, 300);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [code]);
-
-  return { status };
-}
 
 type State =
   | { kind: "idle" }
@@ -107,10 +23,6 @@ type State =
       kind: "done";
       position: number | null;
       referralCode: string | null;
-      // True when this signup was a no-op idempotent re-submit (wallet
-      // already on the list). Used by the success card to switch from
-      // "you're in" to "welcome back" copy.
-      returning: boolean;
     }
   | { kind: "error"; reason: string };
 
@@ -123,9 +35,8 @@ const buildMessage = (pubkey: string) =>
 // ============================================================================
 
 export default function WaitlistPage() {
-  // The signup card is not on the public page: devnet is open to everyone. People
-  // who signed up before still find it at /waitlist, which middleware sends to
-  // /waitlist?member=1 on percolator.trade.
+  // The card for people who signed up before is not on the public page. They find it
+  // at /waitlist, which middleware sends to /waitlist?member=1 on percolator.trade.
   const [member, setMember] = useState(false);
   useEffect(() => {
     setMember(new URL(window.location.href).searchParams.has("member"));
@@ -140,7 +51,7 @@ export default function WaitlistPage() {
           <Hero />
           {member && (
             <div id="reserve" className="flex scroll-mt-20 justify-start lg:justify-end lg:pt-2">
-              <SignupCard />
+              <MemberCard />
             </div>
           )}
         </section>
@@ -210,7 +121,7 @@ function SeparatorMono({ label }: { label: string }) {
 }
 
 // ============================================================================
-// HERO — split layout, signup directly inline with text
+// HERO — devnet first, then the one field for mainnet
 // ============================================================================
 
 function Hero() {
@@ -259,15 +170,17 @@ function Hero() {
           Open devnet
         </a>
       </div>
+
+      {mainnetSignupOffered() && <MainnetSignup />}
     </div>
   );
 }
 
 // ============================================================================
-// SIGNUP CARD — feels like a CLI prompt, not a "join" form
+// MEMBER CARD — people who signed up before look up their place and code
 // ============================================================================
 
-function SignupCard() {
+function MemberCard() {
   const privyAvailable = usePrivyAvailable();
   const [tab, setTab] = useState<"wallet" | "email">("wallet");
   // Cloudflare Turnstile token — set by the widget callback once the
@@ -335,18 +248,7 @@ function SignupCard() {
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--accent)]/50 bg-[var(--accent)]/[0.12] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.18em] text-[var(--accent)]">
-              <svg
-                aria-hidden
-                viewBox="0 0 12 12"
-                className="h-2.5 w-2.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.6}
-              >
-                <rect x="3" y="5.5" width="6" height="5" rx="0.6" />
-                <path d="M4.25 5.5V3.75a1.75 1.75 0 1 1 3.5 0V5.5" />
-              </svg>
-              Invite only
+              Sign in
             </span>
           )}
         </div>
@@ -358,6 +260,10 @@ function SignupCard() {
           />
         ) : (
           <>
+            <p className="mb-4 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+              Signed up before? See your place and your code. Sign in the way you signed up.
+            </p>
+
             {/* Tab selector */}
             <div className="mb-4 grid grid-cols-2 gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] p-1">
               <TabButton active={tab === "wallet"} onClick={() => setTab("wallet")}>
@@ -390,7 +296,7 @@ function SignupCard() {
 
             {tab === "wallet" ? (
               privyAvailable ? (
-                <SignupFlow
+                <WalletSignIn
                   turnstileToken={turnstileToken}
                   resetCaptcha={resetCaptcha}
                   mountedAt={mountedAt}
@@ -399,12 +305,7 @@ function SignupCard() {
                 <StatusErr>Wallet provider not configured. Reload the page.</StatusErr>
               )
             ) : (
-              <EmailFlow
-                whoami={whoami}
-                turnstileToken={turnstileToken}
-                resetCaptcha={resetCaptcha}
-                mountedAt={mountedAt}
-              />
+              <EmailSignIn whoami={whoami} turnstileToken={turnstileToken} />
             )}
           </>
         )}
@@ -425,7 +326,7 @@ function WelcomeBackPanel({
   referralCode,
   position,
 }: {
-  referralCode: string;
+  referralCode: string | null;
   position: number | null;
 }) {
   const shareUrl = `https://percolator.trade/r/${referralCode}`;
@@ -445,12 +346,11 @@ function WelcomeBackPanel({
           </div>
         ) : null}
         <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-          We recognised you from your Privy session — no need to sign again.
-          Your referral code is below.
+          We&apos;ll tell you when mainnet opens. There is nothing more to do.
         </p>
       </div>
-      <ReferralCard code={referralCode} shareUrl={shareUrl} />
-      <a
+      {referralCode && <ReferralCard code={referralCode} shareUrl={shareUrl} />}
+      {referralCode && <a
         className={ctaSecondary}
         href={`https://x.com/intent/post?text=${encodeURIComponent(
           `Just got my Percolator waitlist code: ${referralCode}. Permissionless perp futures on Solana. ${shareUrl}`,
@@ -459,7 +359,7 @@ function WelcomeBackPanel({
         rel="noopener noreferrer"
       >
         → Share on X
-      </a>
+      </a>}
     </div>
   );
 }
@@ -488,86 +388,34 @@ function TabButton({
 }
 
 // ============================================================================
-// EMAIL FLOW — Privy email login → embedded Solana wallet → sign + submit
-// (so email signups also get the dApp gate, not just the email confirmation)
+// SIGN IN BY EMAIL — a Privy code proves the address, whoami finds the row
 // ============================================================================
 
 type EmailState =
   | { kind: "idle" }
   | { kind: "sending-code"; email: string }
   | { kind: "awaiting-code"; email: string }
-  | { kind: "verifying" }
-  | { kind: "submitting"; email: string }
-  // Sign-in mode: verified, waiting for whoami (found replaces this whole card).
-  | { kind: "signin-checking"; email: string }
-  | {
-      kind: "done";
-      email: string;
-      position: number | null;
-      referralCode: string | null;
-    }
+  | { kind: "verifying"; email: string }
+  | { kind: "checking"; email: string }
   | { kind: "error"; reason: string };
 
-function EmailFlow({
+function EmailSignIn({
   whoami,
   turnstileToken,
-  resetCaptcha,
-  mountedAt,
 }: {
   whoami: WhoamiState;
   turnstileToken: string | null;
-  resetCaptcha: () => void;
-  mountedAt: number;
 }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [twitter, setTwitter] = useState("");
-  const [referredBy, setReferredBy] = useState("");
   const [state, setState] = useState<EmailState>({ kind: "idle" });
-  const { status: refStatus } = useReferralCodeValidation(referredBy);
-  // "join" with a valid referral code; otherwise "signin": an existing member
-  // (who has no invite to give) proves their email and whoami shows their spot
-  // and code — the email twin of the wallet tab's "Sign in to check".
-  const [mode, setMode] = useState<"join" | "signin">("join");
-  // Guards against double-firing the submit fetch when the post-OTP
-  // effect re-runs because a non-state dep changed (turnstileToken
-  // expiring → onToken(null); Privy user object updating). Without
-  // this guard a re-run while state is still "verifying" can kick off
-  // a second concurrent POST before the first one's setState({ kind:
-  // "submitting" }) has flushed through React's scheduler. The ref is
-  // toggled true at fetch dispatch and false in the finally arm so a
-  // subsequent retry (user clicks "Try again" → idle → re-enter the
-  // flow) starts clean.
-  const submitInFlightRef = useRef(false);
-
-  // Pre-fill the referrer input from /r/<code> landings, then scrub the
-  // query param so users who copy from the address bar later don't end up
-  // sharing someone else's referrer code instead of their own.
-  useEffect(() => {
-    const fromUrl = readReferrerFromUrl();
-    if (fromUrl) {
-      setReferredBy(fromUrl);
-      try {
-        window.history.replaceState({}, "", "/waitlist#reserve");
-      } catch {
-        /* SSR / older browsers — non-fatal */
-      }
-    }
-  }, []);
 
   const { sendCode, loginWithCode } = useLoginWithEmail({
-    onComplete: () => {
-      // Privy login complete — useEffect below picks up the new wallet
-      // and runs sign + submit
-    },
     onError: (err) => {
       setState({ kind: "error", reason: typeof err === "string" ? err : "login failed" });
     },
   });
-
   const { user, ready, authenticated, logout } = usePrivy();
-  // The embedded-wallet binding step is gone — see the submit effect below
-  // for why. useWallets / useSignMessage are no longer needed in EmailFlow.
 
   const onSendCode = useCallback(async () => {
     const trimmed = email.trim().toLowerCase();
@@ -575,7 +423,6 @@ function EmailFlow({
       setState({ kind: "error", reason: "that email looks off" });
       return;
     }
-    setMode(refStatus === "valid" ? "join" : "signin");
     setState({ kind: "sending-code", email: trimmed });
     try {
       // A session from an earlier attempt would make Privy refuse a new login.
@@ -586,7 +433,7 @@ function EmailFlow({
       const msg = e instanceof Error ? e.message : "could not send code";
       setState({ kind: "error", reason: msg });
     }
-  }, [email, sendCode, refStatus, authenticated, logout]);
+  }, [email, sendCode, authenticated, logout]);
 
   const onVerifyCode = useCallback(async () => {
     if (state.kind !== "awaiting-code") return;
@@ -594,175 +441,40 @@ function EmailFlow({
       setState({ kind: "error", reason: "enter the 6-digit code from your inbox" });
       return;
     }
-    setState({ kind: "verifying" });
+    setState({ kind: "verifying", email: state.email });
     try {
       await loginWithCode({ code: code.trim() });
-      // useEffect below will continue: sign + submit
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "code didn't verify";
       setState({ kind: "error", reason: msg });
     }
   }, [code, state, loginWithCode]);
 
-  // After Privy login completes, submit the email to the waitlist API.
-  //
-  // The earlier flow had the embedded Privy Solana wallet sign the join
-  // message and submitted (email, pubkey, signature). The server skipped
-  // the on-chain existence check on this combined shape on the assumption
-  // that Privy's OTP gate proved real intent — but the server never
-  // actually verified anything from Privy, so any caller could pair a
-  // self-controlled keypair with an arbitrary email and pre-empt that
-  // email's row. The server now rejects the combined shape; here we just
-  // submit the email-only shape and rely on Privy at mainnet open to
-  // re-derive the user's embedded wallet from their verified email.
+  // The code was right: the verified session drives whoami, which swaps in the
+  // welcome-back card or lands in the effect below.
   useEffect(() => {
-    if (state.kind !== "verifying") return;
-    if (!ready || !authenticated || !user) return;
-    // Guard against re-entry. The effect's dep array includes
-    // turnstileToken + the Privy user object — either can churn while
-    // state.kind is still "verifying" (token expiry mid-OTP-verify,
-    // Privy linked-accounts hydration), and a re-entry that gets past
-    // the early returns above would fire a second concurrent POST
-    // before the first's setState had a chance to flush.
-    if (submitInFlightRef.current) return;
-    const userEmail =
-      user.email?.address?.trim().toLowerCase() ?? email.trim().toLowerCase();
-    if (!userEmail) {
-      setState({ kind: "error", reason: "missing email after login" });
-      return;
-    }
-    // Sign-in: nothing to submit. The verified session drives whoami, which
-    // swaps in the welcome-back card or lands in the effect below.
-    if (mode === "signin") {
-      setState({ kind: "signin-checking", email: userEmail });
-      return;
-    }
+    if (state.kind !== "verifying" || !ready || !authenticated || !user) return;
+    setState({ kind: "checking", email: user.email?.address?.trim().toLowerCase() ?? state.email });
+  }, [state, ready, authenticated, user]);
 
-    submitInFlightRef.current = true;
-    setState({ kind: "submitting", email: userEmail });
-    (async () => {
-      try {
-        const url = new URL(window.location.href);
-        const source =
-          url.searchParams.get("ref") ?? url.searchParams.get("utm_source") ?? null;
-        const res = await fetch("/api/waitlist/signup", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: userEmail,
-            twitter_handle: twitter.trim() || undefined,
-            source: source ?? undefined,
-            referred_by_code: referredBy.trim() || undefined,
-            turnstile_token: turnstileToken ?? undefined,
-            mounted_at: mountedAt,
-          }),
-        });
-        const json = (await res.json()) as {
-          ok?: boolean;
-          error?: string;
-          position?: number | null;
-          referral_code?: string | null;
-          captcha?: string;
-        };
-        if (!res.ok || !json.ok) {
-          // Captcha-rejected: ask the widget to remount so the user
-          // gets a fresh challenge (Turnstile tokens are single-use).
-          if (json.captcha) resetCaptcha();
-          setState({ kind: "error", reason: json.error ?? `HTTP ${res.status}` });
-          return;
-        }
-        setState({
-          kind: "done",
-          email: userEmail,
-          position: json.position ?? null,
-          referralCode: json.referral_code ?? null,
-        });
-        track(ANALYTICS_EVENTS.WAITLIST_JOINED, {
-          method: "email",
-          position: json.position ?? null,
-        });
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "submit failed";
-        setState({ kind: "error", reason: msg });
-      } finally {
-        // Release the lock so a subsequent retry (user hits "Try again"
-        // → idle → re-enter the OTP flow) can fire cleanly.
-        submitInFlightRef.current = false;
-      }
-    })();
-  }, [
-    state,
-    mode,
-    ready,
-    authenticated,
-    user,
-    twitter,
-    email,
-    referredBy,
-    turnstileToken,
-    resetCaptcha,
-    mountedAt,
-  ]);
-
-  // Sign-in landed on no row (or the check failed): say so, and drop the
-  // session so the next attempt can use a different address.
+  // No row (or the check failed): say so, and drop the session so the next attempt
+  // can use a different address.
   useEffect(() => {
-    if (state.kind !== "signin-checking") return;
+    if (state.kind !== "checking") return;
     if (whoami.status !== "not-found" && whoami.status !== "error") return;
     const reason =
       whoami.status === "not-found"
-        ? `We don't see ${state.email} on the waitlist. Check it's the exact address you joined with, or enter a referral code to join.`
+        ? `We don't see ${state.email} on the list. Check it's the exact address you signed up with. To be told when mainnet opens, leave it under "Get told when mainnet opens".`
         : "Couldn't check the list right now. Try again in a minute.";
     setState({ kind: "error", reason });
     void logout().catch(() => {});
   }, [state, whoami.status, logout]);
 
-  if (state.kind === "done") {
-    const shareUrl = state.referralCode
-      ? `https://percolator.trade/r/${state.referralCode}`
-      : null;
-    return (
-      <div className="space-y-4">
-        <PromptLine prefix="$" text="email_signup" status="ok" />
-        <div className="rounded-md border border-[var(--cyan)]/25 bg-[var(--cyan)]/[0.05] p-3.5">
-          <div className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--cyan)]">
-            ✓ on the list
-          </div>
-          {state.position ? (
-            <div
-              className="mt-1.5 font-mono text-[28px] font-bold leading-none text-[var(--text)]"
-              style={{ fontVariantNumeric: "tabular-nums" }}
-            >
-              #{state.position.toLocaleString()}
-            </div>
-          ) : null}
-          <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-            {state.referralCode ? (
-              <>
-                Confirmation + referral code sent to{" "}
-                <span className="font-mono text-[var(--accent)]">{state.email}</span>.
-              </>
-            ) : (
-              <>
-                You&apos;re already on the list under{" "}
-                <span className="font-mono text-[var(--accent)]">{state.email}</span>.
-                Your referral code is in the confirmation email we sent on your first signup.
-              </>
-            )}
-          </p>
-        </div>
-        {state.referralCode && shareUrl ? (
-          <ReferralCard code={state.referralCode} shareUrl={shareUrl} />
-        ) : null}
-      </div>
-    );
-  }
-
   if (state.kind === "awaiting-code" || state.kind === "verifying") {
     const busy = state.kind === "verifying";
     return (
       <div className="space-y-3.5">
-        <PromptLine prefix="$" text={`code_sent ${state.kind === "awaiting-code" ? state.email : ""}`} status="pending" />
+        <PromptLine prefix="$" text={`code_sent ${state.email}`} status="pending" />
         <div className="space-y-1.5">
           <label
             htmlFor="otp-code"
@@ -786,7 +498,7 @@ function EmailFlow({
           />
         </div>
         <button className={ctaPrimary} onClick={onVerifyCode} disabled={busy || code.length < 6}>
-          {busy ? "Verifying…" : mode === "signin" ? "Verify & sign in" : "Verify & join"}
+          {busy ? "Verifying…" : "Verify & sign in"}
         </button>
         <button
           className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]"
@@ -798,23 +510,12 @@ function EmailFlow({
     );
   }
 
-  if (state.kind === "signin-checking") {
+  if (state.kind === "checking") {
     return (
       <div className="space-y-3">
         <PromptLine prefix="$" text="checking_list" status="pending" />
         <p className="font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
           Verified {state.email}. Looking up your spot.
-        </p>
-      </div>
-    );
-  }
-
-  if (state.kind === "submitting") {
-    return (
-      <div className="space-y-3">
-        <PromptLine prefix="$" text="submitting" status="pending" />
-        <p className="font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
-          Verified {state.email}. Adding you to the list now.
         </p>
       </div>
     );
@@ -831,23 +532,10 @@ function EmailFlow({
     );
   }
 
-  // idle / sending-code
   const sending = state.kind === "sending-code";
-  const formUnlocked = refStatus === "valid";
   return (
     <div className="space-y-3.5">
-      <PromptLine prefix="$" text="email_signup" status="idle" />
-      <ReferralCodeInput
-        value={referredBy}
-        onChange={setReferredBy}
-        status={refStatus}
-        disabled={sending}
-      />
-      <FormGateDivider unlocked={formUnlocked} />
-      {/* The email field and the button sit OUTSIDE the locked container so a
-          member who joined by email can sign in without an invite (the email
-          twin of the wallet tab's "Sign in to check"). x_handle only lands on
-          a NEW row, so it stays behind the gate. */}
+      <PromptLine prefix="$" text="email_sign_in" status="idle" />
       <div className="space-y-1.5">
         <label
           htmlFor="signup-email"
@@ -868,57 +556,22 @@ function EmailFlow({
           maxLength={254}
         />
       </div>
-      <div
-        className={`space-y-3.5 transition-opacity duration-200 ${
-          formUnlocked ? "" : "pointer-events-none select-none opacity-40"
-        }`}
-        aria-hidden={!formUnlocked}
-      >
-        <div className="space-y-1.5">
-          <label
-            htmlFor="x-handle"
-            className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-secondary)]"
-          >
-            x_handle (optional)
-          </label>
-          <input
-            id="x-handle"
-            className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 font-mono text-[13px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]/50 focus:ring-1 focus:ring-[var(--accent)]/15 disabled:opacity-50"
-            placeholder="@yourhandle"
-            value={twitter}
-            onChange={(e) => setTwitter(e.target.value)}
-            disabled={sending || !formUnlocked}
-            maxLength={30}
-            tabIndex={formUnlocked ? 0 : -1}
-          />
-        </div>
-      </div>
       <button
         className={ctaPrimary}
         onClick={onSendCode}
         disabled={sending || !turnstileToken || email.trim().length < 3}
       >
-        {sending
-          ? "Sending code…"
-          : !turnstileToken
-            ? "Complete the captcha above"
-            : formUnlocked
-              ? "Send 6-digit code →"
-              : "Send code to sign in →"}
+        {sending ? "Sending code…" : !turnstileToken ? "Complete the captcha above" : "Send 6-digit code →"}
       </button>
-      {!formUnlocked && (
-        <p className="font-mono text-[10.5px] leading-relaxed text-[var(--text-secondary)]">
-          Already on the waitlist? Sign in with the email you joined with —
-          we&apos;ll show your spot and referral code. New here? Enter a
-          referral code above to claim your spot.
-        </p>
-      )}
-      <NoCodeFallback />
     </div>
   );
 }
 
-function SignupFlow({
+// ============================================================================
+// SIGN IN BY WALLET — one signed message proves the wallet
+// ============================================================================
+
+function WalletSignIn({
   turnstileToken,
   resetCaptcha,
   mountedAt,
@@ -939,25 +592,6 @@ function SignupFlow({
   const pubkey = activeWallet?.address ?? null;
 
   const [state, setState] = useState<State>({ kind: "idle" });
-  const [twitter, setTwitter] = useState("");
-  const [referredBy, setReferredBy] = useState("");
-  const { status: refStatus } = useReferralCodeValidation(referredBy);
-
-  // Pre-fill the referrer input from /r/<code> landings (forwarded as
-  // ?referrer=<code> by the /r route). Scrub the query param after so
-  // users who copy from the address bar later don't share someone else's
-  // referrer instead of their own.
-  useEffect(() => {
-    const fromUrl = readReferrerFromUrl();
-    if (fromUrl) {
-      setReferredBy(fromUrl);
-      try {
-        window.history.replaceState({}, "", "/waitlist#reserve");
-      } catch {
-        /* SSR / older browsers — non-fatal */
-      }
-    }
-  }, []);
 
   const onConnect = useCallback(() => {
     setState({ kind: "connecting" });
@@ -972,26 +606,18 @@ function SignupFlow({
     setState({ kind: "signing" });
     try {
       const message = buildMessage(pubkey);
-      const messageBytes = new TextEncoder().encode(message);
       const { signature } = await signMessage({
-        message: messageBytes,
+        message: new TextEncoder().encode(message),
         wallet: activeWallet,
       });
-      const signatureB58 = bs58.encode(signature);
       setState({ kind: "submitting" });
-      const url = new URL(window.location.href);
-      const source =
-        url.searchParams.get("ref") ?? url.searchParams.get("utm_source") ?? null;
       const res = await fetch("/api/waitlist/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           pubkey,
-          signature: signatureB58,
+          signature: bs58.encode(signature),
           message,
-          twitter_handle: twitter.trim() || undefined,
-          source: source ?? undefined,
-          referred_by_code: referredBy.trim() || undefined,
           turnstile_token: turnstileToken ?? undefined,
           mounted_at: mountedAt,
         }),
@@ -1001,13 +627,10 @@ function SignupFlow({
         error?: string;
         position?: number | null;
         referral_code?: string | null;
-        returning?: boolean;
-        captcha?: string;
       };
       if (!res.ok || !json.ok) {
-        // Captcha-rejected: remount the widget for a fresh challenge
-        // (Turnstile tokens are single-use).
-        if (json.captcha) resetCaptcha();
+        // A captcha token works once: remount the widget for the next try.
+        resetCaptcha();
         setState({ kind: "error", reason: json.error ?? `HTTP ${res.status}` });
         return;
       }
@@ -1015,27 +638,12 @@ function SignupFlow({
         kind: "done",
         position: json.position ?? null,
         referralCode: json.referral_code ?? null,
-        returning: json.returning === true,
-      });
-      track(ANALYTICS_EVENTS.WAITLIST_JOINED, {
-        method: "wallet",
-        position: json.position ?? null,
-        returning: json.returning === true,
       });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "sign cancelled";
       setState({ kind: "error", reason: msg });
     }
-  }, [
-    activeWallet,
-    pubkey,
-    signMessage,
-    twitter,
-    referredBy,
-    turnstileToken,
-    resetCaptcha,
-    mountedAt,
-  ]);
+  }, [activeWallet, pubkey, signMessage, turnstileToken, resetCaptcha, mountedAt]);
 
   useEffect(() => {
     if (state.kind === "connecting" && ready && authenticated && pubkey) {
@@ -1043,143 +651,27 @@ function SignupFlow({
     }
   }, [state, ready, authenticated, pubkey]);
 
-  // Done state
   if (state.kind === "done") {
-    const shareUrl = state.referralCode
-      ? `https://percolator.trade/r/${state.referralCode}`
-      : "https://percolator.trade";
-    const shareText = state.referralCode
-      ? `Just joined the @percolatortrade waitlist. Permissionless perp futures on Solana. Use my code ${state.referralCode}: ${shareUrl}`
-      : "Just joined the @percolatortrade waitlist. Permissionless perp futures on Solana. percolator.trade";
-    const headlineLabel = state.returning ? "✓ welcome back" : "✓ on the list";
-    const subline = state.returning
-      ? "You're already on the list — sharing your code below."
-      : (
-        <>
-          We&apos;ll DM you on X at{" "}
-          <a
-            href="https://x.com/percolatortrade"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--accent)] hover:underline"
-          >
-            @percolatortrade
-          </a>{" "}
-          when there&apos;s major news.
-        </>
-      );
-    return (
-      <div className="space-y-4">
-        <PromptLine prefix="$" text="claim_spot" status="ok" />
-        <div className="rounded-md border border-[var(--cyan)]/25 bg-[var(--cyan)]/[0.05] p-3.5">
-          <div className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--cyan)]">
-            {headlineLabel}
-          </div>
-          {state.position ? (
-            <div
-              className="mt-1.5 font-mono text-[28px] font-bold leading-none text-[var(--text)]"
-              style={{ fontVariantNumeric: "tabular-nums" }}
-            >
-              #{state.position.toLocaleString()}
-            </div>
-          ) : null}
-          <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-            {subline}
-          </p>
-        </div>
-        {state.referralCode ? (
-          <ReferralCard code={state.referralCode} shareUrl={shareUrl} />
-        ) : null}
-        <a
-          className={ctaSecondary}
-          href={`https://x.com/intent/post?text=${encodeURIComponent(shareText)}`}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          → Share on X
-        </a>
-      </div>
-    );
+    return <WelcomeBackPanel referralCode={state.referralCode} position={state.position} />;
   }
 
-  // Ready / signing / submitting
-  if (
-    state.kind === "ready" ||
-    state.kind === "signing" ||
-    state.kind === "submitting"
-  ) {
-    const busy = state.kind !== "ready";
-    const formUnlocked = refStatus === "valid";
+  if (state.kind === "ready" || state.kind === "signing" || state.kind === "submitting") {
     return (
       <div className="space-y-3.5">
         <PromptLine prefix="$" text={`connected ${pubkey?.slice(0, 6)}…${pubkey?.slice(-4)}`} status="ok" />
-        <ReferralCodeInput
-          value={referredBy}
-          onChange={setReferredBy}
-          status={refStatus}
-          disabled={busy}
-        />
-        <FormGateDivider unlocked={formUnlocked} />
-        {/* The x_handle is only relevant for NEW signups (it lands on the
-            inserted row). For returning users it's ignored, so we keep
-            it inside the locked container with the gate. The submit
-            button moves OUT of the locked container so pre-invite users
-            can sign in and look up their existing code without supplying
-            an invite — the server returns it once the wallet signature
-            proves ownership. */}
-        <div
-          className={`space-y-3.5 transition-opacity duration-200 ${
-            formUnlocked ? "" : "pointer-events-none select-none opacity-40"
-          }`}
-          aria-hidden={!formUnlocked}
-        >
-          <div className="space-y-1.5">
-            <label
-              htmlFor="x-handle-wallet"
-              className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-secondary)]"
-            >
-              x_handle (optional)
-            </label>
-            <input
-              id="x-handle-wallet"
-              className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 font-mono text-[13px] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]/50 focus:ring-1 focus:ring-[var(--accent)]/15 disabled:opacity-50"
-              placeholder="@yourhandle"
-              value={twitter}
-              onChange={(e) => setTwitter(e.target.value)}
-              disabled={busy || !formUnlocked}
-              maxLength={30}
-              tabIndex={formUnlocked ? 0 : -1}
-            />
-          </div>
-        </div>
-        <button
-          className={ctaPrimary}
-          onClick={onSign}
-          disabled={busy || !turnstileToken}
-        >
+        <button className={ctaPrimary} onClick={onSign} disabled={state.kind !== "ready" || !turnstileToken}>
           {state.kind === "signing"
             ? "Signing in your wallet…"
             : state.kind === "submitting"
-              ? "Submitting…"
+              ? "Looking you up…"
               : !turnstileToken
                 ? "Complete the captcha above"
-                : formUnlocked
-                  ? "Sign & claim spot →"
-                  : "Sign in to check / look up code →"}
+                : "Sign to see your place →"}
         </button>
-        {!formUnlocked && (
-          <p className="font-mono text-[10.5px] leading-relaxed text-[var(--text-secondary)]">
-            Already on the waitlist? Sign — we&apos;ll surface your existing
-            referral code. New here? Enter a referral code above to claim
-            your spot.
-          </p>
-        )}
-        <NoCodeFallback />
       </div>
     );
   }
 
-  // Error
   if (state.kind === "error") {
     return (
       <div className="space-y-3.5">
@@ -1191,8 +683,6 @@ function SignupFlow({
     );
   }
 
-  // Idle / connecting
-  const formUnlocked = refStatus === "valid";
   return (
     <div className="space-y-3.5">
       <PromptLine
@@ -1200,35 +690,25 @@ function SignupFlow({
         text={state.kind === "connecting" ? "connecting…" : "connect_wallet"}
         status={state.kind === "connecting" ? "pending" : "idle"}
       />
-      <ReferralCodeInput
-        value={referredBy}
-        onChange={setReferredBy}
-        status={refStatus}
-        disabled={state.kind === "connecting"}
-      />
       <button
         className={ctaPrimary}
         onClick={onConnect}
-        disabled={state.kind === "connecting" || !formUnlocked || !turnstileToken}
+        disabled={state.kind === "connecting" || !turnstileToken}
       >
         {state.kind === "connecting"
           ? "Connecting…"
-          : !formUnlocked
-            ? "Enter referral code to continue"
-            : !turnstileToken
-              ? "Complete the captcha above"
-              : "Connect wallet →"}
+          : !turnstileToken
+            ? "Complete the captcha above"
+            : "Connect wallet →"}
       </button>
       <p className="font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
         Phantom · Solflare · Backpack · Jupiter
         <br />
-        sign-only · no gas · idempotent
+        sign-only · no gas
       </p>
-      <NoCodeFallback />
     </div>
   );
 }
-
 function PromptLine({
   prefix,
   text,
@@ -1257,180 +737,10 @@ function PromptLine({
   );
 }
 
-const ctaPrimary =
-  "block w-full rounded-md border border-[var(--accent)]/60 bg-gradient-to-b from-[var(--accent)]/[0.28] to-[var(--accent)]/[0.10] px-4 py-3.5 text-center text-[13px] font-bold uppercase tracking-[0.14em] text-[var(--text)] transition-all duration-200 hover:border-[var(--accent)] hover:from-[var(--accent)]/40 hover:to-[var(--accent)]/[0.16] hover:shadow-[0_14px_36px_-12px_rgba(153,69,255,0.7)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:shadow-none";
-
-const ctaSecondary =
-  "block w-full rounded-md border border-[var(--border)] bg-transparent px-4 py-3 text-center text-[12.5px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text)]";
-
 function StatusErr({ children }: { children: React.ReactNode }) {
   return (
     <div className="rounded-md border border-[var(--short)]/25 bg-[var(--short)]/[0.05] px-3 py-2.5 font-mono text-[12px] leading-relaxed text-[var(--text-secondary)]">
       {children}
-    </div>
-  );
-}
-
-/**
- * Referral code input with inline live-validation status. Pinned to the top
- * of both signup flows because the form is gated on it (`status === "valid"`).
- *
- * Input is auto-uppercased and filtered to the Crockford base32 alphabet so
- * users can't type chars that would always fail server-side validation
- * (I, L, O, U look like 1, 1, 0, V — dropping them is faster feedback than
- * round-tripping a 400).
- *
- * Indicator copy is split four ways so the user can distinguish a wrong
- * code (red, "× not a valid code") from a network failure (amber,
- * "× couldn't check — retry"). The status pill is wrapped in `role=status`
- * + `aria-live=polite` so screen readers announce changes; the input has a
- * stable `id` matched by the label's `htmlFor` and described by the help
- * text below.
- */
-let _referralInputCounter = 0;
-function ReferralCodeInput({
-  value,
-  onChange,
-  status,
-  disabled,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  status: CodeStatus;
-  disabled?: boolean;
-}) {
-  // Stable per-instance id — both wallet and email flows can render this on
-  // the same page, so a hardcoded id would collide.
-  const [inputId] = useState(() => `ref-code-${++_referralInputCounter}`);
-  const helpId = `${inputId}-help`;
-
-  const indicator = (() => {
-    if (status === "valid") return { color: "var(--cyan)", text: "✓ accepted" };
-    if (status === "invalid")
-      return { color: "var(--short)", text: "× not a valid code" };
-    if (status === "error")
-      return { color: "#fbbf24", text: "× couldn't check — retry" };
-    if (status === "checking")
-      return { color: "var(--text-secondary)", text: "checking…" };
-    if (status === "typing")
-      return {
-        color: "var(--text-secondary)",
-        text: `${value.length}/8`,
-      };
-    return null;
-  })();
-  const borderClass =
-    status === "valid"
-      ? "border-[var(--cyan)]/50 focus:border-[var(--cyan)] focus:ring-[var(--cyan)]/20"
-      : status === "invalid"
-        ? "border-[var(--short)]/50 focus:border-[var(--short)] focus:ring-[var(--short)]/20"
-        : status === "error"
-          ? "border-[#fbbf24]/50 focus:border-[#fbbf24] focus:ring-[#fbbf24]/20"
-          : "border-[var(--border)] focus:border-[var(--accent)]/50 focus:ring-[var(--accent)]/15";
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between">
-        <label
-          htmlFor={inputId}
-          className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-secondary)]"
-        >
-          referral code <span className="text-[var(--accent)]">· required</span>
-        </label>
-        <span
-          role="status"
-          aria-live="polite"
-          className="font-mono text-[10px] uppercase tracking-[0.12em]"
-          style={{ color: indicator?.color ?? "transparent" }}
-        >
-          {indicator?.text ?? "·"}
-        </span>
-      </div>
-      <input
-        id={inputId}
-        aria-describedby={helpId}
-        aria-invalid={status === "invalid" || status === "error"}
-        className={`w-full rounded-md border bg-[var(--bg)] px-3 py-2.5 font-mono text-[15px] uppercase tracking-[0.12em] text-[var(--text)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:ring-1 ${borderClass}`}
-        placeholder="AB23XYZ9"
-        value={value}
-        onChange={(e) =>
-          onChange(
-            e.target.value
-              .toUpperCase()
-              .replace(/[^0-9A-HJKMNP-TV-Z]/g, "")
-              .slice(0, 8),
-          )
-        }
-        disabled={disabled}
-        maxLength={8}
-        spellCheck={false}
-        autoCapitalize="characters"
-        autoComplete="off"
-        inputMode="text"
-      />
-      <p
-        id={helpId}
-        className="font-mono text-[10px] leading-relaxed text-[var(--text-secondary)]"
-      >
-        8 characters · uses 0–9 and A–Z (no I, L, O, U)
-      </p>
-    </div>
-  );
-}
-
-function NoCodeFallback() {
-  return (
-    <p className="font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
-      Don&apos;t have a code?{" "}
-      <a
-        href="https://x.com/percolatortrade"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-[var(--accent)] underline-offset-2 hover:underline"
-      >
-        Follow @percolatortrade
-      </a>{" "}
-      — we drop codes on tweets every so often.
-    </p>
-  );
-}
-
-/**
- * Visual divider that sits between the referral code input and the rest of
- * the signup fields. The disabled-state `opacity-50` on the inputs below
- * isn't strong enough signal on its own — users tabbing into the email
- * field can't tell why it's inert. This adds an explicit "locked" / next-
- * step label so the gate is legible.
- */
-function FormGateDivider({ unlocked }: { unlocked: boolean }) {
-  if (unlocked) {
-    return (
-      <div className="flex items-center gap-2.5 py-0.5">
-        <span className="h-px flex-1 bg-[var(--cyan)]/40" />
-        <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--cyan)]">
-          ↓ continue
-        </span>
-        <span className="h-px flex-1 bg-[var(--cyan)]/40" />
-      </div>
-    );
-  }
-  // Locked: stronger visual barrier with a lock icon. Pairs with the
-  // dimmed pointer-events-none wrapper around the fields below.
-  return (
-    <div className="flex items-center gap-2.5 rounded-md border border-dashed border-[var(--border)] bg-[var(--bg)]/60 px-3 py-2">
-      <svg
-        aria-hidden
-        viewBox="0 0 14 14"
-        className="h-3 w-3 text-[var(--text-secondary)]"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.4}
-      >
-        <rect x="3.5" y="6.5" width="7" height="5.5" rx="0.6" />
-        <path d="M5 6.5V4.5a2 2 0 1 1 4 0V6.5" />
-      </svg>
-      <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-secondary)]">
-        Locked — referral code required to continue
-      </span>
     </div>
   );
 }
@@ -1626,7 +936,7 @@ function Security({ member }: { member: boolean }) {
       </InfoRow>
       <InfoRow title="External audit">Planned before mainnet; no date yet.</InfoRow>
       {member && (
-        <InfoRow title="Signing up is safe">
+        <InfoRow title="Signing in is safe">
           The wallet path asks you to sign a short message, never a transaction. No gas, no token approvals, and we
           never see your private key.
         </InfoRow>
@@ -1661,10 +971,7 @@ function Updates() {
         We may send a memo-only transaction from our project wallet for major news. It carries a short message and
         a link, no value and no approval request.
       </InfoRow>
-      <InfoRow title="Email signups">
-        A confirmation now, then an email when there is major news. No marketing campaigns.
-      </InfoRow>
-      <InfoRow title="X (optional)">If you add your @handle, we can also DM you on X.</InfoRow>
+      <InfoRow title="Email signups">An email when mainnet opens. No marketing campaigns.</InfoRow>
     </div>
   );
 }
@@ -1672,7 +979,7 @@ function Updates() {
 function FAQ({ member }: { member: boolean }) {
   const mainnet: [string, React.ReactNode] = [
     "When does mainnet open?",
-    <>There is no date yet. An external audit comes first, and we&apos;ll announce mainnet on X{member ? " and to the waitlist" : ""}.</>,
+    <>There is no date yet. An external audit comes first, and we&apos;ll announce mainnet on X{mainnetSignupOffered() ? " and by email to those who asked" : ""}.</>,
   ];
   const different: [string, React.ReactNode] = [
     "How is this different from other perp exchanges?",
@@ -1683,15 +990,11 @@ function FAQ({ member }: { member: boolean }) {
   ];
   const forMembers: [string, React.ReactNode][] = [
     [
-      "Wallet or email?",
+      "How do I see my place and my code?",
       <>
-        Either works. Wallet: connect a Solana wallet and sign once. Email: enter your email and a 6-digit code. If
-        you don&apos;t have a Solana wallet yet, email is simpler.
+        Sign in the way you signed up. Wallet: connect it and sign once, which is free and sends nothing on chain.
+        Email: enter the address and a 6-digit code.
       </>,
-    ],
-    [
-      "Does signing up cost anything?",
-      <>No. Signing a message is free and sends nothing on chain.</>,
     ],
     [
       "How do I leave the waitlist?",

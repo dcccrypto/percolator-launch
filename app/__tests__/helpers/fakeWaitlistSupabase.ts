@@ -14,6 +14,7 @@ export type FakeRow = {
   pubkey?: string | null;
   email?: string | null;
   referral_code?: string | null;
+  source?: string | null;
 };
 
 export type FakeOptions = {
@@ -37,6 +38,12 @@ export function fakeWaitlistSupabase(rows: FakeRow[], opts: FakeOptions = {}) {
           return {
             eq(column: string, value: unknown) {
               return {
+                async eq(column2: string, value2: unknown) {
+                  calls.push({ kind: "update", column: column2, value: patch });
+                  const r = rows.find((x) => (x as Record<string, unknown>)[column] === value);
+                  if (r && (r as Record<string, unknown>)[column2] === value2) Object.assign(r, patch);
+                  return { data: null, error: null };
+                },
                 async is(nullCol: string) {
                   calls.push({ kind: "update", column: nullCol, value: patch });
                   if (opts.failUpdate) return { data: null, error: { message: "update failed", code: opts.failUpdate } };
@@ -51,7 +58,7 @@ export function fakeWaitlistSupabase(rows: FakeRow[], opts: FakeOptions = {}) {
         select() {
           const shape = (hit: FakeRow | null) => ({
             data: hit
-              ? { id: hit.id, pubkey: hit.pubkey ?? null, email: hit.email ?? null, referral_code: hit.referral_code ?? null, privy_did: hit.privy_did ?? null }
+              ? { id: hit.id, pubkey: hit.pubkey ?? null, email: hit.email ?? null, referral_code: hit.referral_code ?? null, source: hit.source ?? null, privy_did: hit.privy_did ?? null }
               : null,
             error: null,
           });
@@ -79,7 +86,7 @@ export function fakeWaitlistSupabase(rows: FakeRow[], opts: FakeOptions = {}) {
                   const hit = rows.find((r) => (r as Record<string, unknown>)[column] === value) ?? null;
                   return {
                     data: hit
-                      ? { id: hit.id, pubkey: hit.pubkey ?? null, email: hit.email ?? null, referral_code: hit.referral_code ?? null }
+                      ? { id: hit.id, pubkey: hit.pubkey ?? null, email: hit.email ?? null, referral_code: hit.referral_code ?? null, source: hit.source ?? null }
                       : null,
                     error: null,
                   };

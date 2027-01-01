@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
 import { verifyPrivyAuth } from "@/lib/privy-auth";
 import { ensureReferralCode } from "@/lib/waitlist/ensureReferralCode";
+import { SOURCE_CONFIRMED, SOURCE_PENDING } from "@/lib/waitlist/mainnet-list";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -57,12 +58,13 @@ export async function POST(req: Request) {
     {
       const { data, error } = await supabase
         .from("waitlist")
-        .select("id, pubkey, email, referral_code, privy_did, created_at")
+        .select("id, pubkey, email, referral_code, privy_did, source, created_at")
         .eq("privy_did", auth.userId)
         .maybeSingle();
       // An outage must not read as "not on the list".
       if (error) throw new Error("whoami lookup by privy_did failed");
       if (data) {
+        await confirmAddress(supabase, data, auth);
         const referral_code = data.referral_code ?? (await ensureReferralCode(supabase, data.id));
         const position = await getPosition(supabase, data);
         return NextResponse.json({
@@ -78,7 +80,7 @@ export async function POST(req: Request) {
     for (const pubkey of auth.solanaWallets) {
       const { data, error } = await supabase
         .from("waitlist")
-        .select("id, pubkey, email, referral_code, privy_did, created_at")
+        .select("id, pubkey, email, referral_code, privy_did, source, created_at")
         .eq("pubkey", pubkey)
         .maybeSingle();
       if (error) throw new Error("whoami lookup by pubkey failed");
@@ -87,6 +89,7 @@ export async function POST(req: Request) {
         if (!data.privy_did) {
           await backfillPrivyDid(supabase, data.id, auth.userId);
         }
+        await confirmAddress(supabase, data, auth);
         const referral_code = data.referral_code ?? (await ensureReferralCode(supabase, data.id));
         const position = await getPosition(supabase, data);
         return NextResponse.json({
@@ -107,7 +110,7 @@ export async function POST(req: Request) {
       const escaped = email.replace(/[\\%_]/g, (c) => `\\${c}`);
       const { data, error } = await supabase
         .from("waitlist")
-        .select("id, pubkey, email, referral_code, privy_did, created_at")
+        .select("id, pubkey, email, referral_code, privy_did, source, created_at")
         .ilike("email", escaped)
         .limit(1)
         .maybeSingle();
@@ -116,6 +119,7 @@ export async function POST(req: Request) {
         if (!data.privy_did) {
           await backfillPrivyDid(supabase, data.id, auth.userId);
         }
+        await confirmAddress(supabase, data, auth);
         const referral_code = data.referral_code ?? (await ensureReferralCode(supabase, data.id));
         const position = await getPosition(supabase, data);
         return NextResponse.json({
@@ -133,6 +137,23 @@ export async function POST(req: Request) {
     console.error("[whoami] unexpected", err);
     return NextResponse.json({ error: "unexpected" }, { status: 500 });
   }
+}
+
+/** Signing in with the address proves it as well as the link in our mail does. */
+async function confirmAddress(
+  supabase: ReturnType<typeof getWaitlistServiceSupabase>,
+  row: { id: string; email: string | null; source: string | null },
+  auth: { email: string | null; emails: string[] },
+): Promise<void> {
+  if (row.source !== SOURCE_PENDING || !row.email) return;
+  const proven = [auth.email, ...auth.emails].some((e) => e?.toLowerCase() === row.email!.toLowerCase());
+  if (!proven) return;
+  const { error } = await supabase
+    .from("waitlist")
+    .update({ source: SOURCE_CONFIRMED })
+    .eq("id", row.id)
+    .eq("source", SOURCE_PENDING);
+  if (error) console.warn("[whoami] confirm failed", error.code);
 }
 
 async function backfillPrivyDid(

@@ -6,7 +6,6 @@ import { type Network, getConfig } from "@/lib/config";
 const DEVNET_ITEMS = [
   "not real money.",
   "break things. report bugs.",
-  "mainnet soon™",
   "don't trust, verify.",
   "devnet — not real money.",
   "permissionless perpetuals.",

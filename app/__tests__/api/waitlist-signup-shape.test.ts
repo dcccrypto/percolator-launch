@@ -43,27 +43,9 @@ describe("/api/waitlist/signup input shape", () => {
     expect(source).not.toContain('"provide an email, a wallet signature, or both"');
   });
 
-  it("runs the mainnet existence check unconditionally on the wallet path", () => {
+  it("asks nobody for a referral code", () => {
     const source = fs.readFileSync(ROUTE_PATH, "utf8");
-    // Pre-fix the call sat behind `if (!hasEmail) { … }`. Post-fix the
-    // wrapper is gone. Confirm both: the call still exists and the
-    // wrapper guard does not.
-    expect(source).toContain("walletExistsOnMainnet(pubkey!)");
-    expect(source).not.toMatch(/if\s*\(\s*!hasEmail\s*\)\s*\{\s*const\s+exists\s*=\s*await\s+walletExistsOnMainnet/);
-  });
-
-  it("rejects signups missing a referral code (invite-only)", () => {
-    const source = fs.readFileSync(ROUTE_PATH, "utf8");
-    // The required-referrer branch must return 400. Pin the error string
-    // so a future refactor can't accidentally re-open the route to the
-    // unauthenticated public.
-    expect(source).toMatch(
-      /referredByRaw\s*===\s*null\s*\|\|\s*referredByRaw\.length\s*===\s*0/,
-    );
-    expect(source).toContain(
-      'referral code required — Percolator is invite-only',
-    );
-    expect(source).toMatch(/status:\s*400/);
+    expect(source).not.toMatch(/referral code required|invite-only/i);
   });
 
   it("rejects disposable email domains at signup, not just in admin", () => {
@@ -78,7 +60,7 @@ describe("/api/waitlist/signup input shape", () => {
     // The check runs inside the email-shape branch, returns 400, and
     // the error string does NOT echo the rejected domain (no need to
     // confirm to a bot which entries are on the list).
-    expect(source).toMatch(/if\s*\(\s*isDisposableEmail\s*\(\s*emailRaw\s*\)\s*\)/);
+    expect(source).toMatch(/if\s*\(\s*isDisposableEmail\s*\(\s*email\s*\)\s*\)/);
     expect(source).toContain("this email provider isn't accepted");
   });
 
@@ -89,8 +71,8 @@ describe("/api/waitlist/signup input shape", () => {
     // (it'd return false for them, but the route would then fall
     // through to the wallet path with a half-validated email field).
     const source = fs.readFileSync(ROUTE_PATH, "utf8");
-    const emailShapeIdx = source.indexOf("EMAIL_RE.test(emailRaw)");
-    const disposableCheckIdx = source.indexOf("isDisposableEmail(emailRaw)");
+    const emailShapeIdx = source.indexOf("if (email === null)");
+    const disposableCheckIdx = source.indexOf("isDisposableEmail(email)");
     expect(emailShapeIdx).toBeGreaterThan(0);
     expect(disposableCheckIdx).toBeGreaterThan(0);
     expect(disposableCheckIdx).toBeGreaterThan(emailShapeIdx);

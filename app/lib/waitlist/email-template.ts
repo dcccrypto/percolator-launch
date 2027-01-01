@@ -218,8 +218,6 @@ export function renderEmail(layout: EmailLayout): string {
                     <a href="https://x.com/percolatortrade" style="color:${COLOR.muted}; text-decoration:none;">@percolatortrade</a>
                     &nbsp;·&nbsp;
                     <a href="https://github.com/dcccrypto" style="color:${COLOR.muted}; text-decoration:none;">github</a>
-                    &nbsp;·&nbsp;
-                    <a href="https://percolator.trade/pitch" style="color:${COLOR.muted}; text-decoration:none;">pitch</a>
                   </td>
                 </tr>
               </table>
@@ -231,7 +229,7 @@ export function renderEmail(layout: EmailLayout): string {
         <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="600" style="max-width:600px; width:100%; border-collapse:collapse;">
           <tr>
             <td align="center" style="padding:16px 24px 0 24px; font-family:${SANS}; font-size:11px; line-height:1.55; color:${COLOR.dim};">
-              You received this because you joined the Percolator waitlist at percolator.trade. Reply &ldquo;remove&rdquo; to be removed.
+              You received this because this address was entered on the Percolator waitlist at percolator.trade. To be taken off the list, write to <a href="mailto:contact@percolator.trade" style="color:${COLOR.dim};">contact@percolator.trade</a>.
             </td>
           </tr>
         </table>
@@ -251,7 +249,7 @@ export function renderPlainText(opts: {
   cta?: { label: string; href: string };
 }): string {
   const ctaLine = opts.cta ? `\n\n${opts.cta.label}: ${opts.cta.href}` : "";
-  return `${opts.preheader}\n\n${opts.headline}\n\n${opts.body}${ctaLine}\n\n—\n@percolatortrade · github.com/dcccrypto · percolator.trade/pitch\n\nYou received this because you joined the Percolator waitlist at percolator.trade. Reply "remove" to be removed.`;
+  return `${opts.preheader}\n\n${opts.headline}\n\n${opts.body}${ctaLine}\n\n—\n@percolatortrade · github.com/dcccrypto\n\nYou received this because this address was entered on the Percolator waitlist at percolator.trade. To be taken off the list, write to contact@percolator.trade.`;
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -271,7 +269,7 @@ export function renderReferralCodeEmail(code: string): { html: string; text: str
       renderStatusLine("$", "referral_code_assigned", COLOR.cyan),
       renderCodeBlock(code, shareUrl),
       renderParagraph(
-        "Mainnet opens after our external audit clears (targeting Q3 2026). We'll email you here when it does.",
+        "There is no date for mainnet yet; an external audit comes first. We'll email you here when it opens.",
       ),
     ].join("\n"),
     cta: { label: "Visit waitlist", href: "https://percolator.trade/waitlist" },
@@ -279,63 +277,41 @@ export function renderReferralCodeEmail(code: string): { html: string; text: str
   const text = renderPlainText({
     preheader: "PERCOLATOR · WAITLIST",
     headline: "Your referral code is ready.",
-    body: `You're already on the Percolator waitlist — we just shipped referral codes and here's yours.\n\nCode:  ${code}\nLink:  ${shareUrl}\n\nWhen someone joins through your link, you get attribution. Mainnet opens after our external audit clears (targeting Q3 2026).`,
+    body: `You're already on the Percolator waitlist — we just shipped referral codes and here's yours.\n\nCode:  ${code}\nLink:  ${shareUrl}\n\nWhen someone joins through your link, you get attribution. There is no date for mainnet yet; an external audit comes first.`,
     cta: { label: "Visit waitlist", href: "https://percolator.trade/waitlist" },
   });
   return { html, text, subject: "Your Percolator referral code" };
 }
 
-export function renderWelcomeEmail(opts: {
-  position: number | null;
-  referralCode: string | null;
-  hasWallet: boolean;
-}): { html: string; text: string; subject: string } {
-  const positionLine = opts.position
-    ? `<p style="margin:0 0 18px 0; font-family:${SANS}; font-size:14.5px; line-height:1.6; color:${COLOR.muted};">You're <span style="font-family:${MONO}; color:${COLOR.accent}; font-weight:700;">#${opts.position.toLocaleString()}</span> on the list.</p>`
-    : "";
-
-  const referralBlock = opts.referralCode
-    ? renderCodeBlock(opts.referralCode, `https://percolator.trade/r/${opts.referralCode}`)
-    : "";
-
-  const secondary = opts.hasWallet
-    ? renderParagraph(
-        "We also created a Solana wallet under your email (Privy embedded). When mainnet opens, the dApp at percolator.trade will recognise that wallet and unlock your priority access automatically — no extra step.",
-      )
-    : renderParagraph(
-        `Have a Solana wallet? <a href="https://percolator.trade/#reserve" style="color:${COLOR.accent}; text-decoration:underline;">Sign up with your wallet too</a> — we send a wallet-native notification on chain when mainnet opens, so you get pinged in Phantom even if you miss this email.`,
-      );
+/**
+ * The one mail somebody gets after leaving their address on percolator.trade.
+ * It also reaches people whose address somebody else typed in, so it says what to
+ * do then: nothing.
+ */
+export function renderConfirmEmail(link: string): { html: string; text: string; subject: string } {
+  const subject = "Is this your address? Percolator mainnet list";
+  const headline = "Confirm your address.";
+  const why =
+    "Somebody, most likely you, asked percolator.trade to tell this address when mainnet opens. Press the button if that was you, and we'll write to you when it does.";
+  const when =
+    "There is no date for mainnet yet; an external audit comes first. Devnet is open now, with test money, at devnet.percolator.trade.";
+  const notYou =
+    "Not you? Then do nothing. We don't write again to an address that nobody confirmed.";
+  const cta = { label: "Yes, this is my address", href: link };
 
   const html = renderEmail({
-    preheader: "Percolator · waitlist",
-    previewText: "You're on the Percolator waitlist.",
-    subject: "You're on the Percolator waitlist",
-    headline: "You're on the list.",
-    contentHtml: [
-      renderStatusLine("$", "waitlist_confirmed", COLOR.cyan),
-      positionLine,
-      referralBlock,
-      renderParagraph(
-        "Mainnet opens after our external audit clears (targeting Q3 2026). We'll email you here when it does.",
-      ),
-      secondary,
-    ]
-      .filter(Boolean)
-      .join("\n"),
+    preheader: "Percolator · mainnet list",
+    previewText: "Press the button and we'll tell you when mainnet opens.",
+    subject,
+    headline,
+    contentHtml: [why, when, notYou].map(renderParagraph).join("\n"),
+    cta,
   });
-
   const text = renderPlainText({
-    preheader: "PERCOLATOR · WAITLIST",
-    headline: "You're on the list.",
-    body: `${opts.position ? `You're #${opts.position} on the list.\n\n` : ""}${
-      opts.referralCode
-        ? `Your referral code: ${opts.referralCode}\nShare your link: https://percolator.trade/r/${opts.referralCode}\n\n`
-        : ""
-    }Mainnet opens after our external audit clears (targeting Q3 2026). We'll email you here when it does.\n\n${
-      opts.hasWallet
-        ? "We also created a Solana wallet under your email (Privy embedded)."
-        : "Have a Solana wallet? Sign up with your wallet too at https://percolator.trade/#reserve."
-    }`,
+    preheader: "PERCOLATOR · MAINNET LIST",
+    headline,
+    body: [why.replace("Press the button", "Open the link below"), when, notYou].join("\n\n"),
+    cta,
   });
-  return { html, text, subject: "You're on the Percolator waitlist" };
+  return { html, text, subject };
 }
