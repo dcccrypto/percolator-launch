@@ -193,10 +193,14 @@ describe("the creator's part of a payout", () => {
   });
   it("a stake does not depend on the creator's accounts: when none of them can take the payout, none goes in front", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
-    const front = () => planPayoutFirst(w.ctx, { market: w.market, payer });
-    expect(await front()).not.toBeNull();
+    const stays = vi.fn(), front = () => planPayoutFirst(w.ctx, { market: w.market, payer }, stays);
+    expect(await front()).not.toBeNull(); expect(stays).not.toHaveBeenCalled();
     for (let i = 0; i < OTHER_FEE_ACCOUNTS; i++) w.set(await further(i), w.token(key(40)));
-    expect(await front()).toBeNull();
+    expect(await front()).toBeNull(); expect(stays).toHaveBeenCalledTimes(1); // the leaver is told that the fees stay
+  });
+  it("a node that answers nothing for the market: none goes in front, and the leaver is told", async () => {
+    const w = world(), stays = vi.fn();
+    expect(await planPayoutFirst(w.ctx, { market: key(99), payer }, stays)).toBeNull(); expect(stays).toHaveBeenCalledTimes(1);
   });
   it("a node that does not list the creator's accounts holds up nothing: a further one is made as before", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));

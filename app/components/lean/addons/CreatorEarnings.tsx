@@ -19,7 +19,7 @@ import { APPROVED, tellAsked } from "@/lib/engine/wallet-words";
 import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
 import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
-import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
+import { NOTHING_TO_CLAIM, ofThisMarket, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { Button, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
 import { usd } from "@/components/lean/app/ui";
@@ -61,6 +61,8 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
     // what was paid is what the records say was paid, not what the screen showed before the press
     const paidBy = async () => { invalidateReads(); return readEarnings(ctx, records); };
     let before: Map<string, Earnings> | null = null, due = [...list], done = 0, error: unknown = null, /** markets that had their answer, a refusal or an error too */ tried = 0, aside = false;
+    /** the markets whose claim was confirmed: what is read of them does not make the answer a refusal, and the sum is said only when both reads hold each of them */
+    const confirmed = new Set<string>();
     const seen = <P extends EnginePlan>(p: P): P => { aside ||= !!p.aside; return p; };
     const empty = (e: unknown) => e instanceof Error && e.message === NOTHING_TO_CLAIM; // somebody else paid it out meanwhile
     try {
@@ -71,12 +73,12 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       let apart = false; // they could have been signed together, but make the same account
       let asked = due; // the markets that are asked one by one
       if (together) {
-        // a market whose plan cannot be made is not sent, the others are; two in a row that cannot be read: the node is away, the rest are not asked
+        // a market whose plan cannot be made is not sent, the others are; two in a row that cannot be read: the node is away, the rest are not asked. A market's own answer is not a sign of that
         const unread: Earnings[] = []; let misses = 0;
         for (const e of due) {
           if (misses >= 2) { unread.push(e); continue; }
           try { plans.push(seen(await planClaim(ctx, { record: e.record, payer: wallet }))); planned.push(e); misses = 0; }
-          catch (x) { if (empty(x)) { misses = 0; continue; } error ??= x; unread.push(e); misses++; }
+          catch (x) { if (empty(x)) { misses = 0; continue; } error ??= x; unread.push(e); misses = ofThisMarket(x) ? 0 : misses + 1; }
         }
         due = [...planned, ...unread]; // they stay due: the ones not sent after the planned ones
         asked = planned;
@@ -90,7 +92,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
           const batch = await signTogether({ ...deps, wallet: tellAsked(deps.wallet, () => { if (!deps.press.changed()) t.step("Waiting for your wallet…"); }, () => t.step(APPROVED)) }, plans);
           for (let i = 0; i < plans.length; i++) {
             // the others are signed too: one that the program refuses (the keeper paid it out a moment before) does not hold them up
-            try { await sendStep(deps, batch, i, "Claiming…"); done++; } catch (x) { if (!refused(x)) { tried++; throw x; } error = x; }
+            try { await sendStep(deps, batch, i, "Claiming…"); done++; confirmed.add(planned[i]!.market.toBase58()); } catch (x) { if (!refused(x)) { tried++; throw x; } error = x; }
             tried++;
           }
         }
@@ -101,9 +103,9 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
           if (apart && tried) await new Promise((r) => setTimeout(r, 1_200)); /* (the app's RPC repeats an answer for a second: the account that the claim before made would look missing) */
           try {
             await runPlan(deps, "Waiting for your wallet…", async () => { try { return seen(await planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { throw empty(x) ? x : new PlanUnread(x); } });
-            done++; tried++; misses = 0;
+            done++; tried++; misses = 0; confirmed.add(e.market.toBase58());
           } catch (x) {
-            if (x instanceof PlanUnread) { error ??= x.first; misses++; continue; } // not sent, and not counted as tried
+            if (x instanceof PlanUnread) { error ??= x.first; misses = ofThisMarket(x.first) ? 0 : misses + 1; continue; } // not sent, and not counted as tried
             tried++;
             if (empty(x)) { misses = 0; continue; }
             if (!refused(x)) throw x;
@@ -111,20 +113,21 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
           }
         } // the same here, one approval each
       }
-      if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => now.get(e.market.toBase58())?.claimable === 0n)) error = null; /* a market the read left out is not known, not paid */ }
+      if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => confirmed.has(e.market.toBase58()) || now.get(e.market.toBase58())?.claimable === 0n)) error = null; /* a market the read left out is not known, not paid */ }
     } catch (e) { error = e; t.step(CHECKING); }
-    let paid = 0n, fresh: Map<string, Earnings> | undefined;
+    let paid = 0n, whole = false, fresh: Map<string, Earnings> | undefined;
     for (let tries = 0; before && tries < 3; tries++) {
       const after = await paidBy().catch(() => null);
       fresh = after ?? fresh;
       paid = after ? [...after].reduce((s, [m, x]) => { const d = x.claimed - (before!.get(m)?.claimed ?? x.claimed); return d > 0n ? s + d : s; }, 0n) : 0n;
-      if (paid > 0n || !done) break;
+      whole = !!after && [...confirmed].every((m) => before!.has(m) && after.has(m)); // a market that a read left out would be missing from the sum
+      if ((paid > 0n && whole) || !done) break;
       await new Promise((r) => setTimeout(r, 1_200)); // the app's RPC repeats an answer for a second
     }
-    const rest = due.length - tried, moved = paid > 0n || done > 0; // a claim that was confirmed moved money, also when the reads do not show it yet
+    const rest = due.length - tried, sum = paid > 0n && (whole || !done), moved = paid > 0n || done > 0; // a claim that was confirmed moved money, also when the reads do not show it yet
     const answer = error
-      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} ${aside ? ASIDE_WORDS : "arrived."}` : done ? `${done} claim${done === 1 ? "" : "s"} went through; the amount shows in a moment.` : "", /* the refused one moved none, the others did */ moved ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
-      : { of, bad: false, text: paid > 0n ? `${money(paid)} ${aside ? ASIDE_WORDS : "is in your wallet."}` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
+      ? { of, bad: true, text: [sum ? `${money(paid)} ${aside ? ASIDE_WORDS : "arrived."}` : done ? `${done} claim${done === 1 ? "" : "s"} went through; the amount shows in a moment.` : "", /* the refused one moved none, the others did */ moved ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
+      : { of, bad: false, text: sum ? `${money(paid)} ${aside ? ASIDE_WORDS : "is in your wallet."}` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
     if (answer.bad) t.fail(answer.text, moved ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
     setSaid(answer);
     // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting
