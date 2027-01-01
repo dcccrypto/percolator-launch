@@ -121,3 +121,10 @@ it("portfolio: one entry per market with its name, nothing without money in a bu
   const at = (r = 0) => render(<SWRConfig key={r} value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} named={() => ({ name: "NEET-PERP", mint: null })} /></SWRConfig>); at(); await new Promise((x) => setTimeout(x, 30)); expect(screen.queryByTestId("buffer-stakes")).toBeNull(); cleanup();
   h.stakes = [stake(), stake()]; at(1); expect((await screen.findByTestId("buffer-stakes")).textContent).toContain("NEET-PERP"); await waitFor(() => expect(screen.getAllByTestId("buffer-row")).toHaveLength(2));
 });
+it("past its closing date a market takes no new stake, first or more, and what is in still comes out", async () => {
+  const at = (over: boolean) => { render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferAdd ctx={ctx} wallet={wallet} market={market} balance={500n * U} over={over} /></SWRConfig>); const d = screen.getByTestId("buffer-add") as HTMLDetailsElement; d.open = true; fireEvent(d, new Event("toggle")); };
+  h.pool = stake().pool; at(false); await screen.findByTestId("buffer-amount"); expect(screen.queryByTestId("buffer-over")).toBeNull(); cleanup();
+  at(true); expect((await screen.findByTestId("buffer-over")).textContent).toContain("nothing more can be staked here"); await new Promise((r) => setTimeout(r, 30)); expect(screen.queryByTestId("buffer-amount")).toBeNull(); cleanup();
+  const s = stake(); h.stakes = [s]; h.pool = s.pool; at(true); expect(await screen.findByTestId("buffer-ask")).toBeTruthy(); expect(screen.queryByTestId("buffer-deposit")).toBeNull(); cleanup();
+  render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} over={(k) => k === market.toBase58()} /></SWRConfig>); expect(await screen.findByTestId("buffer-ask")).toBeTruthy(); expect(screen.queryByTestId("buffer-deposit")).toBeNull();
+});

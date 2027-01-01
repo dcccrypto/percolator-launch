@@ -19,6 +19,7 @@ import { stakeNow } from "@/lib/engine/addons/buffer";
 import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, Empty, Help, MarketLabel, Notice, Page, Rows, moneyText, percentText, type Column } from "../../kit";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, useOrderedMarkets } from "../shared";
+import { isOver } from "@/lib/engine/addons/views/market-order";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
@@ -68,7 +69,7 @@ export default function LeanStake() {
     const n = named(id), held = stakes.data?.rows.filter((s) => s.pool.market.equals(v.market));
     const mine = !wallet ? 0n : !held ? (stakes.error ? null : undefined) : !held.length && stakes.data!.unread ? null : held.reduce((a, s) => a + stakeNow(s), 0n);
     const week = !v.payer || history.unknown ? null : history.data ? history.data.week.get(id) : undefined;
-    return [{ v, id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, ended: v.shut === "ending", item: it, mine, week, yearly: yearlyPct(week, v.money, history.data?.born.get(id), history.data?.now ?? 0) }];
+    return [{ v, id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, ended: v.shut === "ending" || isOver(it), item: it, mine, week, yearly: yearlyPct(week, v.money, history.data?.born.get(id), history.data?.now ?? 0) }];
   }).sort((a, b) => Number(a.ended) - Number(b.ended) || (b.v.money > a.v.money ? 1 : b.v.money < a.v.money ? -1 : 0)) : undefined;
 
   const market = (r: { id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item }, testid: string) => <MarketLabel it={{ mint: r.mint ?? undefined, asset: r.asset ?? r.name }} name={r.name} href={`/trade/${r.id}`} size={24} testid={testid} side={r.ended ? <StatusBadge it={r.item} /> : undefined} />;
@@ -80,7 +81,7 @@ export default function LeanStake() {
     { id: "week", label: "Fees, 7 days", sort: (r) => r.week?.sum ?? null, cell: (r) => <span data-testid="fund-week" className="fig">{r.week ? `${r.week.atLeast ? "over " : ""}${moneyText(r.week.sum)}` : ask(r.week)}</span> },
     { id: "yearly", label: "Yearly, past", title: PAST_SAYS, sort: (r) => r.yearly, cell: (r) => <span data-testid="fund-yearly" className="fig">{r.yearly === null ? "–" : percentText(r.yearly, { dp: 1 })}</span> },
     { id: "wait", label: "Withdraw takes", from: "lg", title: "The least time that money staked now stays: it counts from when you ask, and from your last stake", sort: (r) => waitOf(r.v), cell: (r) => <span data-testid="fund-wait">{slotsToText(waitOf(r.v))}</span> },
-    { id: "go", label: "", phone: "end", cell: (r) => <Button size="s" kind={r.v.shut ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut ? "Open" : "Stake"}</Button> },
+    { id: "go", label: "", phone: "end", cell: (r) => <Button size="s" kind={r.v.shut || r.ended ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut || r.ended ? "Open" : "Stake"}</Button> },
   ];
   const chosen = rows?.find((r) => r.id === open);
   // a fund with less than a cent in it, and nothing of this wallet's, waits behind a press under the list. Where all of them are like that there is nothing to put aside
@@ -91,7 +92,7 @@ export default function LeanStake() {
     const id = it.address.toBase58(), owner = it.lpAuth ?? it.trading?.lpAuth ?? null, size = it.trading?.lpEquity ?? it.limitsInput?.lpEquity ?? null;
     if (!owner) return [];
     const n = named(id);
-    return [{ id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, size, ended: it.status !== undefined && it.status !== STATUS.ACTIVE, who: wallet && owner.equals(wallet) ? "you" : it.creator?.equals(owner) ? "creator" : "other", owner: owner.toBase58(), item: it }];
+    return [{ id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, size, ended: (it.status !== undefined && it.status !== STATUS.ACTIVE) || isOver(it), who: wallet && owner.equals(wallet) ? "you" : it.creator?.equals(owner) ? "creator" : "other", owner: owner.toBase58(), item: it }];
   }).sort((a, b) => Number(a.ended) - Number(b.ended) || ((b.size ?? -1n) > (a.size ?? -1n) ? 1 : (b.size ?? -1n) < (a.size ?? -1n) ? -1 : 0));
   const vaultCols: Column<VaultRow>[] = [
     { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "vault-market") },
@@ -105,7 +106,7 @@ export default function LeanStake() {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!wallet ? <Notice testid="stake-connect" action={<ConnectButton />}>Connect a wallet to see your stakes.</Notice>
           : !stakes.data && !stakes.error ? <Card title="Your stakes" testid="stake-mine-loading"><Rows n={1} /></Card>
-          : <BufferStakes ctx={ctx} wallet={wallet} balance={account.tokenBalance} named={named} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
+          : <BufferStakes ctx={ctx} wallet={wallet} balance={account.tokenBalance} named={named} over={(k) => !!items?.some((x) => x.address.toBase58() === k && isOver(x))} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
         <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
           {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
             : <DataTable label="Insurance funds" rows={away && !small ? full : rows} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={3}
@@ -121,7 +122,7 @@ export default function LeanStake() {
         <Dialog open={!!chosen} onClose={() => setOpen(null)} title={chosen ? `${chosen.name} insurance fund` : "Insurance fund"} testid="fund-box" width={440}>
           {chosen && ctx ? (
             <div className="text-label text-soft">
-              <BufferBlock key={`${chosen.id}:${wallet?.toBase58() ?? ""}`} ctx={ctx} wallet={wallet} market={chosen.v.market} balance={account.tokenBalance} name={chosen.name} />
+              <BufferBlock key={`${chosen.id}:${wallet?.toBase58() ?? ""}`} ctx={ctx} wallet={wallet} market={chosen.v.market} balance={account.tokenBalance} name={chosen.name} over={chosen.ended} />
               {!wallet ? <div className="mt-3 flex flex-wrap items-center gap-3"><span>Connect a wallet to stake.</span><ConnectButton /></div> : null}
               <p className="mt-3">{FUND_FINE}</p>
             </div>

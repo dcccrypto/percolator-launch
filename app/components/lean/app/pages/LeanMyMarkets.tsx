@@ -66,7 +66,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       <div className={tiles}>
         {fees}
         <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? lockedVaultLine(it, it.limitsInput ? held : null) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
-        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} /> : null}
+        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} over={isOver(it)} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
       {out ? (
@@ -144,7 +144,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
               ) : null}
             </Card>
           )}
-        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} /> : null}
+        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} over={(k) => !!m.items?.some((x) => x.address.toBase58() === k && isOver(x))} /> : null}
       </div>
     </DeploymentGate>
   );
