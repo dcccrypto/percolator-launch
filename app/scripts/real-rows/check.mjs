@@ -4,11 +4,11 @@ import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/** The files under `app/__tests__` that hold rows on the real programs (by name, or by skipping without the SDK's test world) and are in neither of the list's two parts: nothing would ever run them, or say so */
+/** The test files under `app/__tests__` that hold rows on the real programs (an `.it.` name, a reference to the SDK's test world or its program files, or an import of what those rows share) and are in neither of the list's two parts */
 export function unlisted(app, list) {
   const known = { ...list.files, ...list.elsewhere };
-  return readdirSync(join(app, "__tests__"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && /\.tsx?$/.test(e.name))
-    .map((e) => join(e.parentPath, e.name)).filter((p) => /\.it\.test\.tsx?$/.test(p) || /\.skipIf\(!(SDK|process\.env\.LEAN_SDK)\b/.test(readFileSync(p, "utf8")))
+  return readdirSync(join(app, "__tests__"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && /\.(test|spec)\.tsx?$/.test(e.name))
+    .map((e) => join(e.parentPath, e.name)).filter((p) => /\.it\.(test|spec)\.tsx?$/.test(p) || /process\.env\.LEAN_(SDK|\w*ELF\w*)|from "[^"]*\/(real-world|lives-kit)"/.test(readFileSync(p, "utf8")))
     .map((p) => relative(app, p).replaceAll("\\", "/")).filter((f) => !(f in known)).sort();
 }
 

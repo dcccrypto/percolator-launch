@@ -19,7 +19,7 @@ const simulate = (w: Any) => async (tx: VersionedTransaction, o?: { accounts?: {
   const r = w.svm.simulateTransaction(getTransactionDecoder().decode(t.serialize()) as never), ok = typeof r.postAccounts === "function", after = ok ? r.postAccounts() as { address: string; data: Uint8Array }[] : [];
   return { value: { err: ok ? null : "failed", logs: [], accounts: o?.accounts?.addresses.map((k) => { const a = after.find((x) => x.address === k); return a ? { data: [Buffer.from(a.data).toString("base64"), "base64"] } : null; }) } };
 };
-/** for a file whose rows are about a pool made before the program update: it has no creator's lock, such pools are still on devnet, and the programs serve them by the rules of before. From this call on, the pools of the file's worlds carry none. What a locked pool does: stake-lock.it.test.ts */
+/** for a file whose rows are about a pool made before the program update: it has no creator's lock, such pools are still on devnet, and the programs serve them by the rules of before. From this call on, the pools of the file's worlds carry none. The rows of a file that calls this say nothing about a locked pool: the creator's way out of one is locked-pool-exit.it.test.ts, a stake under its notice is stake-lock.it.test.ts */
 let beforeTheLock = false;
 export const poolsFromBeforeTheLock = (): void => { beforeTheLock = true; };
 function takeTheLockOff(w: Any, cfg: PublicKey): void {

@@ -192,11 +192,11 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
       return "";
     } catch (e) { return refused.length ? `REFUSED ${refused.join()}` : whyNot(e); }
   };
-  /** a loss buffer's press pays the waiting fees out first: the creator's share of them (three parts: what the protocol's 20 % and the buffer's 12 % leave) reaches their wallet then. No other press of somebody else brings them anything */
+  /** a loss buffer's press pays the waiting fees out first: the creator's share of them (three parts: what the protocol's 20 % and the buffer's 12 % leave) reaches their wallet then. Every press of somebody else brings them exactly the share of what it paid out, nothing when it paid nothing */
   const creator = people.find((q) => q.name === "creator")!; let feesToCreator = 0n;
   const pressAndCount = async (p: Person, step: string): Promise<string> => {
-    const was = has(creator), waiting = p.name === "buffer" && w.exists(x.market) ? (market().rewardAccrued as bigint) : 0n, why = await press(p, step), came = has(creator) - was;
-    if (p !== creator && came) { const share = waiting - (waiting * 2_000n) / 10_000n - (waiting * 1_200n) / 10_000n; if (came !== share) bad.push(`creator: ${came} came at the press of ${p.name} (${step}), their share of the fees is ${share}`); feesToCreator += came; }
+    const waiting = () => (w.exists(x.market) ? (market().rewardAccrued as bigint) : 0n), was = has(creator), before = waiting(), why = await press(p, step), came = has(creator) - was, paid = before - waiting();
+    if (p !== creator) { const share = paid > 0n ? paid - (paid * 2_000n) / 10_000n - (paid * 1_200n) / 10_000n : 0n; if (came !== share) bad.push(`creator: ${came} came at the press of ${p.name} (${step}), their share of the fees it paid out is ${share}`); feesToCreator += came; }
     return why;
   };
   /** would the gain of this account be paid if everybody who can settle did? Then the end of the market is neither needed nor to be announced */

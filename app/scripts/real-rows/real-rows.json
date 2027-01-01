@@ -76,6 +76,7 @@
     "__tests__/engine/addons/fee-basis.it.test.ts": 2,
     "__tests__/engine/addons/launch-first-refusal.it.test.ts": 9,
     "__tests__/engine/addons/leverage-rise.it.test.ts": 4,
+    "__tests__/engine/addons/locked-pool-exit.it.test.ts": 3,
     "__tests__/engine/addons/one-split.it.test.ts": 2,
     "__tests__/engine/addons/payout-account.it.test.ts": 5,
     "__tests__/engine/addons/settled-press.it.test.ts": 7,
