@@ -73,8 +73,8 @@ it("the page: an ended market with a gain after the request offers ask again, an
   await waitFor(() => expect(screen.getByTestId("buffer-worth").textContent).toContain("$150.00"));
   expect(screen.getByTestId("buffer-take").textContent).toBe("Withdraw $150.00");
   expect(screen.getByTestId("buffer-fees").textContent).toContain("$50.00");
-  expect(screen.getByTestId("buffer-again").textContent).toContain("$3.00 came in after you asked");
-  fireEvent.click(screen.getByTestId("buffer-again").querySelector("button")!);
+  expect(screen.getByTestId("buffer-ask-again").textContent).toContain("$3.00 came in after you asked");
+  fireEvent.click(screen.getByTestId("buffer-again"));
   await waitFor(() => expect(h.sent).toEqual([["cancel", expect.stringContaining("pool ")]]));
 });
 it("the page: used up in the buffer, with fees left, is not said to be empty", async () => {

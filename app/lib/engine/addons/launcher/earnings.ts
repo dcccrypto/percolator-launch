@@ -163,7 +163,8 @@ export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey
 /** of our configs, those that keep the stakers' part in an ended market. What a config says never changes, so they are read once an hour */
 async function keepingCfgs(ctx: AddonsContext): Promise<readonly PublicKey[]> {
   const l = ctx.dep.launcher; if (!l) return [];
-  const cfgs = await ourCfgs(ctx);
+  const cfgs = (await ourCfgs(ctx)).filter(Boolean);
+  if (!cfgs.length) return [];
   const got = await sharedRead(`${readsOf(ctx.conn)}keeps:${cfgs.join()}`, 3_600_000, () => ctx.conn.getMultipleAccountsInfo([...cfgs], "confirmed"), (x) => x.every(Boolean));
   return cfgs.filter((_, i) => { const a = got[i]; if (!a || !a.owner.equals(l.program)) return false; try { return parseCfg(Buffer.from(a.data)).keepsAtEnd; } catch { return false; } });
 }
