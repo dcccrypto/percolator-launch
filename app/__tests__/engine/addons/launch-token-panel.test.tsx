@@ -151,9 +151,9 @@ describe("before the press", () => {
     flags = ["copycat"]; await picked(); expect(submit().disabled).toBe(true); expect(screen.getByTestId("launch-mint-tick").parentElement!.textContent).toContain(good); fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(submit().disabled).toBe(false);
     fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
   });
-  it("with the update's lock it says 7 days after a notice, in both places, and that the money can be lost", async () => {
-    await picked(); expect(text("launch-risk")).toBe("Traders can win all of your vault. You can take nothing out until 7 days after a public notice.");
-    expect(text("launch-start-stays")).toMatch(/^The money you start with stays in until 7 days after a public notice\./); expect(text("launch-start-stays")).not.toMatch(/You cannot end a market that has a price/); expect(text("launch-start-stays")).not.toMatch(/Keeping your starting money in is a rule of this site/);
+  it("with the update's lock it says 7 days after a notice, once beside the risk, and that the money can be lost", async () => {
+    await picked(); expect(text("launch-risk")).toBe("Traders can win all of your vault. You can take your money out 7 days after you press Give notice on your market's page, once nobody holds a position.");
+    expect(text("launch-start-stays")).toBeNull(); expect(text("launch-panel")).not.toMatch(/You cannot end a market that has a price/); expect(text("launch-panel")).not.toMatch(/Keeping your starting money in is a rule of this site/);
     const t = text("launch-know")!; expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your vault's money out whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
   });
   it("a launch is told what the page said: only the words of a vault without the lock are marked, to be asked again", async () => {
@@ -283,7 +283,7 @@ describe("the press", () => {
   });
   it("a stopped launch is offered once, whether this browser or the chain knows it, and finishing goes to that market", async () => {
     const record = key().toBase58(), market = key().toBase58(); h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
-    await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); expect(screen.getByTestId("launch-finish-costs").textContent).toContain("The money you start with stays in until 7 days after a public notice."); expect(screen.getByTestId("launch-finish-costs").textContent).not.toContain("while the market is open"); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
+    await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); expect(screen.getByTestId("launch-finish-costs").textContent).toContain("You can take your money out 7 days after you press Give notice on your market's page, once nobody holds a position."); expect(screen.getByTestId("launch-finish-costs").textContent).not.toContain("while the market is open"); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
   });
   it("the split of new markets is said of a new launch only: a finished one may stand under the config of before (aw13, note 4)", async () => {
     h.split = { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 1n, bufCooldown: 1n }; const done = { market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] };
@@ -327,7 +327,7 @@ describe("the press", () => {
   // outside attack of 27 Dec: both could be pressed without these words in view
   it.each([["it is not known whether its first step arrived", true], ["its accounts are there", false]])("a launch that is not finished (%s): beside Finish launch stand the vault, the insurance, the setup that does not come back, and what can become of the vault", async (_, unsure) => {
     h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK", chose: { spreadBps: "150", lpAmount: "2500000000", bufAmount: "100000000" } }, state: { buffered: false }, unsure }]; await open(); await tick(20); const said = screen.getByTestId("launch-panel").querySelector('[data-testid^="launch-unfinished-"]')!.textContent!;
-    for (const x of [/2,500 USDC vault/, /100 USDC insurance/, /up to \d+\.\d+ SOL setup, not returned/, /more if its price feed has stopped/, /Traders can win all of your vault\./, /stays in until 7 days after a public notice/]) expect(said).toMatch(x); expect(said).not.toMatch(/keeps it locked in|while the market is open/); expect(/not known yet/.test(said)).toBe(unsure);
+    for (const x of [/2,500 USDC vault/, /100 USDC insurance/, /up to \d+\.\d+ SOL setup, not returned/, /more if its price feed has stopped/, /Traders can win all of your vault\./, /take your money out 7 days after you press Give notice on your market's page, once nobody holds a position\./]) expect(said).toMatch(x); expect(said).not.toMatch(/keeps it locked in|while the market is open/); expect(/not known yet/.test(said)).toBe(unsure);
   });
   it("the same for one that another browser started", async () => {
     const u = { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }; await open({ unopened: [u] }); await tick(20); const said = screen.getByTestId(`launch-unfinished-${u.record}`).textContent!;
@@ -414,7 +414,7 @@ describe("the lock of the insurance stake", () => {
   });
   it("there: the page says who holds the stake and until when, asks for no approval more, and the press carries what was said", async () => {
     up.stake = true; await picked(); const page = document.body.textContent!;
-    expect(text("launch-pay")).toContain("the program holds it until the market has ended, or 7 days after a public notice"); expect(text("launch-buffer-effect")).toContain("The program holds what you start with in the insurance fund until the market has ended and is settled, or until 7 days after a public notice and nobody has a position."); expect(page).not.toMatch(/insurance fund stays in while the market runs|What you put in at launch stays in/);
+    expect(text("launch-pay")).toContain("can be lost, like the vault; locked in too"); expect(text("launch-buffer-effect")).toContain("The program holds what you start with in the insurance fund until the market has ended and is settled, or until 7 days after a public notice and nobody has a position."); expect(page).not.toMatch(/insurance fund stays in while the market runs|What you put in at launch stays in/);
     expect(text("launch-approvals")).toBe("1 wallet approval"); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); fireEvent.click(submit()); await tick(10); expect(h.flow.mock.calls[0]![1]).toMatchObject({ stakeLocked: true }); expect(screen.getByTestId("launch-done")).toBeTruthy(); expect(screen.queryByTestId("done-plain-stake")).toBeNull();
   });
   it("said, and the stake went in without it: the page of the open market says so", async () => {
@@ -427,4 +427,53 @@ describe("the lock of the insurance stake", () => {
     }
   });
   it("not there, or not known: the words and the press of before", async () => { await picked(); expect(text("launch-pay")).toContain("stays in while the market runs, a rule of this site for now"); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); fireEvent.click(submit()); await tick(10); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("stakeLocked"); });
+});
+
+describe("what a creator reads before paying (creator-first-0101)", () => {
+  const SPLIT = { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 1n, bufCooldown: 1n };
+  const LOCK = "You can take your money out 7 days after you press Give notice on your market's page, once nobody holds a position.";
+  /** what stands on the page with nothing opened */
+  const inSight = () => { const page = screen.getByTestId("launch-panel").cloneNode(true) as HTMLElement; page.querySelectorAll('details, [popover]').forEach((d) => d.remove()); return page.textContent!; };
+  it("'You earn' stands in the box of 'You pay', with the figure that Details hold", async () => {
+    h.split = SPLIT; await picked(); const net = text("launch-earn-net")!; expect(net).toMatch(/^\+\$\d+\.\d\d$/);
+    expect(text("launch-pay")).toContain(`You earn${net}per $1,000 traders open, most of it into your vault, before the price moves`); expect(screen.getByTestId("launch-pay").closest("details")).toBeNull();
+    fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "3" } }); await tick(1); expect(text("launch-earn-net")).not.toBe(net); expect(text("launch-pay")).toContain(text("launch-earn-net")!);
+  });
+  it("the fee split is not read: no figure is made up", async () => { await picked(); expect(text("launch-pay")).toContain("You earn–"); expect(text("launch-pay")).not.toMatch(/\+\$\d/); });
+  it("the lock is said once, in one sentence, beside what can be lost", async () => {
+    up.stake = true; onTestFinished(() => { up.stake = false; }); await picked();
+    expect(text("launch-risk")).toBe(`Traders can win all of your vault. ${LOCK}`);
+    expect(inSight().match(/7 days/g)).toHaveLength(1);
+  });
+  it("the SOL a wallet must hold: a wallet that signs one step at a time needs 0.01 more, and is told", async () => {
+    await picked(); const both = /\+ up to ([\d.]+) SOL setup, not returned/.exec(text("launch-pay")!)![1]!; expect(text("launch-pay")).not.toContain("Your wallet needs"); cleanup();
+    h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked();
+    expect(text("launch-pay")).toContain(`Your wallet needs ${(Number(both) + 0.01).toFixed(3)} SOL, as it signs one step at a time`);
+  });
+  it("too little SOL: what the wallet has and what it needs", async () => {
+    const low = { conn: { getBalance: async () => 4_000_000 }, dep: { launcher: {}, pushFeed: {} } } as never;
+    await picked({ ctx: low }); const need = /\+ up to ([\d.]+) SOL setup/.exec(text("launch-pay")!)![1]!;
+    expect(text("launch-low-sol")).toBe(`Not enough devnet SOL for setup: you have 0.004, your wallet needs ${need}.`);
+  });
+  it("too little SOL while the token is still being checked: the check may add to the setup, so the figure is 'at least'", async () => {
+    offers.push(() => new Promise<Response>(() => {}));
+    await picked({ ctx: { conn: { getBalance: async () => 4_000_000 }, dep: { launcher: {}, pushFeed: {} } } as never });
+    await vi.waitFor(() => expect(text("launch-low-sol")).toMatch(/^Not enough devnet SOL for setup: you have 0\.004, your wallet needs at least [\d.]+\.$/));
+  });
+  it("a wallet that signs one step at a time is not let start with too little: a later step would be refused with the first ones paid", async () => {
+    const low = { conn: { getBalance: async () => 4_000_000 }, dep: { launcher: {}, pushFeed: {} } } as never;
+    h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked({ ctx: low }); await tick(20);
+    expect(submit().disabled).toBe(true); expect(submit().textContent).toContain("Not enough devnet SOL");
+  });
+  it("finishing a launch counts the floor too for a wallet that signs one step at a time", async () => {
+    const record = key().toBase58(), market = key().toBase58(), quoted = async () => { h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); return Number(/\+ up to ([\d.]+) SOL setup/.exec(text("launch-finish-costs")!)![1]); };
+    const all = await quoted(); cleanup(); h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t };
+    expect((await quoted()).toFixed(3)).toBe((all + 0.01).toFixed(3));
+  });
+  it("a search with nothing to pick says that this site makes no token", async () => {
+    const NONE = "No token yet? This site does not make one: a market needs a token that already trades on Solana Mainnet.";
+    await open(); await search("bonk"); expect(text("token-none-yet")).toBeNull();
+    await search(bad); expect(text("token-none-yet")).toBe(NONE);
+    await search("q".repeat(40)); expect(text("token-none-yet")).toBe(NONE);
+  });
 });
