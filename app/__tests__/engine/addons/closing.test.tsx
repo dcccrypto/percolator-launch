@@ -21,7 +21,7 @@ vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@per
   riskExit: { ...m.companions.riskExit, worthOf: vi.fn((_: unknown, l: { rawBasis: bigint }) => l.rawBasis) },
   poolOrders: { ...m.companions.poolOrders, seatFields: (_: unknown, i: { data: Uint8Array }) => ({ wallet: new PublicKey(i.data.slice(0, 32)), portfolio: new PublicKey(i.data.slice(32, 64)), rcfg: CFG }) } } }; });
 import { NO_SOL_FOR_FEES_MESSAGE } from "@/lib/errorMessages";
-import { ENDED_ALREADY, HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, THE_REST, planCloseHolders, readHolders, opensLine, sendCloseHolders } from "@/lib/engine/addons/views/closing";
+import { ENDED_ALREADY, HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, THE_REST, planCloseHolders, readHolders, opensLine, sendCloseHolders, stoppedLine } from "@/lib/engine/addons/views/closing";
 import { clockKept, closingLine, closingOf, lockDate, lockDay, lockedVaultLine } from "@/lib/engine/addons/views/lock";
 import { isOver } from "@/lib/engine/addons/views/market-order";
 import { isOverAt, visibleItems } from "@/lib/engine/addons/views/read";
@@ -222,22 +222,22 @@ describe("the payout of the waiting fees in front", () => {
     market(3, { owe: [1] }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2] }, { paying: true, who: [1] }]);
     market(16, { owe: [0, 1] }); expect((await press([])).sent).toEqual([{ paying: false, who: [2, 3, 4, 5, 6, 7, 8] }, { paying: false, who: [9, 10, 11, 12, 13, 14, 15] }, { paying: true, who: [0, 1] }]); // one press goes on until they are closed too
     market(90, { owe: [0] }); expect((await press([])).sent.map((x) => x.who.length)).toEqual(Array(12).fill(7)); // and asks twelve times at the most
-    market(3, { owe: [0, 1, 2] }); const p = await plan(); expect([p.paying, p.next, p.closes, p.instructions.length]).toEqual([true, undefined, 3, 2]); expect(p.instructions[0]!.programId.equals(LAUNCHER)).toBe(true);
+    market(3, { owe: [0, 1, 2] }); const p = await plan(); expect([p.paying, p.left, p.closes, p.instructions.length]).toEqual([true, undefined, 3, 2]); expect(p.instructions[0]!.programId.equals(LAUNCHER)).toBe(true);
   });
   it("no fees wait, nobody among the seven owes, one only ends with nothing left, or nothing of the fees is the stakers': seven go, in the order of always, and no payout is asked for", async () => {
-    for (const o of [{ owe: [5] }, {}, { empty: [5] }, { owe: [8] }, { owe: [5], part: 0n }, { owe: [5], all: U - 1n, part: U - 1n }]) { market(9, o); if (!("part" in o) && "owe" in o && o.owe![0] === 5) { s.fees = 0n; s.crowd = crowdOf(world.list); } const p = await plan(); expect([o, who(p), p.next, p.instructions.length]).toEqual([o, ALL, undefined, 1]); expect(s.pay).not.toHaveBeenCalled(); }
+    for (const o of [{ owe: [5] }, {}, { empty: [5] }, { owe: [8] }, { owe: [5], part: 0n }, { owe: [5], all: U - 1n, part: U - 1n }]) { market(9, o); if (!("part" in o) && "owe" in o && o.owe![0] === 5) { s.fees = 0n; s.crowd = crowdOf(world.list); } const p = await plan(); expect([o, who(p), p.left, p.instructions.length]).toEqual([o, ALL, undefined, 1]); expect(s.pay).not.toHaveBeenCalled(); }
   });
   it("what one owes ends the market: nobody who owes nothing is behind it in any transaction, also where a second who owes shows only when the first is out", async () => {
     market(6, { owe: [1], ends: true }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2, 3, 4, 5] }, { paying: true, who: [1] }]);
     market(6, { owe: [1, 3], ends: true }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2, 4, 5] }, { paying: true, who: [1, 3] }]);
     market(3, { owe: [1], ends: true, buffer: 0n }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2] }, { paying: true, who: [1] }]); // nothing in the buffer that could become less: the end of the market says it
-    market(4, { owe: [0, 1, 2, 3], ends: true }); const all = await plan(); expect([all.paying, all.next, who(all)]).toEqual([true, undefined, [0, 1, 2]]); // the market has ended then: no second question
+    market(4, { owe: [0, 1, 2, 3], ends: true }); const all = await plan(); expect([all.paying, all.left, who(all)]).toEqual([true, undefined, [0, 1, 2]]); // the market has ended then: no second question
   });
   it("one whom the program does not close now holds nobody up: the others go, then the payout with those who owe", async () => {
     market(4, { owe: [0] }); stays = [2]; expect((await press([])).sent).toEqual([{ paying: false, who: [1, 2, 3] }, { paying: true, who: [0] }]);
-    market(2, { owe: [0] }); stays = [1]; const p = await plan(); expect([p.paying, p.next, who(p)]).toEqual([true, true, [0]]);
+    market(2, { owe: [0] }); stays = [1]; const p = await plan(); expect([p.paying, p.left, who(p)]).toEqual([true, undefined, [0]]); // (the one that stays is for a later press)
   });
-  it("more who owe one by one than a press has test runs: as without a payout", async () => { market(20, { owe: [...Array(16).keys()], ends: true }); const p = await plan(); expect([p.paying, p.next, who(p)]).toEqual([undefined, undefined, ALL]); });
+  it("more who owe one by one than a press has test runs: as without a payout", async () => { market(20, { owe: [...Array(16).keys()], ends: true }); const p = await plan(); expect([p.paying, p.left, who(p)]).toEqual([undefined, undefined, ALL]); });
   it("a payout that there is none of, that cannot be read, that the test run refuses or that is too long: the closes go as without it, all seven", async () => {
     for (const way of ["none", "fails", "refused", "no answer to the test run"]) {
       market(9, { owe: [...ALL, 7, 8], onPay: () => { if (way === "refused") return "refused"; if (way === "no answer to the test run") throw new Error("fetch failed"); return null; } }); if (way === "none") s.pay = async () => null; else if (way === "fails") s.pay = async () => { throw new Error("429"); };
@@ -255,7 +255,7 @@ describe("the payout of the waiting fees in front", () => {
     market(3, { owe: [0, 1, 2], part: 1n }); pays(made(world.list[0]!.seat), payIx()); expect((await plan()).paying).toBe(true); const b = await press([], true); expect(b.said.some((x) => x.includes("deposit"))).toBe(false);
   });
   it("as many beside the payout as fit; whoever presses first among their own kind", async () => {
-    market(4, { owe: [0, 1, 2, 3] }); world.list[3]!.wallet = me; s.crowd = crowdOf(world.list); pays(payIx(17)); const p = await plan(); expect([p.paying, p.next, who(p)]).toEqual([true, true, [3]]);
+    market(4, { owe: [0, 1, 2, 3] }); world.list[3]!.wallet = me; s.crowd = crowdOf(world.list); pays(payIx(17)); const p = await plan(); expect([p.paying, p.left, who(p)]).toEqual([true, { owe: 3, others: 0, more: 1 }, [3]]);
     market(4, { owe: [1] }); world.list[3]!.wallet = me; s.crowd = crowdOf(world.list); expect(who(await plan())).toEqual([3, 0, 2]);
   });
   it("the payout is refused before or after the signature: the same press closes without it", async () => {
@@ -269,14 +269,21 @@ describe("the payout of the waiting fees in front", () => {
   it("somebody who declines, and an answer that is not known, are not asked again", async () => {
     for (const e of ["User rejected the request.", "Transaction sent but the network has not shown it yet"]) { market(3, { owe: [0, 1, 2] }); const { r, sent } = await press([new Error(e)], true); expect(sent).toHaveLength(1); expect((r as Error).message).toBe(e); }
   });
+  it("each wallet question of a press says which one it is and of how many, one alone says nothing of it; where a press stops, it says who is open", async () => {
+    const asks = (x: { said: string[] }) => x.said.filter((m) => /Approve it/.test(m)).map((m) => /^Approval \d+ of \d+/.exec(m)?.[0]);
+    market(16, { owe: [0] }); const a = await press([], true); expect(a.sent.map((x) => x.who.length)).toEqual([7, 7, 1, 1]); expect(asks(a)).toEqual(["Approval 1 of 4", "Approval 2 of 4", "Approval 3 of 4", "Approval 4 of 4"]); expect((a.r as { stopped?: unknown }).stopped).toBeUndefined();
+    market(12, { owe: [0, 1, 2, 3] }); const b = await press(["ok", new Error("User rejected the request.")], true); expect(asks(b)).toEqual(["Approval 1 of 4", "Approval 2 of 4"]); expect(b.r).toMatchObject({ stopped: { owe: 4, others: 1 } });
+    market(3, { owe: [0, 1, 2] }); expect(asks(await press([], true))).toEqual([undefined]); market(90, { owe: [0] }); expect(asks(await press([], true)).at(-1)).toBe("Approval 12 of 12");
+    expect([stoppedLine({ owe: 1, others: 0 }), stoppedLine({ owe: 3, others: 2 })]).toEqual(["Stopped with 1 position still open that owes all it has, or more. Press the button again to go on.", "Stopped with 3 positions still open that owe all they have, or more, and 2 others. Press the button again to go on."]);
+  });
   it("what had no place goes directly after it, and the wallet's question says so; declined, the first one stands; the payout is refused in the second: closed without it", async () => {
     const first = [1, 2, 3, 4, 5, 6, 7]; market(12, { owe: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }); const a = await press([]); expect(a.sent).toEqual([{ paying: true, who: [0, 1, 2] }, { paying: false, who: [3, 4, 5, 6, 7, 8, 9] }]); // (nothing waits any more: as always)
     expect(a.r).toMatchObject({ signature: "sig2" });
-    market(8, { owe: [0] }); const b = await press(["ok", new Error("User rejected the request.")], true); expect(b.r).toMatchObject({ signature: "sig1", plan: { closes: 7 } }); expect(b.said).toContain(THE_REST); expect(b.sent[0]!.who).toEqual(first);
+    market(8, { owe: [0] }); const b = await press(["ok", new Error("User rejected the request.")], true); expect(b.r).toMatchObject({ signature: "sig1", plan: { closes: 7 } }); expect(b.said.filter((x) => /Approve it/.test(x))).toEqual([`Approval 1 of 2, by what is open now. Approve it in your wallet`, `Approval 2 of 2, by what is open now. ${THE_REST}`]); expect(b.r).toMatchObject({ stopped: { owe: 1, others: 0 } }); expect(b.sent[0]!.who).toEqual(first);
     market(8, { owe: [0] }); expect((await press(["ok", code(909)])).sent).toEqual([{ paying: false, who: first }, { paying: true, who: [0] }, { paying: false, who: [0] }]);
     market(8, { owe: [0] }); expect((await press([...Array(5).fill(code(106)), "ok", ...Array(20).fill(code(106))], true, [106])).sent).toHaveLength(8); // five more approvals than there are transactions, and one for each thing still to do
     market(60, { owe: [0] }); const late = await press([...Array(7).fill("ok"), code(106)], true, [106]); expect([late.sent.length, late.sent.at(-1)!.paying]).toEqual([11, true]); // one that passes, after seven that went through, is tried again
-    market(16, { owe: [0] }); expect((await press(["ok", "ok", new Error("User rejected the request.")], true)).r).toMatchObject({ signature: "sig2" }); // declined at the third: two stand
+    market(16, { owe: [0] }); expect((await press(["ok", "ok", new Error("User rejected the request.")], true)).r).toMatchObject({ signature: "sig2", stopped: { owe: 1, others: 1 } }); // declined at the third: two stand
     market(12); expect((await press([])).sent).toEqual([{ paying: false, who: ALL }]); // no second question where nobody owes
   });
 });
@@ -284,6 +291,12 @@ describe("the payout of the waiting fees in front", () => {
 describe("the pages", () => {
   const item = (now: bigint, open = 1n) => ({ address: MKT, riskCfg: CFG, status: 0, lock: { end: NOW, now }, limitsInput: { cfg: { rcLong: open, rcShort: 0n } } }) as never, press = vi.fn(async () => {});
   const show = (it_: never, wallet = true) => { cleanup(); render(<ClosingNotice it={it_} wallet={wallet} busy={false} onClose={press} />); return screen.queryByTestId("lean-close-left"); };
+  it("where a press stopped before its end, the line stands beside the button until the next press, and on no other market", async () => {
+    press.mockResolvedValueOnce("Stopped with 1." as never); const at = item(NOW), view = render(<ClosingNotice it={at} wallet busy={false} onClose={press} />), line = () => screen.queryByTestId("lean-close-stopped")?.textContent;
+    fireEvent.click(screen.getByTestId("lean-close-left")); await vi.waitFor(() => expect(line()).toBe("Stopped with 1. ")); expect(screen.getByTestId("lean-close-left")).toBeTruthy();
+    view.rerender(<ClosingNotice it={{ ...(at as object), riskCfg: k() } as never} wallet busy={false} onClose={press} />); expect(line()).toBeUndefined(); view.rerender(<ClosingNotice it={at} wallet busy={false} onClose={press} />); expect(line()).toBe("Stopped with 1. ");
+    fireEvent.click(screen.getByTestId("lean-close-left")); await vi.waitFor(() => expect(line()).toBeUndefined());
+  });
   it("the trade page says the date; the button is there after it, for any wallet, while somebody holds", () => {
     expect(show(item(NOW - 1n))).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).toMatch(/^This market closes on /);
     expect(show(item(NOW, 0n))).toBeNull(); expect(show(item(NOW), false)).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).not.toContain(CLOSES_YOURS); show(item(NOW)); expect(screen.getByTestId("lean-closing").textContent).toContain(CLOSES_YOURS); fireEvent.click(show(item(NOW))!); expect(press).toHaveBeenCalledWith(CFG);

@@ -68,6 +68,14 @@ describe("who still holds, and the close that anybody may send", () => {
     await panel({ locked: true, lock: { end: NOW, ended: true, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toContain("yours with them if you have one here"); fireEvent.click(await screen.findByTestId(`lpw-close-left-${id}`)); expect(close).toHaveBeenCalledWith(CFG);
   });
   it("a day without a price before the date: the market can be ended here", async () => { await panel({ end: 0n, lock: { end: NOW + 90_000n, ended: false, now: NOW } }); fireEvent.click(q("lpw-end")!); expect(end).toHaveBeenCalledWith(CFG); });
+  it("a press that stopped before its end: the answer for the page, and the status line", async () => {
+    s.plan.mockResolvedValueOnce({ signature: "sig", stopped: { owe: 3, others: 0 } }); const { result } = renderHook(() => useMarketLimits({} as never, me)); let said: unknown; await act(async () => { said = await result.current.closeLeft!(CFG); });
+    expect(said).toBe("Stopped with 3 positions still open that owe all they have, or more. Press the button again to go on."); expect(result.current.status).toBe(said);
+    s.plan.mockResolvedValueOnce({ signature: "sig" }); await act(async () => { said = await result.current.closeLeft!(CFG); }); expect(said).toBeUndefined(); expect(result.current.status).toMatch(/^Sent\./);
+  });
+  it("after the stop the creator reads it beside the button", async () => {
+    close.mockResolvedValueOnce("Stopped with 3." as never); await panel({ locked: true, lock: { end: NOW, ended: true, now: NOW } }); fireEvent.click(await screen.findByTestId(`lpw-close-left-${id}`)); expect((await screen.findByTestId(`lpw-close-stopped-${id}`)).textContent).toBe("Stopped with 3.");
+  });
   it("the press plans the close of this market for this wallet", async () => {
     s.plan.mockResolvedValueOnce({ signature: "sig" }); const { result } = renderHook(() => useMarketLimits({} as never, me));
     await act(async () => { await result.current.closeLeft!(CFG); });

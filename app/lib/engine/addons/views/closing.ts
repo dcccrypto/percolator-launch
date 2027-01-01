@@ -91,7 +91,9 @@ async function tryOut(ctx: AddonsContext, pool: Pool, payer: PublicKey, instruct
 }
 /** positions beside the payout of the waiting fees, where they fit; how long everything about that payout is waited for; and from how much on it is worth a transaction, and the token accounts that it may have to open, quote atoms */
 const BESIDE = 3, PAYOUT_MS = 12_000, WORTH = U;
-export type ClosePlan = EnginePlan & { closes: number; /** the payout of the waiting fees is in front */ paying?: true; /** token accounts that it opens, at the cost of whoever presses */ opens?: number; /** another transaction belongs directly behind this one, planned anew then */ next?: true };
+export type ClosePlan = EnginePlan & { closes: number; /** the payout of the waiting fees is in front */ paying?: true; /** token accounts that it opens, at the cost of whoever presses */ opens?: number; /** another transaction belongs directly behind this one, planned anew then: who is open after this one, and in how many more they go as far as it can be seen now */ left?: Left & { more: number } };
+/** positions that are open when a press stops before its end: those who owe all they have or more, and the others */
+export interface Left { owe: number; others: number }
 /**
  * The payout of the waiting fees, as short as it goes: an account that is there already is not made once more (`planClaim` does that in case the creator closes an empty one meanwhile; here the closes then go without the payout).
  * null: there is none, under a dollar waits, nothing of it is the stakers', or theirs is under a dollar and it would have to open accounts
@@ -113,14 +115,14 @@ async function paidFirst(ctx: AddonsContext, x: { pool: Pool; payer: PublicKey; 
     const rest = x.but(new Set([...owe, ...wait])), some = [...new Set([...x.l.filter((h) => rest.includes(h)), ...rest])].slice(0, x.l.length); if (!some.length) break; if (i === TRIES) return null;
     const instructions = [...x.front, x.close(some)], t = await tryOut(ctx, x.pool, x.payer, instructions, some);
     // (a test run stops closing where the market ends, so who else owes shows only in the next one)
-    if (t && x.pays(t)) { if (!t.emptied.length) return null; t.emptied.forEach((h) => owe.add(h)); } else if (t && t.open < x.before) return { label: LABEL, signers: [], instructions, closes: some.length, next: true };
+    if (t && x.pays(t)) { if (!t.emptied.length) return null; t.emptied.forEach((h) => owe.add(h)); } else if (t && t.open < x.before) { const others = rest.length - some.length; return { label: LABEL, signers: [], instructions, closes: some.length, left: { owe: owe.size, others, more: Math.ceil(others / MOST) + (owe.size > BESIDE ? 2 : 1) } }; }
     else { const not = t ? some : some.filter((h) => !x.l.includes(h)); if (!not.length) return null; not.forEach((h) => wait.add(h)); }
   }
   const last = x.but(wait).filter((h) => owe.has(h));
   for (let n = Math.min(BESIDE, last.length); n > 0; n--) {
     const some = last.slice(0, n), instructions = [...x.front, ...pay.ixs, x.close(some)]; if (!written(x.payer, instructions)) continue;
     const t = await tryOut(ctx, x.pool, x.payer, instructions, some); if (!t || t.open >= x.before) return null;
-    return { label: LABEL, signers: [], instructions, closes: n, paying: true, ...(pay.opens ? { opens: pay.opens } : {}), ...(t.market?.status === x.status && last.length + wait.size > n ? { next: true as const } : {}) };
+    return { label: LABEL, signers: [], instructions, closes: n, paying: true, ...(pay.opens ? { opens: pay.opens } : {}), ...(t.market?.status === x.status && last.length > n ? { left: { owe: last.length - n, others: 0, more: 1 } } : {}) };
   }
   return null;
 }
@@ -160,22 +162,26 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
 export const THE_REST = "Approve it in your wallet once more: this closes up to 7 more positions, by the same rules.";
 /** said with the wallet's question where the payout in front opens token accounts */
 export const opensLine = (n: number): string => `It first pays out the fees waiting in this market, and for that you pay the network's deposit for ${n === 1 ? "a token account" : `${n} token accounts`}. You do not get it back.`;
+/** in front of the wallet's question where one press has more than one: the count is that of the last look at who is open */
+const approvalLine = (n: number, more: number): string => (n + more > 1 ? `Approval ${n} of ${Math.min(MOST_ASKED, n + more)}, by what is open now. ` : "");
+/** said where a press stopped before its end, beside the button */
+export const stoppedLine = (l: Left): string => `Stopped with ${l.owe === 1 ? "1 position still open that owes all it has, or more" : `${l.owe} positions still open that owe all they have, or more`}${l.others ? `, and ${l.others} ${l.others === 1 ? "other" : "others"}` : ""}. Press the button again to go on.`;
 /** how often one press may be refused and try again (sendWithRetry's own number); where that is used up, each thing it still has to do is tried once */
 const ATTEMPTS = 6;
 /** transactions of one press at the most, each with its own approval */
 const MOST_ASKED = 12;
 /**
- * One press. Is the transaction with the payout in front refused (somebody else has paid out in between, or the creator's account takes nothing any more), the closes go without it. Does another one belong behind it (`next`),
+ * One press. Is the transaction with the payout in front refused (somebody else has paid out in between, or the creator's account takes nothing any more), the closes go without it. Does another one belong behind it (`left`),
  * it goes directly after it, each with its own approval, until those who owe are closed too; what has gone stands, whatever becomes of the next.
  */
-export async function sendCloseHolders(d: AddonFlowDeps, label: string, a: { cfgAddress: PublicKey }): Promise<{ signature: string; plan: ClosePlan }> {
-  let failed = 0;
+export async function sendCloseHolders(d: AddonFlowDeps, label: string, a: { cfgAddress: PublicKey }): Promise<{ signature: string; plan: ClosePlan; /** it stopped before its end */ stopped?: Left }> {
+  let failed = 0, n = 1;
   /** null: refused with the payout in front. Whatever fails before the wallet is asked counts as that (the closes alone then say what is wrong); after it only the program's own no, and a transaction that the wallet made longer than may be sent: everything else can be the person's, or not known */
   const go = async (say: string, alone: boolean) => {
-    const { wallet, asked } = knowsAsked(d.wallet), at: { plan?: ClosePlan } = {}, make = async () => { failed++; return (at.plan = await planCloseHolders(d.ctx, { ...a, wallet: d.wallet.publicKey, alone })); }, tell = d.onStatus, onStatus = tell && ((m: string) => tell(m === say && at.plan?.opens ? `${m} ${opensLine(at.plan.opens)}` : m));
+    const { wallet, asked } = knowsAsked(d.wallet), at: { plan?: ClosePlan } = {}, make = async () => { failed++; return (at.plan = await planCloseHolders(d.ctx, { ...a, wallet: d.wallet.publicKey, alone })); }, tell = d.onStatus, onStatus = tell && ((m: string) => tell(m === say && at.plan ? `${approvalLine(n, at.plan.left?.more ?? 0)}${m}${at.plan.opens ? ` ${opensLine(at.plan.opens)}` : ""}` : m));
     try { const r = await runPlan({ ...d, wallet, onStatus }, say, make, Math.max(1, ATTEMPTS - failed)); failed--; return { signature: r.signature, plan: at.plan! }; } catch (e) { if (alone || !at.plan?.paying || (asked() && errorCodeOf(e) === null && !TOO_LONG.test(String(e)) && !OVERFLOW.test(String(e)))) throw e; return null; }
   };
   const press = async (say: string) => (await go(say, false)) ?? (await go(say, true))!; let r = await press(label);
-  for (let n = 1; r.plan.next && n < MOST_ASKED; n++) { try { invalidateReads(); r = await press(THE_REST); } catch { break; } }
-  return r;
+  while (r.plan.left && n < MOST_ASKED) { n++; try { invalidateReads(); r = await press(THE_REST); } catch { break; } }
+  return r.plan.left ? { ...r, stopped: { owe: r.plan.left.owe, others: r.plan.left.others } } : r;
 }

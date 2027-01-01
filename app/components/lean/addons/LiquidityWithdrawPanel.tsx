@@ -42,7 +42,7 @@ export interface LiquidityPanelProps {
   /** a locked pool: the public notice, the creator's one way to the money. Never optional, like `onEnd` */
   onNotice: ((cfgAddress: PublicKey) => Promise<void>) | undefined;
   /** after the closing date: positions that others still have here are closed, as many as the program takes. Never optional */
-  onCloseLeft: ((cfgAddress: PublicKey) => Promise<void>) | undefined;
+  onCloseLeft: ((cfgAddress: PublicKey) => Promise<string | void>) | undefined;
   /** finished presses so far: a new one makes the panel read its balances again */
   pressCount: number;
   results: readonly LpResult[];
