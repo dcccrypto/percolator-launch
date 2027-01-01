@@ -26,7 +26,8 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
   d.on("Network.requestWillBeSent", (e) => { js.set(e.requestId, { u: e.request.url, at: e.timestamp }); asked.push(e.request.url); });
   d.on("Network.loadingFinished", (e) => { const x = js.get(e.requestId); if (x) { x.bytes = e.encodedDataLength; x.end = e.timestamp; } });
   await p.addInitScript(() => {
-    window.__m = {};
+    window.__m = {}; window.__cls = 0;
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: "layout-shift", buffered: true });
     const seen = (el) => !!el && el.getClientRects().length > 0;
     const look = () => {
       const q = (s) => document.querySelector(s), m = window.__m, now = () => Math.round(performance.now());
@@ -51,9 +52,11 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
   let m = {};
   try {
     await p.goto(origin + path, { waitUntil: "commit", timeout: 60_000 });
+    if (run === 0 && path === "/create") { await p.waitForFunction(() => window.__m.tokens !== undefined, null, { timeout: 60_000, polling: 100 }); await p.screenshot({ path: `shot-${name}-create-first.png` }); }
     await p.waitForFunction((k) => k.filter((x) => !["frame", "listIn", "painted"].includes(x)).every((x) => window.__m[x] !== undefined), marks, { timeout: 60_000, polling: 100 });
   } catch { /* what was not reached stays empty */ }
-  try { m = await p.evaluate(() => ({ ...window.__m, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
+  await p.waitForTimeout(2000);
+  try { m = await p.evaluate(() => ({ ...window.__m, cls: Math.round(window.__cls * 1000) / 1000, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
   await p.waitForTimeout(path === "/markets" ? 8000 : 500);
   const done = [...js.values()].filter((x) => x.bytes !== undefined), t0 = Math.min(...[...js.values()].map((x) => x.at));
   const script = done.filter((x) => /\.js(\?|$)/.test(x.u) && (x.end - t0) * 1000 <= (m.app ?? 60_000));
@@ -67,7 +70,7 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
 await b.close();
 const med = (a) => { const s = a.filter((x) => x !== undefined).sort((x, y) => x - y); return s.length === a.length ? s[(s.length - 1) >> 1] : s.length ? `${s[(s.length - 1) >> 1]} (${s.length}/${a.length})` : "not reached"; };
 const lines = ["| page | what | " + targets.map((t) => t.split("=")[0]).join(" | ") + " |", "|---|---|" + targets.map(() => "---").join("|") + "|"];
-for (const [path, marks] of Object.entries(PAGES)) for (const k of ["fcp", ...marks, "jsKB", "qualifying", "head"]) {
+for (const [path, marks] of Object.entries(PAGES)) for (const k of ["fcp", ...marks, "cls", "jsKB", "qualifying", "head"]) {
   const page = path === TRADE ? "/trade" : path;
   lines.push(`| ${page} | ${k} | ` + targets.map((t) => { const rs = out.filter((r) => r.page === page && r.name === t.split("=")[0]).map((r) => r[k]); return `${med(rs)} [${rs.join(" ")}]`; }).join(" | ") + " |");
 }
