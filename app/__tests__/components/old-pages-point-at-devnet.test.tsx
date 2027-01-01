@@ -2,6 +2,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
+const autoFund = vi.hoisted(() => vi.fn(() => ({ funding: false, result: null, error: null })));
+vi.mock("@/hooks/useAutoFund", () => ({ useAutoFund: autoFund }));
+vi.mock("@/components/providers/PrivyProviderClient", () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("@/hooks/useDevnetFaucet", () => ({ useDevnetFaucet: () => ({ shouldShow: true, dismiss: () => {} }) }));
 vi.mock("@/components/create/CreateMarketWizard", () => ({ CreateMarketWizard: () => <div data-testid="wizard" /> }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ connected: true }) }));
@@ -10,10 +13,18 @@ vi.mock("@/components/ui/ScrollReveal", () => ({ ScrollReveal: ({ children }: { 
 
 import { DevnetFaucetModal } from "@/components/devnet/DevnetFaucetModal";
 import CreatePage from "@/app/create/page";
+import { WalletProvider } from "@/components/providers/WalletProvider";
 
 afterEach(() => vi.unstubAllEnvs());
 
 describe("pages of the earlier devnet app", () => {
+  it("the wallet setup of every page asks for no test money by itself", () => {
+    vi.stubEnv("NEXT_PUBLIC_PRIVY_APP_ID", "clabcdefghijklmnopqrstuvw");
+    render(<WalletProvider>page</WalletProvider>);
+    expect(screen.getByText("page")).toBeTruthy();
+    expect(autoFund).not.toHaveBeenCalled();
+  });
+
   it("the faucet window offers no test money and links devnet", () => {
     render(<DevnetFaucetModal />);
     expect(screen.getByRole("link", { name: "Open devnet" }).getAttribute("href")).toBe("https://devnet.percolator.trade");

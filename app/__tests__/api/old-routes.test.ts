@@ -48,13 +48,14 @@ describe("routes of the earlier devnet app", () => {
   it.each(REGISTRATION)("%s still answers for itself on the mainnet build", async (route) => {
     const res = await post(route, "mainnet");
     expect(res.status).not.toBe(404);
+    expect(await res.json()).not.toEqual(MOVED);
   });
 
   it("the list names every route that mints test tokens", async () => {
     const sources = import.meta.glob<string>("../../app/api/**/route.ts", { query: "?raw", import: "default" });
     const users: string[] = [];
     for (const [path, load] of Object.entries(sources)) {
-      if (/getDevnetMintSigner\(|env\.DEVNET_MINT_AUTHORITY_KEYPAIR/.test(await load())) {
+      if (/(get|require)DevnetMintSigner\(|env\.DEVNET_MINT_AUTHORITY_KEYPAIR/.test(await load())) {
         users.push(path.slice("../../app/api/".length, -"/route.ts".length));
       }
     }

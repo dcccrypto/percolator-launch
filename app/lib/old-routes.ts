@@ -1,6 +1,6 @@
 /**
  * Routes of the earlier devnet app. percolator.trade and mainnet.percolatorlaunch.com are both built from this branch; the devnet app is at devnet.percolator.trade.
- * First line of each handler, not in middleware: a path has more than one spelling. The handlers stay for the way back and for their tests (__tests__/setup.ts).
+ * First line of each handler, not in middleware. The handlers stay for the way back and for their tests (__tests__/setup.ts).
  */
 import { NextResponse } from "next/server";
 
