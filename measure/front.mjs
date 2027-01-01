@@ -26,7 +26,7 @@ const [, , PORT, APP] = process.argv, LIVE = "https://devnet.percolator.trade", 
       if (r.ok) held.set(key, a);
     }
     if (asked) { const own = Buffer.from(a.raw.toString().replace(ID, () => asked)); a = { ...a, raw: own, zip: a.zip && gzipSync(own) }; } // the answer carries the id of this request
-    if (file && a.status === 200) { const own = Buffer.from(a.raw.toString().replace(/"at":\d+/, `"at":${Date.now() - 15_000}`)); a = { ...a, raw: own, zip: a.zip && gzipSync(own) }; }
+    if (file && a.status === 200) { const own = Buffer.from(a.raw.toString().replace(/"at":\d+/, `"at":${Date.now() - Number(process.env.FILE_AGE ?? 15_000)}`)); a = { ...a, raw: own, zip: a.zip && gzipSync(own) }; }
     const zip = a.zip && /gzip/.test(headers["accept-encoding"] ?? "");
     res.writeHead(a.status, { ...a.h, ...(zip ? { "content-encoding": "gzip" } : {}) }); res.end(zip ? a.zip : a.raw);
   } catch { if (!res.headersSent) res.writeHead(502); res.end(); }

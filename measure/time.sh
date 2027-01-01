@@ -4,7 +4,8 @@ set -euo pipefail
 here=$PWD; mkdir -p out
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout /tmp/front.key -out /tmp/front.crt 2>/dev/null
 SPKI=$(openssl x509 -in /tmp/front.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64); export SPKI
-case "$1" in webkit*) export H1=1;; esac # the files share the line, as with a server that sends the small ones first
+case "$1" in webkit*) export H1=1;; esac
+case "$1" in stays*) export FILE_AGE=30000;; esac # as the site's cache gives it to the first visitor after a quiet moment # the files share the line, as with a server that sends the small ones first
 # what the server needs to make the file of a market's bars itself (public ids, from the live site's own answer)
 eval "$(curl -s https://devnet.percolator.trade/api/lean/feeds | jq -r '"export LEAN_PUSHFEED_PROGRAM=\(.program) LEAN_PUSHFEED_SET=\(.set)"')"; export NODE_EXTRA_CA_CERTS=/tmp/front.crt NEXT_PUBLIC_LEAN_DEPLOYMENT="$(node measure/live-deployment.mjs)"
 i=0; T=(); only=""; case "$1" in *@*) only=",${1##*@},"; set -- "${1%@*}";; esac
