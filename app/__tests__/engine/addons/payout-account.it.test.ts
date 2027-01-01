@@ -12,7 +12,7 @@ import { launchCfg, planClaim, readEarnings } from "@/lib/engine/addons/launcher
 import { planWireSize } from "@/lib/engine/addons/views/enable";
 import { forgetScans } from "@/lib/engine/scan";
 import { invalidateReads } from "@/lib/engine/poll";
-import { SDK, U, deliver, inFourParts, realWorld, sitDown } from "./real-world";
+import { SDK, U, deliver, inFourParts, realWorld, sayTheBuilds, sitDown } from "./real-world";
 
 describe.skipIf(!SDK)("the creator's usual token account belongs to somebody else", () => {
   it.each([
@@ -24,6 +24,7 @@ describe.skipIf(!SDK)("the creator's usual token account belongs to somebody els
     ["four parts, the first payout of all: too long to go in front", true, false, false, false, false],
   ] as const)("the claim and the stake go through with another account of the creator's (%s)", async (_name, four, paidBefore, protocolPaid, frozen, inFront) => {
     const s = await (four ? inFourParts(() => realWorld("user", 100n * U, 50_000n * U)) : realWorld("user", 100n * U, 50_000n * U)), { w, x, ctx } = s, creator = x.creator as Keypair, mint = w.mint.publicKey, at = (k: Keypair) => getAssociatedTokenAddressSync(mint, k.publicKey);
+    await sayTheBuilds(s);
     expect((await readEarnings(ctx, [x.record])).get(x.market.toBase58())!.liquidityBps).toBe(four ? 4_800n : 0n);
     const fresh = () => { invalidateReads(); forgetScans(); }, waits = (): bigint => w.market(x.market).rewardAccrued;
     const send = (list: TransactionInstruction[], keys: Keypair[]) => { const r = deliver(w, keys)(list, []) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); fresh(); };

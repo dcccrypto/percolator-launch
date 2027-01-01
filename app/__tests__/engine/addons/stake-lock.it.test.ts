@@ -17,7 +17,7 @@ import { ELSEWHERE_BUFFERED, ENDED_BUFFERED, OPEN_UNTOLD, inLock } from "@/lib/e
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { publicHeld, stakeLockOf } from "@/lib/engine/addons/launcher/lock";
 import { launchKeys } from "@/lib/engine/addons/token-launch/state";
-import { PROGRAM_LOADER, STAKE_LOCK_BUILD, programDataOf, stakeLockThere } from "@/lib/engine/addons/views/programs-now";
+import { PROGRAM_LOADER, STAKE_LOCK_BUILD, programDataOf, newSharesThere, stakeLockThere } from "@/lib/engine/addons/views/programs-now";
 import { NOTICE_SECS, noticeIx } from "@/lib/engine/addons/views/lock";
 import { heldInLock } from "@/lib/engine/addons/views/opening-stake";
 import { LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
@@ -44,7 +44,7 @@ async function creatorOf() {
   w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, mint), createTransferInstruction(w.tokenAccount(me, HAS), ata, me, HAS)], [creator]).must();
   const full: Any = Object.assign(Object.create(conn), { getBalance: async () => 5_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: `${w.tokens(ata)}` } }), getBlockHeight: async () => Number(w.slot),
     getLatestBlockhash: async () => ({ blockhash: w.svm.latestBlockhash(), lastValidBlockHeight: Number(w.slot) + 150 }), getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }],
-    _rpcRequest: async (_m: string, [key, o]: [string, { dataSlice?: { offset: number; length: number } }]) => { const b = key === programDataOf(LOCKER).toBase58() ? node.lock : key === programDataOf(ctx.dep.risk!.program).toBase58() ? Buffer.alloc(193_461) : key === programDataOf(ctx.dep.launcher!.program).toBase58() ? node.launcher : null, { offset: at, length: n } = o.dataSlice ?? { offset: 0, length: b?.length ?? 0 }; return { result: { value: b && { owner: PROGRAM_LOADER.toBase58(), space: b.length, data: [b.subarray(at, at + n).toString("base64"), "base64"] } } }; } }), node = { lock: programData(readFileSync(ELF!)), launcher: null as Buffer | null };
+    _rpcRequest: async (_m: string, [key, o]: [string, { dataSlice?: { offset: number; length: number } }]) => { const b = key === programDataOf(LOCKER).toBase58() ? node.lock : key === programDataOf(ctx.dep.risk!.program).toBase58() ? Buffer.alloc(193_461) : key === programDataOf(ctx.dep.launcher!.program).toBase58() ? node.launcher : null, { offset: at, length: n } = o.dataSlice ?? { offset: 0, length: b?.length ?? 0 }; return { result: { value: b && { owner: PROGRAM_LOADER.toBase58(), space: b.length, data: [b.subarray(at, at + n).toString("base64"), "base64"] } } }; } }), node = { lock: programData(readFileSync(ELF!)), launcher: programData(readFileSync(join(process.env.LEAN_ORDERS_ELF_DIR!, "launcher.so"))) };
   net.feeds = { program: w.addons.pushFeed.toBase58(), set: w.set.publicKey.toBase58(), feeds: [{ feed: x.source.toBase58(), mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", displaySymbol: "TOK", unitExp: 0, tier: "new", flags: [] }] };
   /** the same chain with and without the lock in the manifest */
   const on = (openingStake?: object): Any => ({ ...ctx, conn: full, dep: { ...ctx.dep, pushFeed: { program: w.addons.pushFeed, set: w.set.publicKey, registrar: w.registrar.publicKey }, ...(openingStake ? { openingStake } : {}) } });
@@ -58,6 +58,7 @@ async function creatorOf() {
   const left = async () => { invalidateReads(); return unfinishedHere({ ctx: c, store, creator: me }); }, stakes = async (market: PublicKey, ctx1 = c) => { invalidateReads(); return (await readBuffers(ctx1, me)).filter((b) => b.pool.market.equals(market)); };
   const end = (market: PublicKey) => { w.warp((w.market(market).maxStaleness as bigint) + 10n); w.send([startWindDown(w.programs.percolator, { market })]).must(); }, settle = (market: PublicKey) => { w.send([resolveMarket(w.programs.percolator, { market })]).must(); invalidateReads(); };
   const sendPlan = async (p: Promise<Any>) => { const plan = await p; return put(plan.instructions, [creator, ...plan.signers]); };
+  expect(await newSharesThere(c)).toBe(true); // the page knows which Launcher is there, as on devnet
   return { w, x, feed, creator, me, ata, mint, on, c, plain, store, sent, sizes, hooks, node, put, press, stopBefore, left, stakes, end, settle, sendPlan, usdc: () => w.tokens(ata) as bigint };
 }
 type S = Awaited<ReturnType<typeof creatorOf>>;
@@ -86,7 +87,7 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     expect((await s.stakes(market)).filter((b) => b.lock)).toEqual([]); await expect(planLockedTake(s.c, at)).rejects.toThrow();
   }, 60_000);
   it("resolved, with fees that came in after the ask: the take pays them out in front, and the lock gives the creator the full part, over what the request named", async () => {
-    const s = await creatorOf(); s.node.launcher = programData(Buffer.alloc(90_000)); // the launcher of the update, whose account is not the old one's length
+    const s = await creatorOf();
     const market = (await s.press()).market!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
     s.end(market); s.settle(market); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n);
     const most = (await s.stakes(market))[0]!.worth; // what the request named: nothing waits yet
@@ -200,10 +201,8 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     const d = s.w.data(market) as Buffer, v = s.w.data(s.w.vault) as Buffer, was = d.readBigUInt64LE(MktOff.buffer), to = (was * pct) / 100n;
     v.writeBigUInt64LE(v.readBigUInt64LE(64) + to - was, 64); d.writeBigUInt64LE(to, MktOff.buffer); s.w.setData(market, s.w.programs.percolator, d); s.w.setData(s.w.vault, TOKEN_PROGRAM_ID, v); invalidateReads();
   };
-  /** a creator whose page is told which Launcher is there, as devnet's node tells it: without that a settled stake is shown, and asked, at the request's own limit */
-  const onDevnets = async () => { const s = await creatorOf(); s.node.launcher = programData(readFileSync(join(process.env.LEAN_ORDERS_ELF_DIR!, "launcher.so"))); return s; };
   it.each([["up by half", 150n], ["up by 2 percent", 102n], ["down by 40 percent", 60n]] as const)("resolved and asked, then the fund goes %s: the take pays what the button shows", async (_, pct) => {
-    const s = await onDevnets(), market = (await s.press()).market!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
+    const s = await creatorOf(), market = (await s.press()).market!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
     s.end(market); s.settle(market); const asked = (await s.stakes(market))[0]!.worth; expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); fund(s, market, pct);
     s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); invalidateReads();
     const st = bufferState((await s.stakes(market)).find((b) => b.lock)!), pays = st.at === "ready" ? st.pays : 0n, had = s.usdc();
@@ -211,7 +210,7 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays);
   }, 60_000);
   it.each([["still runs", false], ["is settled", true]] as const)("asked after the creator's notice while the market runs, then the fund grows: the take pays what the button shows while the market %s", async (_, settled) => {
-    const s = await onDevnets(), market = (await s.press()).market!, risk = s.w.addons.riskController as PublicKey, cfg = (await readMarketItems(s.c, s.me)).find((m) => m.address.equals(market))!.riskCfg!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
+    const s = await creatorOf(), market = (await s.press()).market!, risk = s.w.addons.riskController as PublicKey, cfg = (await readMarketItems(s.c, s.me)).find((m) => m.address.equals(market))!.riskCfg!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
     expect(s.put([noticeIx(risk, { cfg, creator: s.me })], [s.creator])).toBe("ok"); const end = (await s.stakes(market))[0]!.lock!.end!;
     // the world's clock follows its slots, so the notice's date is set again after each step
     const over = () => { const c = s.w.svm.getClock(); c.unixTimestamp = end; s.w.svm.setClock(c); invalidateReads(); }; over();
