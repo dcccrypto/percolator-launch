@@ -12,10 +12,10 @@ jobs:
   rows:
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 4
       matrix:
         elf: [elf, elf-next]
-        what: [repeat-1, repeat-2, repeat-3, repeat-4, date, presser, nobody, front, sides, few, mixed, later, early]
+        what: [breaks, repeats]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -31,8 +31,6 @@ jobs:
       - { run: pnpm install --frozen-lockfile, working-directory: site }
       - { run: pnpm install --frozen-lockfile, working-directory: sdk/lean }
       - run: node site/app/scripts/real-rows/fetch.mjs "$GITHUB_WORKSPACE/elf" "$GITHUB_WORKSPACE/elf-next"
-      - env: { WHAT: "${{ matrix.what }}" }
-        run: python3 -I site/proof/mutate.py "$(case "$WHAT" in repeat-*) echo none;; *) echo "$WHAT";; esac)" site/app/lib/engine/addons/views/closing.ts
       - name: rows
         working-directory: site/app
         env:
@@ -41,8 +39,17 @@ jobs:
           ELF: ${{ github.workspace }}/${{ matrix.elf }}
           ROWS_ON: ${{ matrix.elf == 'elf' && 'devnet' || 'next' }}
         run: |
-          case "$WHAT" in repeat-*) n=5;; *) n=1;; esac
-          bad=0
-          for i in $(seq $n); do echo "== $WHAT ${{ matrix.elf }} $i"
-            LEAN_ELF_DIR=$ELF LEAN_ADDON_ELF_DIR=$ELF LEAN_ORDERS_ELF_DIR=$ELF LEAN_LOCK_ELF=$ELF/opening_stake.so pnpm exec vitest run __tests__/engine/addons/closing.it.test.ts --retry=0 --reporter=verbose || bad=1; done
+          export LEAN_ELF_DIR=$ELF LEAN_ADDON_ELF_DIR=$ELF LEAN_ORDERS_ELF_DIR=$ELF LEAN_LOCK_ELF=$ELF/opening_stake.so
+          rows() { pnpm exec vitest run __tests__/engine/addons/closing.it.test.ts --retry=0 --reporter=verbose > "$1" 2>&1; echo $? > "$1.rc"; }
+          f=lib/engine/addons/views/closing.ts; mkdir -p /tmp/o; bad=0
+          if [ "$WHAT" = breaks ]; then
+            for m in date presser nobody front sides few mixed later early none; do
+              python3 -I ../proof/mutate.py $m $f; rows /tmp/o/$m; git checkout -q -- $f
+              rc=$(cat /tmp/o/$m.rc); if [ $m = none ]; then [ $rc = 0 ] || bad=1; else [ $rc != 0 ] || bad=1; fi
+            done
+          else # three at a time: nothing is written to the tree
+            for i in $(seq 20); do rows /tmp/o/r$i & [ $((i % 3)) = 0 ] && wait; done; wait
+            for i in $(seq 20); do [ "$(cat /tmp/o/r$i.rc)" = 0 ] || bad=1; done
+          fi
+          for o in $(ls /tmp/o | grep -v rc$ | sort -V); do echo "== $o ${{ matrix.elf }} exit $(cat /tmp/o/$o.rc)"; grep -E "✓|×|→|Tests " /tmp/o/$o; done
           exit $bad
