@@ -138,12 +138,12 @@ async function recordAt(ctx: AddonsContext, market: PublicKey, marketId: bigint)
 /**
  * The same payout in front of a deposit into the market's loss buffer, or of a way out of it: whoever comes in while fees wait would have a share of what was earned before them, and whoever leaves
  * would go without theirs. null: nothing waits, the market is not one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator).
- * `stays`: called for the last two, where fees may wait and this press cannot pay them out
+ * `stays`: called for the last two, and for a node that answers nothing for the market, where fees may wait and this press cannot pay them out
  */
 export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }, stays?: () => void): Promise<EnginePlan | null> {
   if (!ctx.dep.launcher) return null;
   const mi = await ctx.conn.getAccountInfo(a.market, "confirmed");
-  if (!mi) return null;
+  if (!mi) { stays?.(); return null; } // the press read it a moment ago: a node behind, and not a market with nothing waiting
   const row = await recordAt(ctx, a.market, parseMarket(Buffer.from(mi.data)).marketId);
   if (!row) { stays?.(); return null; }
   return planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => {
