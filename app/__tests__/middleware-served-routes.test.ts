@@ -35,19 +35,19 @@ const SERVED = [
   "GET /api/lean/tokens", // lib/feeds/client.ts
   "GET /api/live-config", // hooks/useLiveMark.ts
   "GET /api/live-price", // lib/live/page-price.ts
-  "GET /api/playground/me", // components/wallet/AccountSecurityModal.tsx
+  "GET /api/markets", // callers outside the app: the route has its own answer for this build, lib/engine/lean-markets-api.ts
   "POST /api/rpc", // every chain read of the page
 ];
 
 const NOT_SERVED = [
   "POST /api/auto-fund", "GET /api/candles/[slab]", "POST /api/devnet-airdrop", "GET /api/devnet-pre-fund", "POST /api/devnet-pre-fund", "POST /api/dex/classify-pools",
   "GET /api/earn-share/[market]", "GET /api/earn-share/[market]/image", "GET /api/earn/[slab]/position/[wallet]", "GET /api/faucet", "POST /api/faucet",
-  "GET /api/funding/[slab]", "GET /api/funding/global", "GET /api/insurance/[slab]", "GET /api/leaderboard", "GET /api/markets", "POST /api/markets",
+  "GET /api/funding/[slab]", "GET /api/funding/global", "GET /api/insurance/[slab]", "GET /api/leaderboard", "POST /api/markets",
   "GET /api/markets/[slab]", "PATCH /api/markets/[slab]", "GET /api/markets/[slab]/logo", "POST /api/markets/[slab]/logo", "GET /api/markets/[slab]/prices",
   "GET /api/markets/[slab]/trades", "GET /api/markets/challenge", "GET /api/markets/health", "POST /api/mobile/create-market", "GET /api/obs-selftest", "GET /api/og",
   "GET /api/open-interest/[slab]", "POST /api/oracle-keeper/register", "GET /api/oracle/publishers", "GET /api/oracle/resolve/[ca]", "GET /api/perp-chart/[slab]",
   "POST /api/playground/faucet", "GET /api/playground/keeper-capacity", "GET /api/playground/keeper-cosign", "POST /api/playground/keeper-cosign",
-  "POST /api/playground/keeper-register", "GET /api/playground/referrals", "GET /api/playground/registered-markets", "GET /api/prices", "GET /api/prices/[slab]",
+  "POST /api/playground/keeper-register", "GET /api/playground/me", "GET /api/playground/referrals", "GET /api/playground/registered-markets", "GET /api/prices", "GET /api/prices/[slab]",
   "GET /api/rpc", "GET /api/runtime-config", "GET /api/stake/pools", "GET /api/stats", "GET /api/token-logo/[mint]", "GET /api/tokens/[mint]/logo",
   "POST /api/tokens/[mint]/logo", "GET /api/trader/[wallet]/reduce-events", "GET /api/trader/[wallet]/stats", "GET /api/trader/[wallet]/trades",
   "GET /api/trending-tokens", "GET /api/warmup/[slab]/[accountIdx]",
@@ -80,19 +80,21 @@ describe("the addresses under /api that the one app answers", () => {
   });
 
   it.each([
-    "/api", "/api/", "/api/nothing-here", "/api/markets/", "/api/markets?x=1", "/api/%6Darkets", "/%61pi/markets", "/%41PI/markets", "/api%2Fmarkets",
-    "/API/markets", "/api/lean/%73napshot", "/api/lean/token-icon/%53o11111111111111111111111111111111111111112", "/api/lean/candles/BTC/more", "/api/stats/%zz",
+    "/api", "/api/", "/api/nothing-here", "/api/stats/", "/api/stats?x=1", "/api/%73tats", "/%61pi/stats", "/%41PI/stats", "/api%2Fstats",
+    "/API/stats", "/api/%6Darkets", "/api/lean/%73napshot", "/api/lean/token-icon/%53o11111111111111111111111111111111111111112", "/api/lean/candles/BTC/more", "/api/stats/%zz",
   ])("another spelling or an unknown address is gone: %s", async (path) => { expect(await ask(path)).toBe(410); });
 
   it("HEAD and OPTIONS of an address that is not served are gone too", async () => {
     expect([await ask("/api/stats", "HEAD"), await ask("/api/stats", "OPTIONS")]).toEqual([410, 410]);
   });
+  it("OPTIONS of an address that is not served is gone, also where its route file answers OPTIONS", async () => { expect(await ask(`/api/earn-share/${KEY}`, "OPTIONS")).toBe(410); });
   it("a trailing slash on a served address passes", async () => { expect(await ask("/api/lean/snapshot/")).toBe(200); });
   it("pages are not touched", async () => { expect([await ask("/"), await ask("/markets"), await ask("/apiary")]).toEqual([200, 200, 200]); });
 
-  it("LEAN_OLD_ROUTES=on serves them all again", async () => {
+  it("with LEAN_OLD_ROUTES=on the middleware refuses none of them", async () => {
     vi.stubEnv("LEAN_OLD_ROUTES", "on");
-    expect([await ask("/api/stats"), await ask("/api/markets", "POST")]).toEqual([200, 200]);
+    const answers = await Promise.all(NOT_SERVED.map((line) => { const { method, path } = split(line); return ask(path, method); }));
+    expect(answers).toEqual(NOT_SERVED.map(() => 200));
   });
   it("control: the other engine serves them all, as before", async () => {
     __setEngineForTest("rust");
