@@ -35,7 +35,7 @@ export interface TokenLaunch {
   /** the press that runs is the yes to the question: its stake goes in without the lock */ plain: boolean;
   /** the last press stopped to ask whether the stake goes in without the lock (`error` is the question). `yes` presses again with that; `no` leaves the launch where it is. `made`: there is one to finish; `unpriced`: its market has no price yet; `finish`: it was asked of a Finish launch, so the numbers of the page's own launch have no part in it; `choices`: what the yes sends */ ask: { symbol: string; mint: string; made: boolean; unpriced: boolean; finish: boolean; record: string | null; choices: TokenChoices; yes: () => void; no: () => void } | null;
   /** the question is taken back, and `words` stand in its place */ takeBack: (words: string) => void;
-  /** launches whose stake goes in without the lock by a yes that stands, by record: the stake it was said of. A yes stands after a press that stopped for the price alone, for that launch and that stake, while this page is open */ agreed: ReadonlyMap<string, bigint>;
+  /** the yes that stands, by record: the stake it was said of. It stands after a press that stopped for the price alone, for that launch and that stake, while this page is open. The next Finish tries the lock as every press does, and where it would ask again that yes is the answer */ agreed: ReadonlyMap<string, bigint>;
   /** the market that the last press opened */ opened: string | null; /** ... with its stake outside the lock that the page had said */ plainStake: boolean; reset: () => void;
   unfinished: Unfinished[];
   launch: (choices: TokenChoices, of: Press) => Promise<void>;
@@ -88,17 +88,18 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const { mutate } = useSWRConfig();
   const launch = useCallback(async (choices: TokenChoices, of: Press) => {
     if (!ctx || !me || !wallet.publicKey || !inflight.take()) return;
-    const bound = press(), kept = !of.plainOk && !!of.resume && agreed.get(of.resume) === choices.bufAmount, plainOk = of.plainOk ?? (kept ? { finish: true } : undefined);
+    const bound = press(), kept = !of.plainOk && !!of.resume && agreed.get(of.resume) === choices.bufAmount;
     let now: NonNullable<typeof run> = { busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null };
     const put = (p: Partial<typeof now>) => { now = { ...now, ...p }; setRun(now); };
-    put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null, ask: undefined, goingOn: !!of.plainOk && !!of.resume, plain: !!plainOk });
+    put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null, ask: undefined, goingOn: !!of.plainOk && !!of.resume, plain: !!of.plainOk });
     const stands = (yes: boolean) => { if (!of.resume || (!yes && !agreed.has(of.resume))) return; const m = new Map(agreed); if (yes) m.set(of.resume, choices.bufAmount); else m.delete(of.resume); setAgreed(m); };
     if (!of.plainOk) countStep("launch_begun"); // the yes to the question is the same launch
     try {
-      const r = await launchTokenFlow({
-        ctx, ...bound.deps(wallet, wallet.publicKey), store, feed: (mint, quote) => requestFeed(mint, fetch, quote),
+      const deps = bound.deps(wallet, wallet.publicKey), go = (by: Press) => launchTokenFlow({
+        ctx, ...deps, store, feed: (mint, quote) => requestFeed(mint, fetch, quote),
         onStatus: (status) => put({ status }), onStage: (stage) => put({ stage, status: null }), onFeed: (feed) => put({ feed }),
-      }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}), ...(of.another ? { another: true } : {}), ...(of.saidUnlocked ? { saidUnlocked: true } : {}), ...(of.stakeLocked ? { stakeLocked: true } : {}), ...(plainOk ? { plainOk } : {}) });
+      }, { mint: by.mint, symbol: by.symbol, choices, ...(by.resume ? { resume: new PublicKey(by.resume) } : {}), ...(by.another ? { another: true } : {}), ...(by.saidUnlocked ? { saidUnlocked: true } : {}), ...(by.stakeLocked ? { stakeLocked: true } : {}), ...(by.plainOk ? { plainOk: by.plainOk } : {}) });
+      const r = await go(of).catch((e: unknown) => { if (!kept || !(e instanceof LockAsk)) throw e; put({ plain: true, goingOn: true }); return go({ ...of, plainOk: e.answer }); });
       stands(false);
       noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS, feed: feedGiven(of.mint) });
       put({ busy: false, stage: null, opened: r.market, plainStake: !!r.plainStake }); onOpened?.();
@@ -108,7 +109,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       // a refusal here may follow steps that did move money: only this step is said to have moved none
       const said = e instanceof TokenRefused ? e.message : friendlyRpcError(e).replace(NO_MONEY, "This step moved no money."), x = txFailure(e) ?? txFailure((e as { cause?: unknown } | null)?.cause);
       notePress({ ...x, action: "launch", stage: now.stage ?? "check", msg: said });
-      stands(!!plainOk && priceWent(e));
+      stands((!!of.plainOk || kept) && priceWent(e));
       // the yes goes on with the launch that this press made, where it made one
       const ask = e instanceof LockAsk ? { choices, of: { ...of, ...(e.record ? { resume: e.record } : {}), plainOk: e.answer }, made: e.record !== null, unpriced: e.unpriced, finish: !!of.resume } : undefined;
       put({ busy: false, stage: null, error: said, paused: e instanceof LaunchPaused, ask });

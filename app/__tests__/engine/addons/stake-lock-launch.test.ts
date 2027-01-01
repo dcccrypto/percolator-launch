@@ -296,13 +296,6 @@ describe("what is said of the stake and of the time that is left", () => {
     expect(priceWent((await stop(() => {}, async () => { throw new Error("no server"); })).e)).toBe(false);
     for (const x of [null, undefined, "x", new Error(PRICE_GONE), new LaunchPaused(LOCK_UNSEEN)]) expect(priceWent(x)).toBe(false);
   });
-  it("a Finish that carries such a yes puts the stake in with the price and is not asked again; without it the question comes", async () => {
-    for (const kept of [true, false]) {
-      Object.assign(h, { gate: true, chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(), one = once("market lock", long), two = once("stake lock", refused(1403)), q = await b.press({ fails: (l) => { one(l); two(l); } });
-      expect((await b.yes(q, { fails: once("price with stake", refused(300)) })).said).toBe(PRICE_GONE); expect(priceWent(h.last)).toBe(true); h.sent = []; h.gate = false;
-      const r = await b.press({ resume: true, ...(kept ? { plainOk: { finish: true } } : {}) }); if (kept) { expect(r).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["price with stake", "open"]); } else { expect(r.ask).toBeTruthy(); expect(h.sent).toEqual([]); }
-    }
-  });
 });
 
 describe("what a press says of a market that is over, with money in its vault", () => {

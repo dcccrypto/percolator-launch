@@ -541,24 +541,27 @@ describe("the lock of the insurance stake", () => {
       }
     });
     const gone = () => new LaunchPaused(PRICE_GONE, { cause: new EngineRefusal(300, "old", "x", new Error("x")) });
-    it("a yes whose launch stopped only for the price is kept for that launch: the card says so and the next Finish carries it", async () => {
-      waits(); await open(); await tick(20); asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(text("launch-finish-costs")).toContain("The program holds what you start with");
-      h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); expect(text("launch-error")).toBe(PRICE_GONE);
-      expect(text("launch-finish-costs")).toContain("Your insurance stake goes in without the lock, as you said."); expect(text("launch-finish-costs")).not.toContain("The program holds what you start with");
-      h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(lastSent().plainOk).toEqual({ finish: true }); // ... and once more
-      h.flow.mockRejectedValueOnce(new Error("User rejected the request.")); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(lastSent().plainOk).toEqual({ finish: true });
-      // any other stop ends it
-      expect(text("launch-finish-costs")).toContain("The program holds what you start with"); h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(lastSent()).not.toHaveProperty("plainOk");
+    /** Finish, the question, the yes, and the price is gone */
+    const agreed = async () => { asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); expect(text("launch-error")).toBe(PRICE_GONE); h.flow.mockClear(); };
+    const SAYS = "The lock is tried again. Where it cannot take your insurance stake, that goes in without it, as you said.", finish = async () => { fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); }, plainOks = () => h.flow.mock.calls.map(([, a]) => (a as { plainOk?: object }).plainOk);
+    it("a yes whose launch stopped only for the price stands for that launch: the next Finish tries the lock, and is the answer where the question would come again", async () => {
+      waits(); await open(); await tick(20); expect(text("launch-finish-costs")).toContain("The program holds what you start with"); await agreed(); expect(text("launch-finish-costs")).toContain(SAYS); expect(text("launch-finish-costs")).not.toContain("The program holds what you start with");
+      asks(record); h.flow.mockRejectedValueOnce(gone()); await finish(); expect(plainOks()).toEqual([undefined, { finish: true }]); expect(lastSent().resume?.toBase58()).toBe(record); expect(screen.queryByTestId("launch-ask")).toBeNull(); expect(text("launch-error")).toBe(PRICE_GONE); // ... and it still stands
+      h.flow.mockClear(); h.flow.mockRejectedValueOnce(gone()); await finish(); expect(plainOks()).toEqual([undefined]); expect(text("launch-finish-costs")).toContain(SAYS); // the lock was not in the way this time
+      h.flow.mockRejectedValueOnce(new Error("User rejected the request.")); await finish(); expect(text("launch-finish-costs")).not.toContain(SAYS); // any other stop ends it
+      h.flow.mockClear(); asks(record); await finish(); expect(h.flow).toHaveBeenCalledTimes(1); expect(screen.getByTestId("launch-ask")).toBeTruthy();
+    });
+    it("where the lock takes the stake by then, it goes there and nothing else is sent", async () => {
+      waits(); await open(); await tick(20); await agreed(); h.flow.mockResolvedValueOnce({ market: key().toBase58(), record, state: {}, signatures: [] }); await finish(); expect(plainOks()).toEqual([undefined]); expect(h.flow.mock.calls[0]![1]).toMatchObject({ stakeLocked: true });
     });
     it("the yes was for that stake: with another amount the next Finish asks again", async () => {
       for (const buf of ["200", "300"]) {
-        waits(); delete (h.unfinished[0] as { launch: { chose?: object } }).launch.chose; h.flow.mockReset(); await picked(); await tick(20); put("launch-buffer", "200"); asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20);
-        h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); put("launch-buffer", buf); await tick(10); expect(text("launch-finish-costs")!.includes("as you said")).toBe(buf === "200");
-        h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect("plainOk" in lastSent(), buf).toBe(buf === "200"); cleanup();
+        waits(); delete (h.unfinished[0] as { launch: { chose?: object } }).launch.chose; h.flow.mockReset(); await picked(); await tick(20); put("launch-buffer", "200"); await agreed(); put("launch-buffer", buf); await tick(10); expect(text("launch-finish-costs")!.includes(SAYS)).toBe(buf === "200");
+        asks(record); h.flow.mockReturnValue(new Promise(() => {})); await finish(); expect(plainOks(), buf).toEqual(buf === "200" ? [undefined, { finish: true }] : [undefined]); expect(!!screen.queryByTestId("launch-ask")).toBe(buf !== "200"); cleanup();
       }
     });
     it("without a yes, a stop for the price leaves the next Finish to ask", async () => {
-      waits(); await open(); await tick(20); h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(lastSent()).not.toHaveProperty("plainOk");
+      waits(); await open(); await tick(20); h.flow.mockRejectedValueOnce(gone()); await finish(); h.flow.mockClear(); asks(record); await finish(); expect(h.flow).toHaveBeenCalledTimes(1); expect(screen.getByTestId("launch-ask")).toBeTruthy();
     });
   });
   it("while the yes runs, the page does not say that the program holds the stake", async () => {
