@@ -5,6 +5,7 @@ import { PHONE } from "../../terminal/kept";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useChartTheme } from "@/hooks/useChartTheme";
+import { chartStands } from "@/lib/chart-first";
 import { LiqEdgeChip } from "@/components/trade/LiqEdgeChip";
 import { liqEdgeFromCoordinate } from "@/lib/chart-liq-edge";
 import { openingRange } from "@/lib/chart-fit";
@@ -33,6 +34,7 @@ export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: C
   const [state, setState] = useState<"loading" | "bars" | "empty" | "error">("loading");
   const [round, setRound] = useState(0);
   const [made, setMade] = useState(0);
+  useEffect(() => { if (state !== "loading") chartStands(); }, [state]);
 
   useEffect(() => {
     const el = box.current;

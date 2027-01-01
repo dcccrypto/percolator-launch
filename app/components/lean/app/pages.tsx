@@ -7,6 +7,7 @@
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
+import { whenChartStands } from "@/lib/chart-first";
 import { prefetchOnIdle } from "@/lib/prefetch-on-idle";
 import { PageLoading } from "./PageLoading";
 import { TradeFramePage } from "./trade/TradeFrame";
@@ -20,12 +21,12 @@ type Load<P extends object> = () => Promise<{ default: React.ComponentType<P> }>
 /** the code of the pages the navigation leads to (shell/places.ts), in the order of the thumb */
 const nextPages: Load<never>[] = [];
 let asked = false;
-/** Once, after the first page is on the screen and has asked for its own data: their code alone, one after the other, when the browser is idle. Not when the visitor saves data or is on 2g. */
+/** Once, after the first page is on the screen and has asked for its own data: their code alone, one after the other, when the browser is idle; on the trade page after the chart. Not when the visitor saves data or is on 2g. */
 function fetchNextPages() {
   const line = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
   if (asked || line?.saveData || line?.effectiveType?.endsWith("2g")) return;
   asked = true;
-  setTimeout(() => prefetchOnIdle([async () => { for (const load of nextPages) await load().catch(() => {}); }]), 3_000); // a failed one is asked again by the page itself
+  setTimeout(() => whenChartStands(() => prefetchOnIdle([async () => { for (const load of nextPages) await load().catch(() => {}); }])), 3_000); // a failed one is asked again by the page itself
 }
 /** the same page, which says when it is on the screen (its own effects, the ones that ask for data, run before this one) */
 const first = <P extends object>(load: Load<P>): Load<P> => () => load().then(({ default: Page }) => ({

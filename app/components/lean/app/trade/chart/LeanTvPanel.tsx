@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLockBodyScroll } from "@/hooks/useLockBodyScroll";
 import { LiqEdgeChip } from "@/components/trade/LiqEdgeChip";
+import { chartStands } from "@/lib/chart-first";
 import type { ChartDataProvider } from "@/lib/tv/data/provider";
 import type { LiqEdge } from "@/lib/tv/liqEdge";
 import type { DesiredLines } from "@/lib/tv/positionLines";
@@ -60,7 +61,7 @@ export const LeanTvPanel: FC<Props> = (p) => {
       <div className="relative min-h-0 flex-1 overflow-hidden [contain:paint]">
         {full ? null : (
           <LeanTvChart key={`${mode}:${round}:${p.atMark}`} slab={p.slab} provider={p.provider} lines={p.lines} marks={p.marks} mode={mode} handleRef={handle} onFailure={p.onFailure}
-            onReady={() => setReady(true)} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
+            onReady={() => { setReady(true); chartStands(); }} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
         )}
         {!ready && !full && <ChartPicture mint={p.mint} />}
         {failed && (
