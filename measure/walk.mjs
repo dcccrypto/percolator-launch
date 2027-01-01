@@ -1,5 +1,5 @@
 // node walk.mjs <appDir> <runs> name=origin ... : a visitor with a stand-in wallet (an address, it signs nothing; the front sends nothing) on the same slow phone. On /trade/<market>: presses Connect as soon as it can be
-// pressed, picks the wallet, presses Long, types 5, presses the order button. ms from the start of the load: canConnect, connected, sheet, ready (the order button can be pressed), asked (the wallet is asked to sign).
+// pressed, picks the wallet, presses Long, types 20, presses the order button. ms from the start of the load: canConnect, connected, sheet, ready (the order button can be pressed), asked (the wallet is asked to sign).
 // Then the change of page before the chart stands: a second load, Launch pressed in the bar at 9 s -> its own page (early).
 import { createRequire } from "module"; import fs from "fs";
 const [, , dir, runs, ...targets] = process.argv, rq = createRequire(dir + "/"), { chromium } = rq("@playwright/test"), { PublicKey } = rq("@solana/web3.js");
@@ -28,7 +28,7 @@ for (let run = 0; run < +runs; run++) for (const t of run % 2 ? [...targets].rev
     for (let i = 0; i < 200 && !(await p.evaluate(isIn, WHO.slice(0, 4))); i++) { const pick = p.getByText("Test Wallet", { exact: false }).first(); if (await pick.isVisible().catch(() => false)) await pick.click({ timeout: 500 }).catch(() => {}); await p.waitForTimeout(50); }
     await p.waitForFunction((a) => [...document.querySelectorAll("button")].some((x) => (x.getAttribute("aria-label") || "").includes(a)), WHO.slice(0, 4), { timeout: 15_000, polling: 50 }); row.connected = await now(p); at = "sheet";
     await p.locator('[data-testid="phone-long"]').click({ timeout: 20_000 }); await p.locator('[data-testid="ticket-sheet"] input').first().waitFor({ state: "visible", timeout: 20_000 }); row.sheet = await now(p); at = "amount";
-    await p.locator('[data-testid="ticket-sheet"] input').first().fill("5"); at = "order";
+    await p.locator('[data-testid="ticket-sheet"] input').first().fill("20"); at = "order";
     const go = p.locator(`[data-testid="ticket-sheet"] [data-testid="seat-submit"]`).first(); await go.waitFor({ timeout: 20_000 });
     const end = Date.now() + 25_000; while (Date.now() < end && !(await go.isEnabled().catch(() => false))) await p.waitForTimeout(50); row.ready = await now(p); row.says = (await go.innerText()).replace(/\n+/g, " ").slice(0, 60);
     await go.click({ timeout: 5_000 }); await p.waitForFunction(() => window.__asked.length > 0, null, { timeout: 20_000, polling: 50 }); [row.what, row.asked] = await p.evaluate(() => window.__asked[0]);
