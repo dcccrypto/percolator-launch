@@ -5,7 +5,10 @@ import { goingOut, sinceDeposit } from "@/lib/engine/addons/seat/deposit-note";
 
 const seat = Keypair.generate().publicKey, dep = { sigs: ["first", "dep"], slot: 100 };
 const tx = (signature: string, slot: number, err: unknown = null) => ({ signature, slot, err }) as never;
-const ask = (list: never[], atLeast?: bigint) => { const get = vi.fn(async (..._: unknown[]) => list); return { get, answer: sinceDeposit({ getSignaturesForAddress: get } as never, seat, dep, atLeast) }; };
+const program = Keypair.generate().publicKey, other = Keypair.generate().publicKey;
+/** a transaction: what each instruction does, in which program, and whether it names the seat */
+const did = (...ins: [op: number, by?: "other", seatToo?: false][]) => ({ meta: null, transaction: { message: { staticAccountKeys: [program, seat, other], compiledInstructions: ins.map(([op, by, seatToo]) => ({ programIdIndex: by ? 2 : 0, accountKeyIndexes: seatToo === false ? [] : [1], data: new Uint8Array([op]) })) } } });
+const ask = (list: never[], atLeast?: bigint, what: unknown = did([13])) => { const get = vi.fn(async (..._: unknown[]) => list), read = vi.fn(async (..._: unknown[]) => what); return { get, read, answer: sinceDeposit({ getSignaturesForAddress: get, getTransaction: read } as never, program, seat, dep, atLeast) }; };
 
 describe("sinceDeposit", () => {
   // a plain deposit names the account that holds the money and not the seat: the seat's history does not list it
@@ -21,7 +24,20 @@ describe("sinceDeposit", () => {
   it("no node behind the deposit, or behind the seat that was read, may answer", async () => {
     for (const [read, least] of [[undefined, 100], [90n, 100], [130n, 130]] as const) { const a = ask([], read); await a.answer; expect(a.get).toHaveBeenCalledWith(seat, { limit: 25, minContextSlot: least }, "confirmed"); }
   });
-  it("a node that does not answer for that slot says nothing", async () => { await expect(sinceDeposit({ getSignaturesForAddress: async () => { throw new Error("minimum context slot has not been reached"); } } as never, seat, dep)).rejects.toThrow(); });
+  it("a node that does not answer for that slot says nothing", async () => { await expect(sinceDeposit({ getSignaturesForAddress: async () => { throw new Error("minimum context slot has not been reached"); } } as never, program, seat, dep)).rejects.toThrow(); });
+});
+
+describe("sinceDeposit: what a later transaction did with the seat", () => {
+  const later = [tx("later", 120)];
+  it("the program's own closings take nothing out", async () => { for (const op of [21, 22, 23]) await expect(ask(later, undefined, did([op])).answer).resolves.toBe(true); await expect(ask(later, undefined, did([10, "other"], [21, undefined, false], [22])).answer).resolves.toBe(true); });
+  it("a fill, a pay-out and a close by the owner count", async () => { for (const op of [13, 14, 16, 19]) await expect(ask(later, undefined, did([op])).answer).resolves.toBe("since"); });
+  it("a closing beside a pay-out counts", async () => { await expect(ask(later, undefined, did([22], [13])).answer).resolves.toBe("since"); });
+  it("a transaction in which the program does nothing with the seat counts", async () => { await expect(ask(later, undefined, did([21, "other"])).answer).resolves.toBe("since"); });
+  it("more newer ones than are read count", async () => { const a = ask(Array.from({ length: 6 }, (_, i) => tx(`l${i}`, 130 - i)), undefined, did([22])); await expect(a.answer).resolves.toBe("since"); expect(a.read).not.toHaveBeenCalled(); });
+  it("a transaction that the node cannot give yet: nothing is said", async () => { await expect(ask(later, undefined, null).answer).rejects.toThrow(); });
+  it("the node is heard after each answer", async () => {
+    const heard = vi.fn(); await sinceDeposit({ getSignaturesForAddress: async () => [tx("a", 120), tx("b", 121)], getTransaction: async () => did([22]) } as never, program, seat, dep, undefined, heard); expect(heard).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("goingOut", () => {

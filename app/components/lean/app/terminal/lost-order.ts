@@ -1,8 +1,8 @@
 "use client";
-/** After a reload in the middle of a first order: the deposit (or only this browser's leave to trade) is in and nothing was opened: the order was not sent, or was sent and did not land. Said once, in a notice that stays until it is dismissed or the next press on the seat (seat/deposit-note.ts). */
+/** After a reload in the middle of a first order: the deposit (or only this browser's leave to trade) is in and nothing was opened: the order was not sent, or was sent and did not land. Said once, in a notice that stays until it is dismissed, the next press on the seat goes out, or it is no longer true (seat/deposit-note.ts). */
 import { useEffect, useRef, useState } from "react";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { depositLeft, depositSaid, dropDeposit, toldDeposit } from "@/lib/engine/addons/seat/deposit-note";
+import { depositLeft, depositSaid, dropDeposit, isTold, toldDeposit, unsayDeposit } from "@/lib/engine/addons/seat/deposit-note";
 import { MONEY_BEHIND, MONEY_WAITS } from "@/lib/engine/addons/seat/words";
 import { moneyText } from "../../kit/figures";
 import { dismissToast, say } from "../../kit/toast";
@@ -14,8 +14,18 @@ export const lostOrderText = (amount: bigint, buys: boolean, /** beside a positi
 
 const ANSWER_MS = 5_000;
 
-export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "knows" | "confirmed">): void {
-  const of = d.of?.split("/").slice(0, 2).join("/") ?? null, v = d.view, capital = v?.account.capital, seq = v?.seat.seq, [tick, setTick] = useState(0), asked = useRef({ at: 0, times: 0, /** when the chain first had nothing */ empty: 0 });
+export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "knows" | "confirmed" | "busy">): void {
+  const of = d.of?.split("/").slice(0, 2).join("/") ?? null, v = d.view, capital = v?.account.capital, seq = v?.seat.seq, [tick, setTick] = useState(0), asked = useRef({ at: 0, times: 0, /** when the chain first had nothing */ empty: 0 }), /** the notice that is up: what it needs to stay true */ up = useRef<{ of: string; sigs: string[]; least: bigint } | null>(null);
+  // what it says is looked at again when the money that the page reads changes, and after a press
+  useEffect(() => {
+    const n = up.current; if (!n || n.of !== of || !v) return;
+    if (!isTold(n.of)) { up.current = null; return; }
+    const down = () => { up.current = null; unsayDeposit(n.of); };
+    if (v.account.capital < n.least) { down(); return; }
+    let gone = false;
+    void d.confirmed(n.sigs).then((own) => { if (!gone && own === "since") down(); }, () => {}); // a node that cannot say leaves it up
+    return () => { gone = true; };
+  }, [of, capital, seq, d.busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const n = of && d.knows ? depositLeft(of) : null; if (!of || !n) return;
     if (asked.current.at !== n.at) asked.current = { at: n.at, times: 0, empty: 0 };
@@ -40,7 +50,7 @@ export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "kno
         else if (n.sigs?.length && own !== true) look(++a.times < 10 ? 2_000 : 15_000); // the chain may name it a little later, also when nothing on the page changes
         return;
       }
-      dropDeposit(of); if (s === "in") { knownNow(of); const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length, n.wait !== undefined); const id = say(title, "failed", text); toldDeposit(of, () => dismissToast(id)); } // over with the next press on this seat
+      dropDeposit(of); if (s === "in") { knownNow(of); const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length, n.wait !== undefined); const id = say(title, "failed", text); toldDeposit(of, () => dismissToast(id)); up.current = { of, sigs: n.sigs ?? [], least: BigInt(n.capital) + (BigInt(n.amount) + 1n) / 2n }; } // over with the next press on this seat
     });
     return () => { gone = true; clearTimeout(t); clearTimeout(late); };
   }, [of, d.knows, d.mayTrade, v === undefined, capital, seq, tick]); // eslint-disable-line react-hooks/exhaustive-deps

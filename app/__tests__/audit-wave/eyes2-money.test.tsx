@@ -20,7 +20,7 @@ const mockState = vi.hoisted(() => ({
   /** the seat's transactions, newest first; null: the deposit's alone */
   history: null as null | (() => Promise<{ signature: string; slot: number; err: unknown }[]>),
   /** the oldest node that the last question about the history would take an answer from */
-  from: undefined as number | undefined, of: "",
+  from: undefined as number | undefined, of: "", /** what the program did with the seat in a later transaction */ op: 13,
 }));
 
 const mockBuffers = vi.hoisted(() => vi.fn(async () => []));
@@ -57,8 +57,8 @@ function setup() {
   mockState.readSeatView.mockImplementation(async (_c: any, pool: typeof poolA, owner: PublicKey) => mkView(pool, owner));
   mockState.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [100n * U, 100n * U], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
   mockState.wallet = { publicKey: walletA, signTransaction: async (t) => t };
-  mockState.tx = { slot: 101, confirmationStatus: "confirmed", err: null }; mockState.asked = null; mockState.history = null; mockState.from = undefined;
-  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[], how?: { searchTransactionHistory?: boolean }) => { const own = await mockState.asked?.(); return { value: s.map(() => (how?.searchTransactionHistory ? (own === undefined ? mockState.tx : own) : null)) }; }, getSignaturesForAddress: async (a: PublicKey, how?: { minContextSlot?: number }) => { if (how?.minContextSlot !== undefined) { mockState.from = how.minContextSlot; mockState.of = String(a); } return mockState.history ? mockState.history() : []; } }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
+  mockState.tx = { slot: 101, confirmationStatus: "confirmed", err: null }; mockState.asked = null; mockState.history = null; mockState.from = undefined; mockState.op = 13;
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[], how?: { searchTransactionHistory?: boolean }) => { const own = await mockState.asked?.(); return { value: s.map(() => (how?.searchTransactionHistory ? (own === undefined ? mockState.tx : own) : null)) }; }, getTransaction: async () => ({ meta: null, transaction: { message: { header: { numRequiredSignatures: 0 }, staticAccountKeys: [riskProg, new PublicKey(mockState.of)], compiledInstructions: [{ programIdIndex: 0, accountKeyIndexes: [1], data: new Uint8Array([mockState.op]) }] } } }), getSignaturesForAddress: async (a: PublicKey, how?: { minContextSlot?: number }) => { if (how?.minContextSlot !== undefined) { mockState.from = how.minContextSlot; mockState.of = String(a); } return mockState.history ? mockState.history() : []; } }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
   const itemA = { riskCfg: cfgA, bySeat: true, seat: mkView(poolA, walletA), official: true, asset: "AAA" } as any;
   const itemB = { riskCfg: cfgB, bySeat: true, seat: mkView(poolB, walletA), asset: "BBB" } as any;
   return { riskProg, walletA, cfgB, ctx, itemA, itemB };
@@ -189,6 +189,25 @@ describe("the page is loaded again between the deposit and its order", () => {
     expect(await again({ capital: 600n, asked: slow(undefined), history: slow([]) })).toBe("read");
     await waitFor(() => expect(document.body.textContent).toContain(SAID), { timeout: 10_000 });
   }, 20_000);
+  // what is up stays only while it is true
+  const nowHas = (capital: bigint) => { const was = mockState.readSeatView.getMockImplementation() as (...a: unknown[]) => Promise<{ account: object }>; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await was(...a); return { ...v, account: { ...v.account, capital: capital * U } }; }); };
+  it("a notice that is up comes down once the money has left", async () => {
+    expect(await again({ capital: 600n })).toContain(SAID);
+    nowHas(500n); await waitFor(() => expect(document.body.textContent).not.toContain(SAID), { timeout: 8_000 });
+  }, 15_000);
+  it("... also when other money has come in by the time the page looks", async () => {
+    expect(await again({ capital: 600n })).toContain(SAID);
+    mockState.history = async () => [AFTER]; nowHas(650n); await waitFor(() => expect(document.body.textContent).not.toContain(SAID), { timeout: 8_000 });
+  }, 15_000);
+  it("... and stays while the node cannot say", async () => {
+    expect(await again({ capital: 600n })).toContain(SAID);
+    let asked = 0; mockState.history = () => { asked++; return Promise.reject(new Error("429")); }; nowHas(650n);
+    await waitFor(() => expect(asked).toBeGreaterThan(0), { timeout: 8_000 }); await act(async () => { await sleep(); }); expect(document.body.textContent).toContain(SAID);
+  }, 15_000);
+  for (const op of [21, 22, 23]) it(`the program's own closing (op ${op}) does not silence it`, async () => {
+    const closed = async () => { mockState.op = op; return [AFTER]; };
+    expect(await again({ capital: 600n, history: closed })).toContain(SAID);
+  });
   it("an answer that arrives after the page is gone changes nothing: the note stays", async () => {
     let answer!: () => void; const held = new Promise<undefined>((r) => { answer = () => r(undefined); });
     expect(await again({ capital: 600n, asked: () => held })).toBe("read");
