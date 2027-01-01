@@ -6,10 +6,10 @@ import { SWRConfig, mutate as forget } from "swr";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, reads: 0, payoutRefused: false, walletClosed: 0, steps: [] as string[] }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, reads: 0, partAfter: 0, payoutRefused: false, walletClosed: 0, steps: [] as string[] }));
 vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0], read: { account: () => null } }), poolWithdrawIxs: async () => [], poolRequestIxs: async () => [], poolCloseIxs: async () => [], poolDepositIxs: async () => [] }));
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => wallet }));
-vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async () => h.waiting, planPayoutFirst: async (_c: unknown, _a: unknown, stays?: () => void) => { h.reads++; if (h.payout === "silent") return new Promise(() => {}); if (h.payout === "none") { stays?.(); return null; } if (h.payout instanceof Error) throw h.payout; return h.payout; } }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async (_c: unknown, _m: unknown, _i: unknown, _a: unknown, part: boolean) => { if (part && h.partAfter) { await new Promise((r) => setTimeout(r, h.partAfter)); return h.waiting; } return part ? h.waiting : { ...(h.waiting as object), toBuffer: null }; }, planPayoutFirst: async (_c: unknown, _a: unknown, stays?: () => void) => { h.reads++; if (h.payout === "silent") return new Promise(() => {}); if (h.payout === "none") { stays?.(); return null; } if (h.payout instanceof Error) throw h.payout; return h.payout; } }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => [...h.stakes] }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/components/lean/kit/toast", () => ({ orderToast: () => ({ sign: (t: string) => h.steps.push(t), done: (t: string) => h.steps.push(t), fail: (t: string) => h.steps.push(t) }) }));
@@ -22,6 +22,7 @@ vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>
   h.sent.push(what); return { signature: "s" };
 } }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
+import { planBufferTake } from "@/lib/engine/addons/buffer";
 import { FEE_ACCOUNT_SILENT } from "@/lib/engine/addons/launcher/fee-account";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), U = 1_000_000n, CENT = 10_000n;
@@ -37,7 +38,7 @@ const stake = (w: Way, money: bigint): StakeView => {
 };
 const waits = (fees: bigint) => { h.waiting = { resolved: false, fees, toBuffer: fees }; };
 const show = (w: Way) => render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={w.locked ? locking : ctx} wallet={wallet} market={market} /></SWRConfig>);
-beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = new Error(FEE_ACCOUNT_SILENT); h.reads = 0; h.payoutRefused = false; h.walletClosed = 0; h.steps = []; });
+beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = new Error(FEE_ACCOUNT_SILENT); h.reads = 0; h.partAfter = 0; h.payoutRefused = false; h.walletClosed = 0; h.steps = []; });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const enabled = async (id: string) => { const b = await screen.findByTestId(id); await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false), { timeout: 3_000 }); return b; };
@@ -129,4 +130,10 @@ it("after a silent node, a payout that answers quickly at the second press still
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(5n * U); h.payout = "silent"; show(w);
   await waited(w); h.payout = front(); await press(w);
   expect(h.sent).toEqual([["payout", "step", "step"]]);
+});
+it("after a silent node, the buffer's part in the fees is still waited for in full: the amount goes with the payout in front", async () => {
+  h.stakes = [stake(WAYS[1]!, 0n)]; h.waiting = { resolved: false, fees: 50n * U, toBuffer: 8n * U }; h.payout = front(); h.partAfter = 4_000; vi.useFakeTimers();
+  const built = planBufferTake(ctx, { receipt: address, owner: wallet }, "brief").then((p) => p.instructions.find((ix) => ix.data.length === 17)!.data.readBigUInt64LE(9), (e: Error) => e.message);
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(await built).toBe(7_920_000n);
 });
