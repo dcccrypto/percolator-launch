@@ -9,7 +9,11 @@ import { __setEngineForTest } from "@/lib/engine/config";
 
 const KEY = "So11111111111111111111111111111111111111112";
 const HOST = "devnet.percolator.trade";
-const ask = async (path: string, method = "GET") => (await middleware(new NextRequest(`https://${HOST}${path}`, { method, headers: { host: HOST } }))).status;
+let calls = 0; // each call from an address of its own: the limiter counts per address and is not what is tested here
+const ask = async (path: string, method = "GET") => {
+  const headers = { host: HOST, "x-forwarded-for": `10.9.${(++calls >> 8) & 255}.${calls & 255}` };
+  return (await middleware(new NextRequest(`https://${HOST}${path}`, { method, headers }))).status;
+};
 const address = (route: string) => route.replace("[symbol]", "BTC").replace("[accountIdx]", "0").replace(/\[\w+\]/g, KEY);
 
 /** who calls each one */
