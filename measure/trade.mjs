@@ -1,9 +1,9 @@
 // node trade.mjs <appDir> <runs> name=origin ... : /trade/<market> on a slow phone (390x844, 1.6 Mbit/s, 150 ms, CPU 4x slower), targets in turn, until the TradingView chart has its bars.
 // ms from the start of the load. price = a price in the page's text; app = the app's own page; box = a Long button that can be pressed; connect = a connect button that can be pressed;
-// picture = the stand-in with real bars; bars = TradingView's own series has bars. KB = on the line until the bars.
+// firstbars = the first real bars on the screen, in the page's first picture or in the stand-in; picture = the stand-in with real bars; bars = TradingView's own series has bars. KB = on the line until the bars.
 import { createRequire } from "module"; import fs from "fs";
 const [, , dir, runs, ...targets] = process.argv; const { chromium } = createRequire(dir + "/")("@playwright/test");
-const PATH = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC", KEYS = ["fcp", "price", "box", "connect", "app", "skeleton", "picture", "iframe", "bars", "cls", "kb", "jsKB", "tvKB"];
+const PATH = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC", KEYS = ["fcp", "price", "box", "connect", "app", "skeleton", "firstbars", "picture", "iframe", "bars", "cls", "kb", "jsKB", "tvKB"];
 // analytics are kept away by name (the live devnet site loads none); never by route(), which switches the browser's cache off. The front's key is trusted by its hash (SPKI): with ignoreHTTPSErrors nothing it answers is kept in the cache
 const b = await chromium.launch({ args: [`--ignore-certificate-errors-spki-list=${process.env.SPKI}`, "--host-resolver-rules=" + ["www.googletagmanager.com", "static.cloudflareinsights.com", "cloudflareinsights.com", "*.google-analytics.com", "cdn.vercel-insights.com"].map((h) => `MAP ${h} ~NOTFOUND`).join(",")], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) }), out = [];
 for (let run = 0; run < +runs; run++) for (const t of run % 2 ? [...targets].reverse() : targets) {
@@ -22,7 +22,7 @@ for (let run = 0; run < +runs; run++) for (const t of run % 2 ? [...targets].rev
       set("price", m.price !== undefined || /\$0\.0\d+/.test(q("main")?.innerText || ""));
       if (m.box === undefined) set("box", [...document.querySelectorAll("button")].some((x) => seen(x) && !x.disabled && /^Long/.test(x.innerText.trim())));
       if (m.connect === undefined) set("connect", [...document.querySelectorAll("button")].some((x) => seen(x) && !x.disabled && /^connect/i.test(x.innerText.trim()) && Object.keys(x).some((k) => k.startsWith("__reactProps"))));
-      set("app", q("[data-testid=lean-trade-page]") && !q("[data-testid=lean-trade-loading]")); set("skeleton", q("[data-testid=chart-skeleton]")); set("picture", q('[data-testid=chart-picture]:not([data-bars="0"])')); set("iframe", q("[data-testid=tv-chart] iframe")); set("ready", q("[data-testid=tv-chart][data-ready]")); };
+      set("app", q("[data-testid=lean-trade-page]") && !q("[data-testid=lean-trade-loading]")); set("skeleton", q("[data-testid=chart-skeleton]")); set("firstbars", q('[data-early-bars][data-painted], [data-testid=chart-picture]:not([data-bars="0"])')); set("picture", q('[data-testid=chart-picture]:not([data-bars="0"])')); set("iframe", q("[data-testid=tv-chart] iframe")); set("ready", q("[data-testid=tv-chart][data-ready]")); };
     new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true }); setInterval(look, 100); });
   const at = Date.now(); let bars = null, m = {};
   try { await p.goto(origin + PATH, { waitUntil: "commit", timeout: 40_000 });
