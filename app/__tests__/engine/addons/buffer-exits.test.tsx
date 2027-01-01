@@ -135,9 +135,11 @@ it("told for one amount to ask for, another typed: it is said again and nothing 
   await again("buffer-out-submit"); await waitFor(() => expect(h.sent.length).toBe(1));
 });
 it("told, and the stake is no longer the one it was told for: it is said again and nothing is sent", async () => {
-  await toldThen(); h.stakes = [{ ...stake({ unlock: 900n }), address: (h.stakes[0] as StakeView).address, receipt: { shares: 99n * U } }];
+  await toldThen(); const now = stake({ unlock: 900n, cash: 200n });
+  // one share less, and the button says the same $100.00: only the number of shares differs
+  h.stakes = [{ ...now, address: (h.stakes[0] as StakeView).address, receipt: { shares: 99n * U }, request: { ...now.request!, shares: 99n * U } }];
   await new Promise((r) => setTimeout(r, 1_700)); await again(); // the page reads the stake again 1.5 s after a press
-  expect(h.sent).toEqual([]);
+  expect(screen.getByTestId("buffer-take").textContent).toBe("Withdraw $100.00"); expect(h.sent).toEqual([]);
 });
 it("told, and the payout can be read at the second press: it goes in front and nothing stays", async () => {
   running(); h.refuse = 0; h.payout = new Error("429 Too Many Requests");
