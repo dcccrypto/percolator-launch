@@ -1,5 +1,8 @@
 # Percolator Playground — Contributor Guide
 
+> **Written for the older app on the `playground` branch.** What [devnet.percolator.trade](https://devnet.percolator.trade) runs
+> is the branch `longtail/ux-1226`: to run that, follow [README.md](./README.md). The steps, program ids and markets below do not describe it.
+
 Everything you need to run the **Percolator devnet playground** locally and ship a
 pull request. Written to be followed step by step — a human **or** an AI coding agent
 can execute the whole thing top to bottom.
