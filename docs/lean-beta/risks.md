@@ -63,5 +63,6 @@ When losses use up a market's insurance fund, the market closes and everyone is 
 - After a very deep fall (more than about 90 %) a market has little room left. Holders can still leave.
 - If a token falls by about 99.9 % after its market was launched (99 % for one that was very cheap then) while somebody has a position, the market's price stops moving. It does not come back, even if the token does. No new positions can open, and the way out is for the market to end.
 - The price servers see an order before it fills.
+- After the date in a creator's notice, the page still lets you add money to your account in that market. Nothing can be opened with it, and you can take it out again.
 - A token's picture comes from hosts we do not run. While many of them are away, another token can show its letter instead of its picture, for a long time where nothing caches pictures in front of the site.
 - Some closes that you did not ask for are missing in the history, or stand there without side and price, sometimes without size too: when an account lost more than it had, when a market ended, and one of the two when positions are closed against each other. Your position and your money are read from the chain and stay right.
