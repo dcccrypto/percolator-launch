@@ -55,7 +55,7 @@ function useFundHistory(funds: readonly Fund[] | undefined) {
   return { data: r.data, unknown: !base || (!r.data && !!r.error) };
 }
 
-const CENT = 10_000n, NO_FUND = "No insurance fund is found at the address in this link.", BEING_READ = "The fund in this link is being read. It opens here by itself.";
+const CENT = 10_000n, NO_FUND = "No insurance fund is found at the address in this link.", FUND_ENDED = "This market has ended: its insurance fund takes no new stake. A stake that you have in it is under Your stakes.", BEING_READ = "The fund in this link is being read. It opens here by itself.";
 /** a link to a fund that the list does not have is asked about at the usual pace this many times, then ten times slower: the market may never be listed, and each look reads all launch records */
 const LINK_LOOKS = 3;
 type Item = Parameters<typeof StatusBadge>[0]["it"];
@@ -101,14 +101,14 @@ export default function LeanStake() {
   // the list can be short of the fund in the link: a market made a moment ago, or a read that was refused. Its address is then read by itself, and nothing is said of it before that answer.
   // The box opens only once the list has the market: the list is what judges it (read.ts visibleItems), and a launch record alone says nothing of whose price it is
   const missing = !!linked && !!rows && !rows.some((r) => r.id === linked), at = missing ? keyOf(linked) : null;
-  const [looks, setLooks] = useState(0), direct = useSWR(ctx && at ? ["insurance-funds", "linked", linked] : null, async () => { const r = await readFunds(ctx!, [at!]); setLooks((n) => n + 1); return r; }, { refreshInterval: looks < LINK_LOOKS ? LEAN_SLOW_POLL_MS : 10 * LEAN_SLOW_POLL_MS, revalidateOnFocus: false }), alone = direct.data?.funds.some((f) => f.market.toBase58() === linked);
+  const [looks, setLooks] = useState(0), direct = useSWR(ctx && at ? ["insurance-funds", "linked", linked] : null, async () => { const r = await readFunds(ctx!, [at!]); setLooks((n) => n + 1); return r; }, { refreshInterval: looks < LINK_LOOKS ? LEAN_SLOW_POLL_MS : 10 * LEAN_SLOW_POLL_MS, revalidateOnFocus: false }), its = direct.data?.funds.find((f) => f.market.toBase58() === linked), alone = !!its;
   /** its market is on the list: then only the read of the funds is short of it, and it is asked again at once */
   const listed = missing && ids.includes(linked!), readAgain = read.mutate; useEffect(() => { if (alone && listed) void readAgain(); }, [alone, listed, readAgain]);
   /** nothing that was asked is missing from the answers, and they are about the list of now */
   const whole = !listPartial(items) && !!read.data && !read.data.unread && read.data.of === ids.join();
   const row = rows?.find((r) => r.id === open), chosen = row && { v: row.v, id: row.id, name: row.name, ended: row.ended, feeBps: row.it.margins?.tradeFeeBps }, aside = missing && !listed && whole ? m.at(linked) : undefined;
   const noFund = !missing ? null : !at ? NO_FUND : direct.data?.unread || (direct.error && !direct.data) ? "The fund in this link could not be read. Trying again." : !direct.data ? "Looking for the fund in this link…" : !alone ? (listed && !whole ? BEING_READ : NO_FUND)
-    : listed || !whole ? BEING_READ : aside ? `${aside.unlisted ? unlistedWhy(aside) : "This market is not open."} Its insurance fund does not open from a link. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
+    : !listed && its!.shut === "ending" ? FUND_ENDED: listed || !whole ? BEING_READ : aside ? `${aside.unlisted ? unlistedWhy(aside) : "This market is not open."} Its insurance fund does not open from a link. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
   const close = () => { setOpen(null); if (linked) { setLinked(null); const u = new URL(window.location.href); u.searchParams.delete("market"); window.history.replaceState(null, "", u.pathname + u.search); } };
   const [q, setQ] = useState(""), sought = q.trim().toLowerCase();
   const found = sought ? rows?.filter((r) => [r.name, r.id, r.mint ?? ""].some((x) => x.toLowerCase().includes(sought))) : undefined;

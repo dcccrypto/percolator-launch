@@ -193,7 +193,8 @@ describe("a stake in a market that was never opened", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       began(); h.stakes = [never({ ends: "end" })]; show(here); fireEvent.click(await screen.findByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await waitFor(() => expect(h.pressed).toEqual(["planStakeEnd"])); await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-      expect(screen.queryByTestId("buffer-end")).toBeNull(); await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(screen.queryByTestId("buffer-end")).toBeNull(); expect(screen.getByTestId("buffer-said").textContent).toBe("The market has ended."); await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(screen.queryByTestId("buffer-said")).toBeNull(); // the answer of the press is not read out beside a market that still stands
       expect(screen.getByTestId("buffer-end-undone").textContent).toBe("Your last press was sent, but the network still shows the market as it was. You can press again."); expect(screen.getByTestId("buffer-finish")).toBeTruthy();
       fireEvent.click(screen.getByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await waitFor(() => expect(h.pressed).toHaveLength(2)); await act(async () => { await vi.advanceTimersByTimeAsync(100); }); expect(screen.queryByTestId("buffer-end-undone")).toBeNull();
     } finally { vi.useRealTimers(); }

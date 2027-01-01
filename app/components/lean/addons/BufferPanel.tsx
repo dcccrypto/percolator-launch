@@ -140,6 +140,8 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
     catch (e) { settle?.(outcomeOf(e)); takes?.failed(outcomeOf(e) === "unknown"); if (e instanceof FeesStayFirst) setYeses(new Map(yeses).set(way, { at: Date.now(), ...e.yes, ...typed })); setSaid({ bad: true, text: t.error(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await Promise.all([look.mutate(), mutate(["stake-hold", id, me])]).catch(() => {}); setTimeout(() => { invalidateReads(); void look.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
+  /** the row still offers the end that was pressed and done; `seenAfter`: so says a read that is late enough to have seen it */
+  const pressedEnd = (s: HeldStake) => !!s.lock?.ends && done?.what === `${s.address.toBase58()}:${s.lock.ends}`, seenAfter = !!done && (look.data?.at ?? 0) >= done.at + SEEN_MS;
   const mineLabel = typeof title === "string" ? "Worth now" : "Your stake";
   return (
     <div data-testid={`buffer-${id}`} className={row ? "border-t border-line px-3 py-3" : title ? "mt-3 rounded-btn border border-line p-3" : `min-w-0 ${open ? "col-span-full" : "col-span-2 lg:col-span-1"}`}>
@@ -147,7 +149,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
         {typeof title === "string" ? <p className="font-medium">{title}</p> : title}
         <div className={title && !row ? "mt-2 flex flex-col gap-3" : "flex flex-col gap-3"}>
           {locked.map((s) => {
-            const at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), free = s.lock!.at === "free", again = !!s.lock!.ends && done?.what === `${k}:${s.lock!.ends}`, stale = again && (look.data?.at ?? 0) < done!.at + SEEN_MS, /** the press was done, and the network shows the market as before it */ undone = again && !stale, ends = stale ? undefined : s.lock!.ends, asking = open?.k === k && open.what === "end";
+            const at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), free = s.lock!.at === "free", again = pressedEnd(s), stale = again && !seenAfter, /** the press was done, and the network shows the market as before it */ undone = again && !stale, ends = stale ? undefined : s.lock!.ends, asking = open?.k === k && open.what === "end";
             const button = (name: string, text: string, plan: (alone: Alone) => Promise<OutPlan>, done: string, barred?: boolean) => <Button kind={name === "take" ? "act" : "plain"} data-testid={`buffer-${name}`} disabled={off || barred} busy={busy === `${name}${k}`} onClick={() => void press(name, `Insurance fund: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, s, plan, done)}>{text}</Button>;
             /** a market that never opened has no pool, whatever stands at the address of its settings */ const never = !!s.lock!.noPool || !!s.unopened, until = never ? { ...s.lock!, noPool: true as const } : s.lock!, /** nobody is in a market that never opened: its end settles it */ till = s.unopened && ends !== "settle" ? (ends === "end" && !barred ? "until you end the market, below" : "until the market has ended") : heldUntil(until);
             /** the create page has something to finish: this browser's note, or, once the market has a price, what the chain shows any browser */ const finishable = !!s.unopened?.priced || !!noteOf(ctx, launchStoreHere(), wallet, id);
@@ -213,7 +215,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
           })}
         </div>
       </div>
-      {said && <p data-testid="buffer-said" className={said.bad ? "mt-2 text-label text-short" : "sr-only"}>{said.text}</p>}
+      {said && !(!said.bad && seenAfter && locked.some(pressedEnd)) && <p data-testid="buffer-said" className={said.bad ? "mt-2 text-label text-short" : "sr-only"}>{said.text}</p>}
     </div>
   );
 };

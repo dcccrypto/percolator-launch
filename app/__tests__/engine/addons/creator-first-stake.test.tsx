@@ -85,6 +85,11 @@ describe("/stake", () => {
       await waitFor(() => expect(text("fund-box")).toContain("insurance fund")); await waitFor(() => expect(text("buffer-total")).toBe("$200.00")); expect(screen.queryByTestId("stake-no-fund")).toBeNull();
       fireEvent.keyDown(screen.getByTestId("fund-box"), { key: "Escape" }); await waitFor(() => expect(screen.queryByTestId("fund-box")).toBeNull()); expect(window.location.search).toBe("");
     });
+    it("of a market that has ended it says so, and not that the fund opens here later; on the list its box opens as ever", async () => {
+      const over = { ...fund(fresh), shut: "ending" }; alone(async () => ({ funds: [over], unread: 0 })); link(); wrap(<LeanStake />);
+      await waitFor(() => expect(text("stake-no-fund")).toBe("This market has ended: its insurance fund takes no new stake. A stake that you have in it is under Your stakes.")); expect(screen.queryByTestId("fund-box")).toBeNull(); cleanup();
+      h.items = [item(one), item(two), item(fresh)]; h.funds = [fund(one), fund(two, 1_000n), over]; link(); wrap(<LeanStake />); await waitFor(() => expect(text("fund-box")).toContain("insurance fund")); expect(screen.queryByTestId("stake-no-fund")).toBeNull();
+    });
     /** why a market is on no list, and what the page says of it */
     const OFF = [[{ unlisted: true }, "This market is not listed: its settings or its price feed could not be checked."], [{ unlisted: true, dear: true }, "This market is not listed: its terms can cost traders more than this app allows."],
       [{ unlisted: true, unlocked: true }, "This market is not listed: its creator's opening stake is not locked."], [{ trading: tradingStateOf({ cfg: { lpAuth: maker }, lpEquity: 0n } as never) }, "This market is not open."]] as const;
