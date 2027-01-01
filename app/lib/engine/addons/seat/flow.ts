@@ -92,8 +92,8 @@ async function oneOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /*
   /** the words for a refusal: a close that the limit stops is not told to try a smaller one */
   const saidOf = (why: string | undefined) => (w.reduceOnly && why !== undefined && AT_LIMIT.has(why) ? CLOSE_AT_LIMIT : whyText(why));
   d.check?.();
-  const sent = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(saidOf(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
-  const out = sent.kind === "refused" && w.reduceOnly && AT_LIMIT.has(sent.why) ? { ...sent, text: CLOSE_AT_LIMIT } : sent;
+  const out = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(saidOf(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
+  if (out.kind === "refused" && w.reduceOnly && AT_LIMIT.has(out.why)) out.text = CLOSE_AT_LIMIT;
   // refused for good (two will never sign it): the next one, a close too, goes at once, with the same number. Should one of the two be wrong, at most one of both orders fills
   const unsigned = out.kind === "refused" && out.why !== "number";
   if (out.kind !== "away" && !unsigned && o.lastSlot >= first) endsOf(d.lane).set(id, { seq: o.seq, last: o.lastSlot });
