@@ -428,13 +428,25 @@ describe("middleware — playground surfaces never reach the mainnet app", () =>
   });
 
   it.each([
-    ["percolator.trade", "/playground"],
     ["percolator.trade", "/api/playground/authorize"],
     ["localhost", "/playground"],
   ])("%s%s passes through", async (host, p) => {
     const res = await middleware(at(host, p));
     expect(res.status).not.toBe(404);
     expect(res.headers.get("location")).toBeNull();
+  });
+
+  // Devnet is open on its own address, so the public site no longer shows the gate page.
+  it.each(["/playground", "/playground/", "/playground?x=1"])("percolator.trade%s goes to the home page", async (p) => {
+    const res = await middleware(at("percolator.trade", p));
+    expect(res.status).toBe(302);
+    const to = new URL(res.headers.get("location")!);
+    expect([to.pathname, to.search]).toEqual(["/", ""]);
+  });
+
+  it("CONTROL: a path that only starts with the word is not sent home", async () => {
+    const res = await middleware(at("percolator.trade", "/playgrounds"));
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/waitlist");
   });
 
   it("CONTROL: the mainnet host's own pages are untouched", async () => {

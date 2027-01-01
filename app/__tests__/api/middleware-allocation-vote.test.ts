@@ -215,7 +215,7 @@ describe("middleware: existing waitlist and mainnet behavior unchanged", () => {
     expect(res.headers.get("x-robots-tag")).toBeNull();
   });
 
-  it.each(["/waitlist", "/pitch", "/playground", "/r/ABC"])(
+  it.each(["/waitlist", "/pitch", "/r/ABC"])(
     "percolator.trade%s still allowed, no noindex added",
     async (p) => {
       const res = await middleware(at("percolator.trade", p));
