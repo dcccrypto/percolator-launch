@@ -17,6 +17,8 @@ import { Button, Notice, moneyText } from "@/components/lean/kit";
 
 /** beside each button that closes what is left (planCloseHolders): said before the press */
 export const CLOSES_YOURS = `The button closes up to 7 open positions at a time, yours with them if you have one here. ${CLOSE_PRICE} The market's price can be behind the token's: a win can be smaller then, or a loss larger. ${CAN_TAKE_ALL} The program can leave some open: then press again.`;
+/** the creator's order: "Claim" pays out everybody's part of the fees, the insurance fund's too (launcher/earnings.ts, planClaim) */
+export const CLAIM_FIRST = "Do fees wait in this market? Press Claim on My markets first, so that the insurance fund has its part of them before these positions are closed.";
 type Close = ((cfgAddress: PublicKey) => Promise<void>) | undefined;
 
 export const ClosingNotice: FC<{ it: MarketItem; /** a wallet is connected: without one there is nobody to sign */ wallet: boolean; busy: boolean; onClose: Close }> = ({ it, wallet, busy, onClose }) => {
@@ -37,7 +39,7 @@ export const Holders: FC<{ ctx: AddonsContext; cfgAddress: PublicKey; ended: boo
     <div data-testid={`lpw-holders-${id}`} data-count={list.length} className="flex flex-col items-start gap-2">
       <p>{list.length ? `${list.length} open position${list.length === 1 ? "" : "s"}${whole ? "" : " found so far"}:` : whole ? "Nobody has a position now." : "Not everybody's position could be read. This page looks again."}</p>
       {list.length ? <ul className="w-full text-label text-soft">{list.slice(0, SHOWN).map((h) => <li key={h.portfolio.toBase58()} className="flex justify-between gap-2"><span className="fig" title={h.wallet.toBase58()}>{h.wallet.toBase58().slice(0, 4)}…{h.wallet.toBase58().slice(-4)}</span><span>{h.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(h.notional)}</span></span></li>)}{more > 0 ? <li>and {more} more</li> : null}</ul> : null}
-      {list.some((h) => !h.dust) && ended && onClose ? <><Button data-testid={`lpw-close-left-${id}`} disabled={busy} onClick={() => void onClose(cfgAddress)}>Close open positions</Button><p className="text-label text-soft">{CLOSES_YOURS} What is left of the money behind each stays the trader&apos;s.</p></> : null}
+      {list.some((h) => !h.dust) && ended && onClose ? <><p>{CLAIM_FIRST}</p><Button data-testid={`lpw-close-left-${id}`} disabled={busy} onClick={() => void onClose(cfgAddress)}>Close open positions</Button><p className="text-label text-soft">{CLOSES_YOURS} What is left of the money behind each stays the trader&apos;s.</p></> : null}
     </div>
   );
 };
