@@ -3,6 +3,7 @@
  * store only: the library asks for them itself and finds them there (their names carry a hash and may be kept for good). One that fails here is simply asked for again by the library.
  */
 import { chartQueryParam } from "@/lib/chart-engine";
+import { whenLeaving } from "@/lib/chart-first";
 import { selectChartEngine, tvLibraryVersion } from "./config";
 
 /** the files' addresses, from the library this build carries (next.config.ts); none in a build without it */
@@ -14,7 +15,9 @@ export function fetchLibraryAhead(): void {
   if (selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }) !== "tv") return;
   asked = true;
   // one after the other, the largest first, and behind everything the page itself asks for
-  void (async () => { for (const f of libraryFiles()) try { await (await fetch(f, { priority: "low" } as RequestInit)).blob(); } catch { return; } })();
+  const stop = new AbortController();
+  whenLeaving(() => stop.abort());
+  void (async () => { for (const f of libraryFiles()) try { await (await fetch(f, { priority: "low", signal: stop.signal } as RequestInit)).blob(); } catch { return; } })();
 }
 /** a visit that opens on a market: the code of this page has just arrived. Not where it was only fetched ahead from another page */
 if (typeof window !== "undefined" && /^\/trade(\/|$)/.test(window.location.pathname)) fetchLibraryAhead();

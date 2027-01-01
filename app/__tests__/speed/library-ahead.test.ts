@@ -34,6 +34,16 @@ describe("the chart library's files", () => {
     m.fetchLibraryAhead();
     await vi.waitFor(() => expect(asked).toEqual([A, B]));
   });
+  it("stop when the visitor goes to another page", async () => {
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", vi.fn((u: string, o?: RequestInit) => { asked.push(u); signal = o?.signal ?? undefined; return new Promise(() => {}); }));
+    await arrive("/trade/abc");
+    const { pressed } = await import("@/lib/chart-first");
+    pressed("/trade/def");
+    expect(signal?.aborted).toBe(false);
+    pressed("/stake");
+    expect(signal?.aborted).toBe(true);
+  });
   it("one that fails is left to the library, without an error of ours", async () => {
     answer = async () => { throw new TypeError("offline"); };
     await arrive("/trade/abc");

@@ -141,8 +141,8 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
     if (engine === "tv") { void tvPanel().catch(() => {}); void loadTradingView().catch(() => {}); prefetchHistory(market); fetchLibraryAhead(); }
     else { void plainChart().catch(() => {}); prefetchHistory(market, "15"); }
   }, [engine, market]);
-  // a page that is left has no chart to wait for
-  useEffect(() => chartStands, []);
+  // no chart to wait for any more; where another page comes, that page says when it is there (pages.tsx), for its own code goes first
+  useEffect(() => () => { if (/^\/trade(\/|$)/.test(window.location.pathname)) chartStands(); }, []);
   const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setEngine("lwc"); }, []);
 
   // the trader's own fills in this market, as signs on the bars. The same read as the table under the chart

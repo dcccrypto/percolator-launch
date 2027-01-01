@@ -1,5 +1,5 @@
 /** The links of the frame: fetched ahead as before, on a visit that opens on the trade page only once the chart stands. */
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,5 +31,26 @@ describe("a link of the frame", () => {
     const first = await open("/trade/abc");
     await act(async () => { await vi.advanceTimersByTimeAsync(first.LIMIT_MS); });
     expect(seen.at(-1)).toBeNull();
+  });
+  it("a press asks for that page's code at once, also before the chart stands, and the chart's library makes room", async () => {
+    const first = await open("/trade/abc"), load = vi.fn(async () => {}), other = vi.fn(async () => {}), stop = vi.fn();
+    first.codeOf("markets", load); first.codeOf("stake", other); first.whenLeaving(stop);
+    fireEvent.click(screen.getByText("Markets"));
+    expect([load, other, stop].map((f) => f.mock.calls.length)).toEqual([1, 0, 1]);
+  });
+  it.each([["in another tab", { ctrlKey: true }], ["in another tab, on a Mac", { metaKey: true }], ["in another window", { shiftKey: true }]])("a press that opens it %s leaves this page as it is", async (_n, how) => {
+    const first = await open("/trade/abc"), load = vi.fn(async () => {}), stop = vi.fn();
+    first.codeOf("markets", load); first.whenLeaving(stop);
+    fireEvent.click(screen.getByText("Markets"), how);
+    expect(load.mock.calls.length + stop.mock.calls.length).toBe(0);
+  });
+  it("another market or the trade page itself: the library goes on; a failed piece is no error here", async () => {
+    const first = await open("/trade/abc"), stop = vi.fn();
+    first.whenLeaving(stop); first.codeOf("stake", async () => { throw new Error("gone"); });
+    first.pressed("/trade"); first.pressed("/trade/def?side=long");
+    expect(stop).not.toHaveBeenCalled();
+    first.pressed("/stake?fund=1");
+    await act(async () => {});
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

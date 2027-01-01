@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { log, code } = vi.hoisted(() => { const log: string[] = []; return { log, code: (name: string) => () => { log.push(name); return { default: () => null }; } }; });
 vi.mock("@/lib/engine/config", () => ({ isLeanEngine: () => true }));
 vi.mock("@/components/lean/app/pages/LeanTrade", () => ({ default: function Trade() { useEffect(() => { log.push("own data asked"); }, []); return <p>first page</p>; } }));
+vi.mock("@/components/lean/app/pages/LeanLeaderboard", () => { log.push("leaderboard"); return { default: () => <p>second page</p> }; });
 vi.mock("@/components/lean/app/pages/LeanMarkets", code("markets"));
 vi.mock("@/components/lean/app/pages/LeanCreate", code("create"));
 vi.mock("@/components/lean/app/pages/LeanStake", code("stake"));
@@ -24,4 +25,19 @@ it("comes once the chart stands, and not before", async () => {
   chartStands();
   await later(3_000);
   expect(log).toEqual(["own data asked", "markets", "create", "stake", "portfolio"]);
+});
+
+it("left before the chart stands: the others wait for the page that was pressed", async () => {
+  vi.resetModules(); log.length = 0;
+  const pages = await import("@/components/lean/app/pages"), first = await import("@/lib/chart-first");
+  const { rerender } = render(<pages.LeanTrade />);
+  await screen.findByText("first page");
+  await later(4_000);
+  first.pressed("/leaderboard");
+  await later(2_000);
+  expect(log).toEqual(["own data asked", "leaderboard"]);
+  expect(first.mayFetchAhead()).toBe(false);
+  rerender(<pages.LeanLeaderboard />);
+  await screen.findByText("second page");
+  expect(first.mayFetchAhead()).toBe(true);
 });

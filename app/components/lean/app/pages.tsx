@@ -7,7 +7,7 @@
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
-import { whenChartStands } from "@/lib/chart-first";
+import { chartStands, codeOf, whenChartStands } from "@/lib/chart-first";
 import { prefetchOnIdle } from "@/lib/prefetch-on-idle";
 import { PageLoading } from "./PageLoading";
 import { TradeFramePage } from "./trade/TradeFrame";
@@ -29,9 +29,9 @@ function fetchNextPages() {
   setTimeout(() => whenChartStands(() => prefetchOnIdle([async () => { for (const load of nextPages) await load().catch(() => {}); }])), 3_000); // a failed one is asked again by the page itself
 }
 /** the same page, which says when it is on the screen (its own effects, the ones that ask for data, run before this one) */
-const first = <P extends object>(load: Load<P>): Load<P> => () => load().then(({ default: Page }) => ({
+const first = <P extends object>(load: Load<P>, at = ""): Load<P> => () => load().then(({ default: Page }) => ({
   default: function Shown(props: P) {
-    useEffect(fetchNextPages, []);
+    useEffect(() => { if (at !== "trade") chartStands(); fetchNextPages(); }, []); // the trade page was left: nobody waits for its chart
     return <Page {...(props as P & React.JSX.IntrinsicAttributes)} />;
   },
 }));
@@ -39,7 +39,8 @@ const first = <P extends object>(load: Load<P>): Load<P> => () => load().then(({
 /** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
 const page = <P extends object>(at: string, load: Load<P>, loading: () => React.ReactElement = skeleton) => {
   if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed early fetch is asked again by the page itself
-  return dynamic(first(load), { ssr: false, loading });
+  codeOf(at, load);
+  return dynamic(first(load, at), { ssr: false, loading });
 };
 
 const homeMarkets = () => import("./pages/LeanHomeMarkets");
