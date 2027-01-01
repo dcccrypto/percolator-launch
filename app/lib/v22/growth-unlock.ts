@@ -16,6 +16,7 @@ import { V22_COPY } from "./copy";
 import { TEST_USDC, amountLabel, type TierCollateral } from "./tier-config";
 import { growthCeilingView as r2GrowthCeilingView } from "./sdk/records/growth-v19-r2";
 import {
+  GROWTH_RATCHET_EPOCH_SLOTS,
   DEPTH_EVER,
   DEPTH_PREV_REAL,
   freshDepthE6,
@@ -24,6 +25,7 @@ import {
   stressLevel,
   type NextUnlock,
 } from "./sdk/records/growth-v19";
+import { slotMs } from "@/lib/engine/slot-time";
 
 export type { NextUnlock };
 export type DepthTier = 0 | 1 | 2 | 3;
@@ -76,17 +78,29 @@ export function growthUnlockView(i: GrowthUnlockInput): GrowthUnlockView {
   if (i.view.hlockActive) return { ...base, unlock: null };
   // The pool is deep enough for the next tier but the usable reading may rise only 2x per hour: one line, and when the +1x climb is
   // also pending, the LATER of the two waits (the next tier's leverage needs both to be done).
-  const tierNext = cv.nextTierUnlock;
+  const tierNext = inClockTime(cv.nextTierUnlock);
+  const climb = inClockTime(cv.nextUnlock);
   if (tierNext.depthRateLimited && tierNext.depthEtaMinutes !== undefined && tierNext.leverageX100 !== undefined && !tierNext.needsOnChainDepth) {
     let minutes = tierNext.depthEtaMinutes;
-    const climb = cv.nextUnlock;
     if (climb.kind === "ratchet" && climb.leverageX100 !== undefined && climb.etaMinutes !== undefined) {
       const stepsAfterFirst = Math.max(0, Math.ceil((tierNext.leverageX100 - climb.leverageX100) / 100));
-      minutes = Math.max(minutes, climb.etaMinutes + stepsAfterFirst * 60);
+      minutes = Math.max(minutes, climb.etaMinutes + stepsAfterFirst * minutesOf(GROWTH_RATCHET_EPOCH_SLOTS));
     }
     return { ...base, unlock: { ...tierNext, depthEtaMinutes: minutes } };
   }
-  return { ...base, unlock: cv.nextUnlock.kind === "none" ? null : cv.nextUnlock };
+  return { ...base, unlock: climb.kind === "none" ? null : climb };
+}
+
+/** Whole minutes, rounded up, that `slots` take at this network's slot time. */
+const minutesOf = (slots: bigint): number => Math.ceil((Number(slots) * slotMs()) / 60_000);
+
+/** The records count their minutes at 400 ms a slot; the same waits at this network's slot time. */
+function inClockTime(u: NextUnlock): NextUnlock {
+  return {
+    ...u,
+    ...(u.etaSlots === undefined ? {} : { etaMinutes: minutesOf(u.etaSlots) }),
+    ...(u.depthEtaSlots === undefined ? {} : { depthEtaMinutes: minutesOf(u.depthEtaSlots) }),
+  };
 }
 
 // -- copy -------------------------------------------------------------------------------------------------------

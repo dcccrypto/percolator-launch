@@ -29,12 +29,12 @@ import { useLpShareToken } from '@/hooks/useLpShareToken';
 import { BondCard } from '@/components/earn/BondCard';
 import { RescueAction } from '@/components/earn/RescueAction';
 import type { EarnV22Context } from '@/lib/v22/earn-context';
+import { slotsToSecs } from "@/lib/engine/slot-time";
 
-/** Devnet slot time, for rendering the redemption cooldown as an approximate duration. */
-const SLOT_SECONDS = 0.4;
+/** The redemption cooldown as an approximate duration. */
 function slotsToLabel(slots: bigint): string {
   if (slots <= 0n) return 'None';
-  const s = Math.round(Number(slots) * SLOT_SECONDS);
+  const s = slotsToSecs(slots);
   return s < 60 ? `~${s}s` : `~${Math.round(s / 60)}m`;
 }
 

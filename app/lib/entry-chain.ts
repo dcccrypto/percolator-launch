@@ -43,6 +43,7 @@ import { execFillFromLogs, quotedSpreadBpsFloor, type ExecFill } from "@/lib/v22
 import { busyFeeAfterTrade, entryAfterTrade } from "@/lib/entry-price";
 import { fundingBaseFromTx } from "@/lib/funding-memo";
 import { applyFill, type Book } from "@/lib/trade-book";
+import { MAX_TX_VERSION } from "@/lib/tx-version";
 
 /** REDUCE reasons whose `signed_reduced_q` is in ADL-effective position units (the same unit as the fills' executed_q). */
 const EFFECTIVE_UNIT_REDUCE = new Set([2, 3, 6, 7, 8]);
@@ -332,7 +333,7 @@ export function txNamesProgram(tx: { transaction?: { message?: unknown }; meta?:
 }
 
 async function fetchTxs(connection: Conn, sigs: string[], conc: number): Promise<(TxResp | null)[]> {
-  const cfg = { commitment: "confirmed" as const, maxSupportedTransactionVersion: 0 };
+  const cfg = { commitment: "confirmed" as const, maxSupportedTransactionVersion: MAX_TX_VERSION };
   if (typeof connection.getTransactions === "function") {
     const out: (TxResp | null)[] = [];
     for (let i = 0; i < sigs.length; i += conc) out.push(...((await connection.getTransactions(sigs.slice(i, i + conc), cfg)) as (TxResp | null)[]));

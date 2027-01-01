@@ -14,9 +14,7 @@ import {
   type BondTrancheV20,
   type BondWithdrawQuote,
 } from "./sdk";
-
-/** Slot time on devnet, for rendering waits. */
-export const SLOT_SECONDS = 0.4;
+import { slotsToSecs } from "@/lib/engine/slot-time";
 
 export interface BondReadings {
   /** Vault value at the worse price (`vaultValue` of the Earn tranche view); null while unknown / stale. */
@@ -81,7 +79,7 @@ export function bondCardState(i: {
 
 /** Wait rendered calmly: "about 4 minutes". */
 export function slotsToWait(slots: bigint): string {
-  const s = Math.max(0, Math.round(Number(slots) * SLOT_SECONDS));
+  const s = Math.max(0, slotsToSecs(slots));
   if (s < 90) return "in under a minute";
   if (s < 5400) return `in about ${Math.round(s / 60)} minutes`;
   return `in about ${Math.round(s / 3600)} hours`;

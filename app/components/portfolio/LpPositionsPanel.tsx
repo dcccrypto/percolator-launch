@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type LpPosition } from "@/hooks/useLpPositions";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
+import { slotMs } from "@/lib/engine/slot-time";
 
 // ═══════════════════════════════════════════════════════════════
 // Helpers
@@ -58,7 +59,7 @@ function getDisplaySymbol(pos: { symbol: string; name: string }): string {
 }
 
 function slotsToTime(slots: number): string {
-  const seconds = Math.round(slots * 0.4);
+  const seconds = Math.round((slots * slotMs()) / 1000);
   if (seconds < 60) return `~${seconds}s`;
   const mins = Math.round(seconds / 60);
   if (mins < 60) return `~${mins} min`;

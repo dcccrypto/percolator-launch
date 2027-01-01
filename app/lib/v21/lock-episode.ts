@@ -13,9 +13,8 @@
 import { isAdlReduceOnly } from "@/lib/limits/adl-reduce-only";
 import { adlEpisodeSlotsRemaining, adlWindDownDustNotionalAtoms, type AdlEpisode } from "./sdk";
 import { decodeAdlEpisode } from "../v22/records";
+import { slotMs } from "@/lib/engine/slot-time";
 
-/** Solana's target slot time. Only used to say "about N minutes". */
-export const SLOT_MS = 400;
 const POS_SCALE = 1_000_000n;
 
 export interface CloseOnlyInput {
@@ -76,7 +75,7 @@ export function deriveCloseOnlyState(i: CloseOnlyInput): CloseOnlyState {
 
 /** "about 42 min", "about 1 h 05 min", "under a minute". Rounds up so a countdown never says 0 early. */
 export function slotsToDuration(slots: bigint): string {
-  const totalSecs = Number((slots * BigInt(SLOT_MS) + 999n) / 1000n);
+  const totalSecs = Number((slots * BigInt(slotMs()) + 999n) / 1000n);
   if (totalSecs < 60) return "under a minute";
   const mins = Math.ceil(totalSecs / 60);
   if (mins < 60) return `about ${mins} min`;
