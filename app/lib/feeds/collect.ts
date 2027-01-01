@@ -456,12 +456,14 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
   // the chain's clock only where there is a pool whose start it could be held against
   const accounts = await mainnetAccounts([...(rows.some((r) => r.pairs.length) ? [CLOCK_KEY] : []), ...rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)])], f, (a) => a);
   const beside = rows.flatMap((r) => r.pairs.flatMap((p) => oracleOf(p.pool, accounts.get(p.pool) ?? null) ?? []));
-  const oracles = beside.length ? await mainnetAccounts(beside, f, (a) => a) : new Map<string, Account | null>();
+  // a failed read is "cannot check now" of the tokens that need it, never of the whole list
+  let unread: UpstreamError | undefined;
+  const oracles = beside.length ? await mainnetAccounts(beside, f, (a) => a).catch((e) => { if (!partial || !(e instanceof UpstreamError)) throw e; unread = e; return new Map<string, Account | null>(); }) : new Map<string, Account | null>();
   const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {
     const account = accounts.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
     if (!dex) return [];
     const oracle = oracleOf(c.pool, account), begun = swapsBegun(c.pool, account!, accounts.get(CLOCK_KEY), oracle ? oracles.get(oracle) : undefined);
-    if (begun === null) { const e = new UpstreamError("mainnet RPC: a pool's start that cannot be read"); if (!partial) throw e; unchecked.add(mint); }
+    if (begun === null) { const e = new UpstreamError("mainnet RPC: a pool's start that cannot be read"); if (!partial) throw e; unchecked.add(mint); if (unread?.busy) busy.add(mint); }
     return begun ? [{ c, dex, account: account!, sideUsd: usdSide({ account: account!, c }), fee: poolFee(dex, account!.data) }] : [];
   }));
   // a failed tick read is "cannot check now": never a refusal, and never a pass on what lies at the price alone
