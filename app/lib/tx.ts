@@ -660,27 +660,35 @@ export function estimateFees(
 }
 
 /**
- * The payer's SOL as the node states it, asked in this one place: only a warning before sending rests on it, so it is waited for ANSWER_MS and no longer.
+ * The payer's SOL as the node states it, asked in this one place: only a warning before sending rests on it. Asked now, looked at when the caller calls what comes back:
+ * an answer that is in by then counts, and one that is not is waited for until ANSWER_MS after the question and no longer.
  * `since`: from a state that is no older than this slot. It is also another question than the one without it: the app's RPC proxy repeats the answer to the same question for a second.
  */
-const askPayerBalance = async (connection: Connection, payer: PublicKey, since?: number): Promise<number> =>
-  within(connection.getBalance(payer, since === undefined ? undefined : { commitment: "confirmed", minContextSlot: since }), ANSWER_MS);
+function askPayerBalance(connection: Connection, payer: PublicKey, since?: number): () => Promise<number> {
+  const said = (async () => connection.getBalance(payer, since === undefined ? undefined : { commitment: "confirmed", minContextSlot: since }))();
+  const inTime = within(said, ANSWER_MS);
+  inTime.catch(() => {});
+  return () => Promise.race([said, inTime]); // the order matters: of two that are settled already, the first wins
+}
 
 /** how long a node that has not reached the slot yet is given before it is asked the second and last time */
 const NEXT_SLOT_MS = 400;
-const askPayerBalanceSince = (connection: Connection, payer: PublicKey, since: number): Promise<number> =>
-  askPayerBalance(connection, payer, since).catch(async (e: unknown) => {
+/** the second question, the retry included, has one ANSWER_MS */
+const askPayerBalanceSince = (connection: Connection, payer: PublicKey, since: number): Promise<number> => {
+  const ask = () => askPayerBalance(connection, payer, since)();
+  return within(ask().catch(async (e: unknown) => {
     if (!/minimum context slot/i.test(String(e))) throw e;
     await new Promise((r) => setTimeout(r, NEXT_SLOT_MS));
-    return askPayerBalance(connection, payer, since);
-  });
+    return ask();
+  }), ANSWER_MS);
+};
 
 /** what a test run says when the payer is short of SOL: for the fee, for a transfer or for the rent of a new account */
 const SHORT_OF_SOL = /insufficient lamports|AccountNotFound|InsufficientFundsFor(?:Fee|Rent)/;
 
 /** a balance that was asked for beside the test run, and what holds for asking once more */
 type EarlyBalance = {
-  asked: Promise<number>;
+  asked: () => Promise<number>;
   /** the slot of the test run: a second answer is no older than that (0 where the node named none) */
   since: number;
   /** ask once more also when the first question got no answer */
@@ -713,9 +721,9 @@ async function checkSufficientBalance(
       (accountCreationLamports > 0 ? MIN_SOL_BALANCE_LAMPORTS : 0);
 
     let balance: number;
-    if (!early) balance = await askPayerBalance(connection, payer);
+    if (!early) balance = await askPayerBalance(connection, payer)();
     else {
-      const first = await early.asked.catch((e: unknown) => { if (!early.retryUnread) throw e; return undefined; });
+      const first = await early.asked().catch((e: unknown) => { if (!early.retryUnread) throw e; return undefined; });
       balance = first !== undefined && !(first < requiredWithBuffer)
         ? first
         : await askPayerBalanceSince(connection, payer, early.since).catch((e: unknown) => { if (first === undefined) throw e; return first; });
@@ -1155,7 +1163,6 @@ async function sendTxRun({
       const feeAhead = attempt === 0 && computeUnitsFromSim ? getPriorityFee(connection) : null;
       // The balance likewise: what it is compared with needs the simulation's units, reading it does not. Its failure is looked at where it is used
       let balanceAhead = attempt === 0 && computeUnitsFromSim ? askPayerBalance(connection, feePayer) : undefined;
-      balanceAhead?.catch(() => {});
       let testedAt = 0;
       let gateGreen = false;
       if (computeUnitsFromSim) {
@@ -1167,13 +1174,15 @@ async function sendTxRun({
           const rentLamports = getAccountCreationLamports(instructions);
           if (rentLamports > 0) {
             const fees = estimateFees(signedComputeUnitLimit(g.consumed, computeUnitsFromSim), PRIORITY_FEE_FALLBACK, 1 + signers.length);
-            const seen = await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports, balanceAhead && { asked: balanceAhead, since: g.slot ?? 0, retryUnread: true });
+            const noSol = SHORT_OF_SOL.test(`${safeStringify(g.err)} ${g.logs.join(" ")}`);
+            const seen = await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports, balanceAhead && { asked: balanceAhead, since: g.slot ?? 0, retryUnread: noSol });
             if (seen !== undefined) {
-              balanceAhead = Promise.resolve(seen);
-              // Enough SOL, and the test run was refused for the lack of it: it arrived while that run was out. One more run; where the node gives that one no answer, the first stands
-              if (SHORT_OF_SOL.test(`${safeStringify(g.err)} ${g.logs.join(" ")}`)) {
-                const again = await simulateForGate(connection, feePayer, healedInstructions);
-                if (!again.rpcFailed) g = again;
+              balanceAhead = () => Promise.resolve(seen);
+              // Enough SOL, and the test run was refused for the lack of it: it arrived while that run was out. One more run; where the node gives that one no answer
+              // (an error, or none within ANSWER_MS), the first stands
+              if (noSol) {
+                const again = await within(simulateForGate(connection, feePayer, healedInstructions), ANSWER_MS).catch(() => null);
+                if (again && !again.rpcFailed) g = again;
               }
             }
           }
