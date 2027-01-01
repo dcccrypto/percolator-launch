@@ -127,7 +127,7 @@ type StakeRead = Awaited<ReturnType<typeof readStake>>;
 export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; silent?: true };
 /** how a way out is built: false = with the payout in front; "brief" = the same, waited for briefly; true = without it, somebody else has just sent it; "refused" = without it, it did not go through */
 export type Alone = boolean | "refused" | "brief";
-/** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that. `BRIEF_MS`: each of the two, where a press before ran out of time and the person said yes */
+/** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that. `BRIEF_MS`: the payout, where a press before ran out of time and the person said yes. The part keeps its time: a payout may still go in front, and the amount is worked out with the part */
 const PART_MS = 8_000, PAYOUT_MS = 12_000, BRIEF_MS = 3_000;
 /**
  * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. The way out does not hang on
@@ -142,7 +142,7 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
     return within(p.finally(() => { answered = true; }), ms).catch((e: unknown) => { if (!answered || (e instanceof Error && e.message === FEE_ACCOUNT_SILENT)) silent = true; throw e; });
   };
   const brief = alone === "brief";
-  const w = await waited(waits(true), brief ? BRIEF_MS : PART_MS).catch(() => waits(false));
+  const w = await waited(waits(true), PART_MS).catch(() => waits(false));
   let left = alone === "refused";
   const pay = alone === true || alone === "refused" || !w?.fees ? null : await waited(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), brief ? BRIEF_MS : PAYOUT_MS).catch(() => { left = true; return null; });
   const stays = !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
