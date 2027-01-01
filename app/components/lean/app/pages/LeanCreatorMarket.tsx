@@ -79,14 +79,14 @@ export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: r
       {typeof net === "bigint" && unpaid >= 10_000n ? <p data-testid="creator-result-unpaid" className="mt-2 text-soft">Counted in it and not paid yet: <span className="fig">{moneyText(unpaid)}</span>.</p> : null}
       <Facts className="mt-3">
         <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
-        {"spread" in p ? <Fact label="Spread and size cost, into the vault" testid="creator-paid-in" help="What traders paid so far when they opened a position. It is in the vault already, and in the vault result.">{money(p.spread)}</Fact> : null}
         <Fact label="Vault result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the vault and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses, the spread and the vault's part of the trading fees did to it. That part counts from the day it is paid in.">{signed(result)}</Fact>
+        {"spread" in p ? <Fact label="Spread and size cost, counted in it" testid="creator-paid-in" help="What traders paid so far when they opened a position. It is in the vault already, and in the vault result.">{money(p.spread)}</Fact> : null}
+        {waits !== null && waits >= 10_000n ? <Fact label="Fees on their way to the vault" testid="creator-result-waits" help="The vault's part of the trading fees that is not paid in yet. It goes in with the next payout.">{money(waits)}</Fact> : null}
       </Facts>
       <Facts className="mt-3 border-t border-line pt-3">
         <Fact label="You put in" testid="creator-result-put">{money(io === undefined ? undefined : io?.put ?? null)}</Fact>
         <Fact label="Taken out" testid="creator-result-taken">{money(io === undefined ? undefined : io?.taken ?? null)}</Fact>
         {due !== null && (due >= 10_000n || due <= -10_000n) ? <Fact label="Not paid in yet" testid="creator-result-due" help="What open positions owe the vault at this price. It is yours in the result and is paid in as they close or settle.">{signed(due)}</Fact> : null}
-        {waits !== null && waits >= 10_000n ? <Fact label="Fees on their way to the vault" testid="creator-result-waits" help="The vault's part of the trading fees that is not paid in yet. It goes in with the next payout.">{money(waits)}</Fact> : null}
       </Facts>
     </Card>
   );
