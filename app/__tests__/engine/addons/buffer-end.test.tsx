@@ -6,22 +6,23 @@ import { SWRConfig, mutate as forget } from "swr";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, refused: null as Error | null }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown }));
 vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0], read: { account: () => null } }), poolWithdrawIxs: async () => [], poolRequestIxs: async () => [], poolCloseIxs: async () => [], poolDepositIxs: async () => [],
   poolCancelIxs: async () => [new (await import("@solana/web3.js")).TransactionInstruction({ programId: (await import("@solana/web3.js")).SystemProgram.programId, keys: [], data: Buffer.from([5]) })] }));
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => wallet }));
 vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async () => h.waiting, planPayoutFirst: async (_c: unknown, _a: unknown, stays?: () => void) => { if (h.payout === "none") { stays?.(); return null; } return h.payout; } }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
+vi.mock("@/lib/engine/addons/views/opening-stake", async (orig) => ({ ...(await orig<object>()), readHold: async () => null }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
-vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map(nameOf)); if (h.refused) throw h.refused; return { signature: "s" }; } }));
+vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map(nameOf)); return { signature: "s" }; } }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
-import { askProblem, planBufferAgain, planBufferAsk, planBufferClose, planBufferTake, planLockedTake, sendBufferOut, sharesFor, stakeNow, ENDED_MEANWHILE, LockLeaves, NOTHING_LEFT_OUT } from "@/lib/engine/addons/buffer";
+import { askProblem, planBufferAgain, planBufferAsk, planBufferClose, planBufferTake, planLockedTake, sharesFor, stakeNow, END_MAY_COME, EndMayCome, LockLeaves, NOTHING_LEFT_OUT } from "@/lib/engine/addons/buffer";
 import { FEES_FIRST, leaveIx } from "@/lib/engine/addons/launcher/at-end";
 import { asTheyPayNow } from "@/lib/engine/addons/stake-now";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), launcher = key(), insurance = key(), core = key(), lockProgram = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: { launcher: { program: launcher, cfg: key() } }, lean: { deployment: { programs: { percolator: core, insuranceModule: insurance }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
-const nameOf = (ix: TransactionInstruction): string => (ix.programId.equals(payer) ? "payout" : ix.programId.equals(launcher) ? `leave ${ix.data.readBigUInt64LE(1)} ${ix.data.readBigUInt64LE(9)}` : ix.programId.equals(insurance) ? `pool ${ix.data[0]}` : ix.programId.equals(core) ? `core ${ix.data[0]} ${ix.data.readBigUInt64LE(1)}` : ix.programId.equals(lockProgram) ? "lock" : ix.data[0] === 5 ? "cancel" : "token account");
+const nameOf = (ix: TransactionInstruction): string => (ix.programId.equals(payer) ? "payout" : ix.programId.equals(launcher) ? `leave ${ix.data.readBigUInt64LE(1)} ${ix.data.readBigUInt64LE(9)}` : ix.programId.equals(insurance) ? `pool ${ix.data[0]}`  : ix.programId.equals(lockProgram) ? "lock" : ix.data[0] === 5 ? "cancel" : "token account");
 const front = () => ({ label: "claim your fees", signers: [], instructions: [new TransactionInstruction({ programId: payer, keys: [], data: Buffer.from([2]) })] });
 const atEnd = (kept: bigint, unsplit = 0n) => ({ record: key(), cfg: key(), kept: kept * U, unsplit });
 /** `cash` dollars behind 100 shares, all the wallet's; `kept`: dollars of fees that are held for the stakers */
@@ -34,10 +35,9 @@ const ended = (kept: bigint, fees = 0n) => ({ resolved: false, settled: true, fe
 const at = { receipt: key(), owner: wallet };
 /** a running market that will keep the stakers' part once it has ended */
 const willKeep = { resolved: false, settled: false, fees: 0n, toBuffer: 0n, atMost: 0n, keeps: true };
-/** Core op 8: one base unit for the market's insurance, which a resolved market takes from nobody */
-const GUARD = "core 8 1";
+
 const show = () => render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
-beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; h.refused = null; }); afterEach(cleanup);
+beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; }); afterEach(cleanup);
 
 it("the take is Launcher Leave, behind the payout of the fees that wait: the buffer's part at the request's limit, and the part of the kept fees with it", async () => {
   h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = ended(50n, 5n); h.payout = front();
@@ -50,17 +50,13 @@ it("in an ended market that keeps, the take is Leave also while nothing is kept:
 });
 it("in a market that does not keep the take is the pool's own and nothing more", async () => {
   h.stakes = [stake({ cash: 103n, unlock: 900n })];
-  const p = await planBufferTake(ctx, at);
-  expect(p.instructions.map(nameOf)).not.toContain(GUARD);
-  expect(p.guarded).toBeUndefined();
+  await expect(planBufferTake(ctx, at)).resolves.toBeDefined();
 });
-it("before the end of a market that will keep, the take by the pool goes with the guard behind it: signed before the end, it cannot land after it", async () => {
+it("before the end of a market that will keep, nothing is signed until the page has said that fees on their way stay behind when the market ends first", async () => {
   h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = willKeep;
-  const p = await planBufferTake(ctx, at);
-  expect(p.instructions.map(nameOf)).toEqual(["token account", GUARD, expect.stringContaining("pool ")]);
-  expect(p.guarded).toBe(true);
-  h.refused = new Error("failed: custom program error: 0x65");
-  await expect(sendBufferOut({ ctx, wallet: {} } as never, "l", () => planBufferTake(ctx, at))).rejects.toThrow(ENDED_MEANWHILE);
+  await expect(planBufferTake(ctx, at)).rejects.toThrow(EndMayCome);
+  await expect(planBufferTake(ctx, at)).rejects.toThrow(END_MAY_COME);
+  expect((await planBufferTake(ctx, { ...at, told: true })).instructions.map(nameOf)).toEqual(["token account", expect.stringContaining("pool ")]);
 });
 it("a used-up stake of an ended market leaves through Leave also while nothing is kept", async () => {
   h.stakes = [stake({ cash: 0n })]; h.waiting = ended(0n);
@@ -73,7 +69,19 @@ it("the take of a lock says what it leaves behind before anything is signed, and
   await expect(planLockedTake(locked, { ...at, said: 1n * U })).rejects.toThrow("cannot take its part, $8.00");
   expect((await planLockedTake(locked, { ...at, said: 8n * U })).instructions.map(nameOf)).toEqual(["token account", "lock"]);
   h.waiting = willKeep;
-  expect((await planLockedTake(locked, at)).instructions.map(nameOf)).toEqual(["token account", "lock", GUARD]);
+  await expect(planLockedTake(locked, at)).rejects.toThrow(END_MAY_COME);
+  expect((await planLockedTake(locked, { ...at, told: true })).instructions.map(nameOf)).toEqual(["token account", "lock"]);
+});
+it("the page: says it before the press of a take in a market that will keep, and a lock that could not be read waits", async () => {
+  h.stakes = [{ ...stake({ cash: 103n, unlock: 900n }), keeps: true }]; h.waiting = willKeep;
+  show();
+  await waitFor(() => expect(screen.getByTestId("buffer-may-end").textContent).toBe(END_MAY_COME));
+  fireEvent.click(screen.getByTestId("buffer-take"));
+  await waitFor(() => expect(h.sent).toEqual([["token account", expect.stringContaining("pool ")]]));
+  cleanup(); await forget(() => true, undefined, { revalidate: false });
+  h.stakes = [{ ...stake({ cash: 103n, unlock: 900n }), lock: { at: "free" }, unsure: true }];
+  show();
+  await waitFor(() => expect((screen.getByTestId("buffer-take") as HTMLButtonElement).disabled).toBe(true));
 });
 it("the page: a used-up stake in a market that will keep says what giving it up costs", async () => {
   h.stakes = [{ ...stake({ cash: 0n }), waiting: willKeep }];

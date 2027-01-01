@@ -47,7 +47,7 @@ export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stak
       if (!w) return s;
       const atEnd = keptFor(s, w.atEnd), leftBehind = atEnd ? 0n : feeShare(w.atEnd, s.receipt.shares, s.pool.pool?.totalShares ?? 0n);
       if (leftBehind > 0n) s = { ...s, leftBehind };
-      return s.worth > 0n ? asPaid(s, { resolved: w.resolved, atEnd }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n, atEnd }), waiting: w };
+      return s.worth > 0n ? asPaid(s, { resolved: w.resolved, atEnd, keeps: w.keeps }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n, atEnd, keeps: w.keeps }), waiting: w };
     } catch { unread(); return unsure(s); }
   }));
 }
