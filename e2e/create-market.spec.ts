@@ -2,13 +2,7 @@
  * E2E Suite 5: Create Market Flow
  *
  * Tests the market creation pages (/create and /launch):
- * - Quick Launch form renders
- * - Manual setup form renders
- * - Form validation works (prevents submission without required fields)
- * - Wallet connection is required to submit
- *
- * Note: Full market creation is not tested (requires funded wallet + on-chain tx).
- * These tests verify the UI flow up to the point of submission.
+ * - /create on a devnet build points at devnet.percolator.trade
  *
  * PERC-010 / Issue #245
  */
@@ -22,22 +16,13 @@ test.describe("Create market page", () => {
     expect(response?.status()).toBe(200);
   });
 
-  test("displays market creation form or options", async ({ page }) => {
+  // CI builds for devnet, where this page points at the devnet app.
+  test("says where markets are launched now", async ({ page }) => {
     await navigateTo(page, "/create");
-
-    // Should have some form elements or steps
-    const formElements = page.locator("input, select, button, textarea");
-    const count = await formElements.count();
-    expect(count).toBeGreaterThan(0);
-  });
-
-  test("has required field indicators or labels", async ({ page }) => {
-    await navigateTo(page, "/create");
-
-    // Look for labels or input placeholders
-    const labels = page.locator("label, [class*='label']");
-    const count = await labels.count();
-    expect(count).toBeGreaterThan(0);
+    await expect(page.getByRole("link", { name: "Launch on devnet" })).toHaveAttribute(
+      "href",
+      "https://devnet.percolator.trade/create",
+    );
   });
 });
 

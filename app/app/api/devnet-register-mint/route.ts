@@ -15,6 +15,7 @@ import { PublicKey } from "@solana/web3.js";
 import * as Sentry from "@sentry/nextjs";
 import { getServiceClient } from "@/lib/supabase";
 import { getClientIp } from "@/lib/get-client-ip";
+import { goneHere } from "@/lib/old-routes";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,8 @@ function isTicker(value: string): boolean {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   if (NETWORK !== "devnet") {
     return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });
   }

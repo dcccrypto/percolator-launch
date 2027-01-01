@@ -149,7 +149,8 @@ jobs:
 
   e2e-tests:
     name: E2E Tests
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 cannot install chromium on ubuntu-26.04, which ubuntu-latest now is (#3838).
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     
     env:

@@ -34,6 +34,7 @@ import { getConfig } from "@/lib/config";
 import { getServiceClient } from "@/lib/supabase";
 import { tryFaucetGate, releaseFaucetClaim } from "@/lib/faucet-rate-gate";
 import * as Sentry from "@sentry/nextjs";
+import { goneHere } from "@/lib/old-routes";
 
 export const dynamic = "force-dynamic";
 
@@ -133,6 +134,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   try {
     // Allow if: explicitly on devnet network OR the mint is a mirror mint (DB-gated)
     // Mirror mints are always safe to fund — their authority is our keypair and they

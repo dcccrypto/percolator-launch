@@ -13,6 +13,7 @@ import { computeDisplayOiUsd } from "@/lib/oi-display";
 import { computeMarketHealthFromStats } from "@/lib/health";
 import { BLOCKED_SLAB_ADDRESSES } from "@/lib/blocklist";
 import { SLUG_ALIASES } from "@/lib/symbol-utils";
+import { goneOnDevnet } from "@/lib/old-routes";
 
 /**
  * GH#1526: Map frontend oracle_mode filter values to DB-stored values.
@@ -911,6 +912,8 @@ export async function GET(request: NextRequest) {
 //   Step 3: POST /api/markets with { ...fields, nonce, signature }
 // On-chain slab admin check is kept as a secondary control.
 export async function POST(req: NextRequest) {
+  const gone = goneOnDevnet();
+  if (gone) return gone;
   try {
     const body = await req.json();
 

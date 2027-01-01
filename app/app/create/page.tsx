@@ -101,8 +101,29 @@ function CreatePageInner() {
   );
 }
 
+/** Markets are launched on the devnet app; this page only still launches on the mainnet build. */
+function CreateMoved() {
+  return (
+    <div className="mx-auto max-w-4xl px-4 py-16">
+      <h1 className="text-xl font-medium text-[var(--text)] sm:text-2xl" style={{ fontFamily: "var(--font-heading)" }}>
+        Launch a Market
+      </h1>
+      <p className="mt-3 text-[13px] text-[var(--text-secondary)]">
+        Markets are no longer launched from this page. Launch one on devnet.percolator.trade.
+      </p>
+      <a
+        href="https://devnet.percolator.trade/create"
+        className="mt-6 inline-block bg-[var(--accent)] px-5 py-2.5 text-[11px] font-medium uppercase tracking-[0.1em] text-white transition-all hover:brightness-110"
+      >
+        Launch on devnet
+      </a>
+    </div>
+  );
+}
+
 /** Page wrapper with Suspense for useSearchParams */
 export default function CreatePage() {
+  if (process.env.NEXT_PUBLIC_DEFAULT_NETWORK?.trim() === "devnet") return <CreateMoved />;
   return (
     <Suspense>
       <CreatePageInner />

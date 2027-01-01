@@ -138,11 +138,11 @@ describe("middleware: allocation/vote surfaces are percolator.trade only", () =>
   });
 
   it.each(["/allocationx", "/allocations", "/voter", "/votes", "/vote-now"])(
-    "percolator.trade%s is NOT newly allowed (still redirects to /waitlist)",
+    "percolator.trade%s is NOT newly allowed (still redirects away)",
     async (p) => {
       const res = await middleware(at("percolator.trade", p));
       expect(res.status).toBe(302);
-      expect(new URL(res.headers.get("location")!).pathname).toBe("/waitlist");
+      expect(new URL(res.headers.get("location")!).pathname).toBe("/");
     },
   );
 
@@ -215,7 +215,7 @@ describe("middleware: existing waitlist and mainnet behavior unchanged", () => {
     expect(res.headers.get("x-robots-tag")).toBeNull();
   });
 
-  it.each(["/waitlist", "/pitch", "/playground", "/r/ABC"])(
+  it.each(["/pitch", "/r/ABC"])(
     "percolator.trade%s still allowed, no noindex added",
     async (p) => {
       const res = await middleware(at("percolator.trade", p));
@@ -226,13 +226,29 @@ describe("middleware: existing waitlist and mainnet behavior unchanged", () => {
   );
 
   it.each(["/markets", "/portfolio", "/faucet", "/dashboard"])(
-    "percolator.trade%s still redirects to /waitlist",
+    "percolator.trade%s redirects to the front page, not into the waitlist",
     async (p) => {
       const res = await middleware(at("percolator.trade", p));
       expect(res.status).toBe(302);
-      expect(new URL(res.headers.get("location")!).pathname).toBe("/waitlist");
+      expect(new URL(res.headers.get("location")!).pathname).toBe("/");
     },
   );
+
+  it.each([
+    ["/waitlist", "?member=1"],
+    ["/waitlist?ref=x", "?ref=x&member=1"],
+  ])("percolator.trade%s (old email links) opens the view with the member's card", async (p, search) => {
+    const res = await middleware(at("percolator.trade", p));
+    expect(res.status).toBe(302);
+    const to = new URL(res.headers.get("location")!);
+    expect([to.pathname, to.search]).toEqual(["/waitlist", search]);
+  });
+
+  it("percolator.trade/waitlist?member=1 is served, not redirected again", async () => {
+    const res = await middleware(at("percolator.trade", "/waitlist?member=1"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
 
   it("www.percolator.trade canonical redirect is unchanged (path-preserving 301)", async () => {
     const res = await middleware(at("www.percolator.trade", "/vote"));
