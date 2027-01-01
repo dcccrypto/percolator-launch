@@ -241,10 +241,12 @@ export const moneyWentIn = (message: string): boolean => message.includes(IN_VAU
 const OVER = { opening: "This market ended while you were opening it.", adding: "This market ended while you were adding to it.", found: "This market has ended." } as const;
 /**
  * A market that is over with money in its vault, and the way to it (#4255). A vault of a launched market is locked, and pays after its creator's notice: `notice` is what the chain
- * says of one that was given
+ * says of one that was given; null: it was not read, so no time is named
  */
-export const endedFilled = (how: keyof typeof OVER, notice?: EnableChain["notice"]): string =>
-  `${OVER[how]} ${IN_VAULT} Press Manage on it under My markets${!notice ? ": a locked vault pays 7 days after you give notice there" : notice.ran ? " to see what you can take out" : `: a locked vault pays from ${lockDate(notice.end)}`}.`;
+export const endedFilled = (how: keyof typeof OVER, notice?: EnableChain["notice"] | null): string => {
+  const way = notice === null || notice?.ran ? " to see what you can take out" : `: a locked vault pays ${notice ? `from ${lockDate(notice.end)}` : "7 days after you give notice there"}, once nobody has a position`;
+  return `${OVER[how]} ${IN_VAULT} Press Manage on it under My markets${way}.`;
+};
 export const ENDED_FILLED = endedFilled("opening");
 /** whether the market has ended by now (closed: resolved, wound down, or its pool's date came). A read that fails or is late, 2 seconds at the most, says false: a slow node never stops an opening */
 export async function endedNow(d: Pick<AddonFlowDeps, "ctx" | "wallet">, market: PublicKey, read: Read = readEnableChain): Promise<boolean> {

@@ -20,6 +20,7 @@ const chain = (over: Record<string, unknown> = {}) => ({ cfg: { lpAuth: me, lpPo
 describe("adding liquidity to a running market", () => {
   it("says why it cannot", () => {
     expect(addLiquidityProblem(chain({ closed: true }), me, 5n * u)).toBe(MARKET_CLOSED);
+    expect(addLiquidityProblem(chain({ closed: true, lpEquity: 5n * u }), me, 5n * u)).toBe("This market has closed, so nothing was sent. Your vault on it is under My markets.");
     expect(addLiquidityProblem(chain({ stays: true }), me, 5n * u)).toBe(FUNDING_STAYS);
     expect(addLiquidityProblem(chain({ cfg: null }), me, 5n * u)).toBe(NOT_OPENED);
     expect(addLiquidityProblem(chain(), other, 5n * u)).toBe(NOT_YOURS);

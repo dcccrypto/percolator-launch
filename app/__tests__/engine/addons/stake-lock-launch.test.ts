@@ -136,7 +136,7 @@ describe("a launch and the lock", () => {
     }
   });
   it("(g) ... and another tab filled it meanwhile and it is over: the press names the USDC in the vault, and the stake", async () => {
-    for (const says of [MARKET_ENDED_SIGNED, MARKET_CLOSED]) {
+    for (const says of [MARKET_ENDED_SIGNED]) {
       Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], openSays: says, enable: { stage: "ready", closed: true } });
       const b = browser(), r = await b.press({ said: false });
       expect(r.said).toBe(`${ENDED_FILLED} ${PLAIN_NOW}`);
@@ -166,7 +166,7 @@ describe("a launch and the lock", () => {
 });
 
 // a market that is over and has money in its vault: every press that says it ended names that money and the way to it
-const FOUND_OVER = "This market has ended. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there.";
+const FOUND_OVER = "This market has ended. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there, once nobody has a position.";
 const IN_VAULT = { stage: "ready", closed: true, lpEquity: 1_000_000_000n };
 describe("what a press says of a market that is over, with money in its vault", () => {
   /** a launch that a first press left at its price step, so that a second one can finish it */
@@ -198,8 +198,16 @@ describe("what a press says of a market that is over, with money in its vault", 
   it("the opening finds it closed with the vault filled, and a node does not answer the second look: the vault and the stake are both named", async () => {
     Object.assign(h, { openSays: "This market has closed, so nothing was sent. Your vault on it is under My markets.", silent: true });
     const b = browser();
-    expect((await b.press({ said: false })).said).toBe(`${FOUND_OVER} ${PLAIN_NOW}`);
+    expect((await b.press({ said: false })).said).toBe(`This market has ended. Your USDC is in its vault. Press Manage on it under My markets to see what you can take out. ${PLAIN_NOW}`);
     expect(notesOf(b.store)).toEqual([]);
+  });
+  it("a press that found it closed before it sent anything is not told it ended while it was opening it", async () => {
+    for (const says of [MARKET_CLOSED, "This market has closed, so nothing was sent. Your vault on it is under My markets."]) {
+      Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], openSays: says, enable: IN_VAULT });
+      const b = browser();
+      expect((await b.press({ said: false })).said).toBe(`${FOUND_OVER} ${PLAIN_NOW}`);
+      expect(notesOf(b.store)).toEqual([]);
+    }
   });
   it("with nothing in the vault the press says what it said before", async () => {
     const b = await left(); h.chain = { ...h.chain, stage: "closed", buffered: true }; h.enable = { stage: "no-risk", closed: true, lpEquity: 0n };

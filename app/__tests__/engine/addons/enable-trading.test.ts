@@ -322,7 +322,7 @@ describe("openTradingFlow is chain-driven", () => {
   const said = async (reads: Read[], o: { refill?: boolean } = {}) => harness(reads).run({ ...o, market: k() }).then(() => "", (e: Error) => e.message); // a market of its own: no deposit hold of a case before it
   const end = 1_800_000_000n, first = (over: Partial<Read>): Read[] => [{ stage: "no-risk" }, { stage: "no-risk" }, { stage: "ready", closed: true, ...over }];
   it("who adds to a vault is not told the market ended while they were opening it", async () => {
-    expect(await said([{ stage: "no-liquidity" }, { stage: "ready", closed: true }], { refill: true })).toBe("This market ended while you were adding to it. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there.");
+    expect(await said([{ stage: "no-liquidity" }, { stage: "ready", closed: true }], { refill: true })).toBe("This market ended while you were adding to it. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there, once nobody has a position.");
   });
   it("once the notice has run out there are no 7 days and no notice to give", async () => {
     for (const [reads, o] of [[first({ notice: { end, ran: true } }), {}], [[{ stage: "no-liquidity" }, { stage: "ready", closed: true, notice: { end, ran: true } }], { refill: true }]] as const) {
@@ -333,7 +333,7 @@ describe("openTradingFlow is chain-driven", () => {
   });
   it("with the notice given and still running, its date is named and not a notice to give", async () => {
     const m = await said(first({ notice: { end, ran: false } }));
-    expect(m).toContain("a locked vault pays from "); expect(m).toContain("2027"); expect(m).not.toMatch(/7 days|give notice/);
+    expect(m).toContain("a locked vault pays from "); expect(m).toMatch(/2027.*, once nobody has a position\.$/); expect(m).not.toMatch(/7 days|give notice/);
   });
   it("a press on a closed market that has money in its vault names where that is; an unfilled one says what it said before", async () => {
     expect(await said([{ stage: "ready", closed: true, lpEquity: 1000n * U }])).toBe("This market has closed, so nothing was sent. Your vault on it is under My markets.");

@@ -436,7 +436,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   let plainStake: true | undefined = st.buffered && !st.locked && (st.lockReady || !!note?.saidLocked) ? true : undefined;
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
-  const filled = (how: "opening" | "found", notice?: EnableChain["notice"]) => endedFilled(how, notice) + (st.buffered ? stakeAfter(st.locked) : "");
+  const filled = (how: "opening" | "found", notice?: EnableChain["notice"] | null) => endedFilled(how, notice) + (st.buffered ? stakeAfter(st.locked) : "");
   /** a launch whose market is over. Money in its vault, from another tab or an earlier press, is named with the way to it (#4255). The look has 2 seconds; where it fails, nothing is said of the vault */
   const overSays = async (): Promise<string> => {
     const now = await orUndefined(readEnableChain(ctx, st.market!, creator).catch(() => undefined), 2_000);
@@ -541,9 +541,13 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     // Where this press knows already that it ended, the look has 2 seconds: a node that does not answer does not hold that back
     const held = e instanceof Error && e.message === MARKET_CLOSED_FILLED, ended = held || (e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED)), look = readEnableChain(ctx, market, creator).catch(() => null);
     const now = await (ended ? orUndefined(look, 2_000) : look);
-    if (now?.stage === "ready") return { signatures: [], state: now };
+    if (now?.stage === "ready") {
+      // closed before this press sent anything: it did not open it
+      if (now.closed && (held || (e instanceof Error && e.message === MARKET_CLOSED))) { forget(); throw new Error(filled("found", now.notice), { cause: e }); }
+      return { signatures: [], state: now };
+    }
     // it ended before the money went in: the stake is in its insurance fund since an earlier step, so "nothing was sent" is not the whole truth here (#4255)
-    if (ended) { forget(); throw new Error(held ? filled("found") : stakeIn(st, ENDED_BUFFERED), { cause: e }); }
+    if (ended) { forget(); throw new Error(held ? filled("found", now ? now.notice : null) : stakeIn(st, ENDED_BUFFERED), { cause: e }); }
     // the price that goes in with the money stopped in the last moment
     return noPrice(e) ? whyNoPrice(d, feedAt!, env.pushFeed, e, true) : Promise.reject(e);
   });
