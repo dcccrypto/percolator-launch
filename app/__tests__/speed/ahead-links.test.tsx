@@ -27,12 +27,10 @@ describe("a link of the frame", () => {
     act(() => first.noChart());
     expect(seen.at(-1)).toBeNull();
   });
-  it("the chart stands: after the library's small parts, and not while somebody has a hand on the page (an order goes first)", async () => {
+  it("the chart stands: not while somebody has a hand on the page (an order goes first)", async () => {
     const first = await open("/trade/abc"), pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-    act(() => first.chartStands());
-    await pass(first.SETTLE_MS - 100);
-    expect(seen.at(-1)).toBe(false);
     fireEvent.pointerDown(document.body); // the order button
+    act(() => first.chartStands());
     await pass(first.HANDS_OFF_MS - 100);
     expect(seen.at(-1)).toBe(false);
     fireEvent.keyDown(document.body);
@@ -41,13 +39,13 @@ describe("a link of the frame", () => {
     await pass(200);
     expect(seen.at(-1)).toBeNull();
   });
-  it("the chart stands and nobody touches anything: after the small parts; a hand that never rests: at the limit", async () => {
+  it("the chart stands and nobody touches anything: at once; a hand that never rests: at the limit", async () => {
     const first = await open("/trade/abc"), pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     act(() => first.chartStands());
-    await pass(first.SETTLE_MS);
     expect(seen.at(-1)).toBeNull();
     vi.resetModules(); seen.length = 0;
     const again = await open("/trade/abc");
+    fireEvent.pointerDown(document.body);
     act(() => again.chartStands());
     for (let t = 0; t < again.LIMIT_MS - 1_000; t += 1_000) { fireEvent.pointerDown(document.body); await pass(1_000); }
     expect(seen.every((x) => x === false)).toBe(true);

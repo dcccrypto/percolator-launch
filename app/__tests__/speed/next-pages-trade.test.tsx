@@ -17,13 +17,13 @@ afterEach(() => { vi.useRealTimers(); window.history.replaceState(null, "", "/")
 const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 it("comes once the chart stands, and not before", async () => {
-  const pages = await import("@/components/lean/app/pages"), { chartStands, SETTLE_MS } = await import("@/lib/chart-first");
+  const pages = await import("@/components/lean/app/pages"), { chartStands } = await import("@/lib/chart-first");
   render(<pages.LeanTrade />);
   await screen.findByText("first page");
   await later(15_000);
   expect(log).toEqual(["own data asked"]);
   chartStands();
-  await later(SETTLE_MS + 2_000); // the library's small parts, then the next idle moment
+  await later(3_000);
   expect(log).toEqual(["own data asked", "markets", "create", "stake", "portfolio"]);
 });
 

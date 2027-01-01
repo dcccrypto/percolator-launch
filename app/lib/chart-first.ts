@@ -4,8 +4,6 @@
  * It waits no longer than LIMIT_MS, and not at all where the visit opens on another page. Nothing a page needs for itself passes through here.
  */
 export const LIMIT_MS = 20_000;
-/** after the chart stands: the library still fetches its small parts */
-export const SETTLE_MS = 2_000;
 /** after a finger, a click or a key on the page: as long as an order takes until the wallet is asked, on a slow phone */
 export const HANDS_OFF_MS = 5_000;
 
@@ -19,12 +17,12 @@ if (typeof window !== "undefined" && !over) {
   for (const e of TOUCHES) window.addEventListener(e, touch, { capture: true, passive: true });
 }
 
-/** the chart has been drawn: everyone who waits goes on, once, when nobody has touched the page for a while */
+/** the chart has been drawn: everyone who waits goes on, once: now, or when nobody has touched the page for a while */
 export function chartStands(): void {
   if (over || stands) return;
   stands = true;
   const look = () => { const left = touched + HANDS_OFF_MS - Date.now(); if (left > 0) setTimeout(look, left); else noChart(); };
-  setTimeout(look, SETTLE_MS);
+  look();
 }
 /** there is no chart to wait for (any more): everyone goes on now */
 export function noChart(): void {
