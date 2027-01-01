@@ -31,8 +31,8 @@ describe("the first page", () => {
       bar(10, 1, 1.2, 0.9, 1.1), bar(11, 1.1, 1.1, 1.1, 1.1, 0), bar(12, 1.1, 1.1, 1.1, 1.1, 0), bar(13, 1.1, 1.4, 1.1, 1.35),
     ]);
   });
-  it("a hole of more than four hours stays a hole, and the bar after it keeps its own open", async () => {
-    const n = (4 * HOUR) / 900;
+  it("a hole of more than two hours stays a hole, and the bar after it keeps its own open", async () => {
+    const n = (2 * HOUR) / 900;
     const { provider } = make(() => [candle(10, 1, 1, 1, 1), candle(11 + n + 1, 2, 2.1, 1.9, 2)]);
     expect((await provider.getBars(first)).bars).toEqual([bar(10, 1, 1, 1, 1), bar(11 + n + 1, 2, 2.1, 1.9, 2)]);
     const edge = make(() => [candle(10, 1, 1, 1, 1), candle(11 + n, 2, 2.1, 1.9, 2)]);
@@ -73,8 +73,8 @@ describe("the live bar", () => {
     expect(m.seen()).toEqual([[11, 1.1, 1.1, 0], [12, 1.1, 1.1, 0], [13, 1.1, 1.3, 0]]);
     m.off();
   });
-  it("after a hole of more than four hours it opens at the price and nothing is drawn over the hole", () => {
-    const last = bar(10, 1, 1.2, 0.9, 1.1), n = 10 + (4 * HOUR) / 900;
+  it("after a hole of more than two hours it opens at the price and nothing is drawn over the hole", () => {
+    const last = bar(10, 1, 1.2, 0.9, 1.1), n = 10 + (2 * HOUR) / 900;
     expect(foldPrice(last, 2, (n + 2) * 900, "15")).toEqual(bar(n + 2, 2, 2, 2, 2, 0));
     expect(foldPrice(last, 2, (n + 1) * 900, "15")).toEqual(bar(n + 1, 1.1, 2, 1.1, 2, 0));
   });

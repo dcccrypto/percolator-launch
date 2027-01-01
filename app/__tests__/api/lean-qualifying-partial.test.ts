@@ -1,8 +1,8 @@
 // @vitest-environment node
 /** launch#4242, found and written by 0x-SquidSol: GET /api/lean/qualifying while each look can check only some of the tokens. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const s = vi.hoisted(() => ({ look: null as null | (() => Promise<unknown>) }));
-vi.mock("@/lib/feeds/tokens", () => ({ QUALIFY_KEPT: 12, qualifyingTokens: () => s.look!() }));
+const s = vi.hoisted(() => ({ look: null as null | ((...a: unknown[]) => Promise<unknown>) }));
+vi.mock("@/lib/feeds/tokens", () => ({ QUALIFY_KEPT: 12, qualifyingTokens: (...a: unknown[]) => s.look!(...a) }));
 vi.mock("@/lib/feeds/registrar", () => ({ NOT_HERE: "no", readIds: () => ({}), readAdmin: () => ({}) }));
 vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => ({}) }));
 vi.mock("@/app/api/lean/faucet/core", () => ({ clusterAllowsFaucet: () => true, isDevnet: async () => true }));
@@ -28,4 +28,16 @@ it("a look that could not check every token is tried again after a minute, a who
   s.look = async () => { looks++; return part(twelve(2), ["C"]); }; await vi.advanceTimersByTimeAsync(5 * 60_000); await ask(); expect(looks).toBe(1);
   await vi.advanceTimersByTimeAsync(6 * 60_000); expect((await ask()).split(", ")).toEqual(twelve(2).map((x) => `${x.mint} 2`)); expect(looks).toBe(2);
   await vi.advanceTimersByTimeAsync(61_000); await ask(); expect(looks).toBe(3);
+});
+/** the look says through its sixth argument that it went on past the first tokens */
+const far = (a: unknown[]) => (a[5] as (() => void) | undefined)?.();
+it("a look that went past the first tokens is not made again for ten minutes, also when some stay unchecked", async () => {
+  let looks = 0; s.look = async (...a) => { looks++; far(a); return part([], ["C"]); };
+  await ask(); for (let i = 0; i < 9; i++) { await vi.advanceTimersByTimeAsync(61_000); await ask(); } expect(looks).toBe(1);
+  await vi.advanceTimersByTimeAsync(61_000 * 2); await ask(); expect(looks).toBe(2);
+});
+it("an answer says when not every token was checked", async () => {
+  const said = async () => (await (await GET()).json()) as { results: unknown[]; unchecked?: boolean };
+  s.look = async () => part([], ["C"]); expect(await said()).toEqual({ results: [], unchecked: true });
+  s.look = async () => []; await vi.advanceTimersByTimeAsync(11 * 60_000); expect(await said()).toEqual({ results: [] });
 });

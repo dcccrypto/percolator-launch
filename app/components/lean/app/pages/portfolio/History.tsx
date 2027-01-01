@@ -7,13 +7,15 @@ import { tradeRowsOf, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/u
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { tokenQtyText, unitUsdText } from "@/lib/engine/per-token";
 import { shownTrades, tradesCsv, type TradeWhat } from "@/lib/engine/addons/views/history-export";
-import { Button, Card, MarketLabel, Menu, MenuItem, Rows, Segmented, Side, ring, say } from "../../../kit";
+import { Button, Card, Chip, MarketLabel, Menu, MenuItem, Rows, Segmented, Side, ring, say } from "../../../kit";
 import { ago, explorerTx } from "../../ui";
 import { useLeanApp, useLeanMarkets } from "../../LeanAppProvider";
 import { COMES, readNamed, useNamed } from "./names";
 
 /** what happened, when it was not an order of the person */
 const kindOf = (t: IndexerTrade): string | null => (t.kind === "wind_down_close" ? "market ended" : t.is_liquidation ? "liquidated" : null);
+/** an order is called by its direction. A forced row is nobody's order: a liquidation carries the side of the position, a market's end the side of the closing trade, so that one says only that it was closed */
+const badgeOf = (t: IndexerTrade) => (t.kind === "wind_down_close" ? <Chip soft tone="dim" testid="history-closed">Closed</Chip> : t.side ? <Side side={t.side} word={t.is_liquidation ? undefined : t.side === "long" ? "Bought" : "Sold"} /> : null);
 /** as far back as the history is asked for once somebody narrows it or takes it away */
 const ALL = 1000;
 /** the file is made here, from the rows on the page: nothing is sent anywhere */
@@ -67,7 +69,7 @@ export const History: FC<{ trader: string; /** how many are shown before the res
             const n = named(t.slab_address), special = kindOf(t);
             return (
               <li key={`${t.tx_signature ?? i}-${t.leg_index}-${i}`} data-testid="lean-portfolio-history-row" data-liq={t.is_liquidation ? "1" : "0"} className="flex items-center justify-between gap-3 border-t border-line px-3 py-1.5">
-                <MarketLabel it={n.pending ? {} : { mint: n.mint ?? undefined, asset: n.name, official: n.official }} name={n.name} href={n.listed ? `/trade/${t.slab_address}` : undefined} text="s" size={20} side={t.side ? <Side side={t.side} word={t.side === "long" ? "Bought" : "Sold"} /> : null}
+                <MarketLabel it={n.pending ? {} : { mint: n.mint ?? undefined, asset: n.name, official: n.official }} name={n.name} href={n.listed ? `/trade/${t.slab_address}` : undefined} text="s" size={20} side={badgeOf(t)}
                   sub={<>{special ? <span className="text-warn">{special} · </span> : null}{t.tx_signature ? <a href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer" title="Open the transaction" className={`-my-3 inline-block rounded-[3px] py-3 hover:text-act ${ring}`}>{ago(t.created_at)} ↗</a> : ago(t.created_at)}</>} />
                 <div className="fig shrink-0 text-right">
                   <div className="text-cell">{worth(t)}</div>

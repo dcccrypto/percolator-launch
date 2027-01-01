@@ -53,8 +53,10 @@ export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenRe
   return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && !!x.check).map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
 }
 
+/** `unchecked` on the answer: not every token could be checked, so an empty list does not say that there is none */
+export type TokenList = TokenResult[] & { unchecked?: boolean };
 /** tokens that can have a market now, for the start page; throws when the server cannot say (the search still works) */
-export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenResult[]> {
+export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenList> {
   const r = await f("/api/lean/qualifying", { signal: timeout(20_000) }).catch(() => { throw new BusyError("The token list did not answer."); });
   const j = await body(r);
   const list = r.ok ? parseQualifying(j) : null;
@@ -62,10 +64,12 @@ export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenResult[]>
   return list;
 }
 /** the route's answer as the page takes it; null = not a list */
-export function parseQualifying(j: unknown): TokenResult[] | null {
-  const { results: rows, early } = (j ?? {}) as { results?: unknown; early?: unknown };
+export function parseQualifying(j: unknown): TokenList | null {
+  const { results: rows, early, unchecked } = (j ?? {}) as { results?: unknown; early?: unknown; unchecked?: unknown };
   const free = new Set(Array.isArray(early) ? early.map((e) => (e as { m?: unknown } | null)?.m) : []);
-  return Array.isArray(rows) ? (rows as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, ...(free.has(x.mint) ? { free: true } : {}), check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } })) : null;
+  if (!Array.isArray(rows)) return null;
+  const list = (rows as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, ...(free.has(x.mint) ? { free: true } : {}), check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
+  return unchecked === true ? Object.assign(list, { unchecked: true }) : list;
 }
 
 /** create (or wake) the feed of a mint, or (`quote`) only ask what it would take; a refusal is an answer, not an error */

@@ -20,11 +20,12 @@ const Heads: FC = () => (
 
 export const TrendingTokens: FC<{ /** not given = the market list is not there yet */ hasMarket?: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean; /** a row that was pressed before the page was there is here now */ onEarly?: (t: TokenResult) => void }> = ({ hasMarket, action, most = 6, compact = false, onEarly }) => {
   // on a first load the <head> script has asked already: its answer is taken once, and what has arrived by now is on the page from the first draw
-  const [first] = useState(bootTrending);
-  const found = useSWR("qualifying-tokens", async () => (await takeBootTrending()) ?? qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000, ...(first ? { fallbackData: first } : {}) });
+  const [first] = useState(() => { const list = bootTrending(); return list ? { list, unchecked: !!list.unchecked } : undefined; });
+  // an object and not the list itself: SWR compares what it holds, and a mark on an empty list would not count as a change
+  const found = useSWR("qualifying-tokens", async () => { const list = (await takeBootTrending()) ?? (await qualifyingTokens()); return { list, unchecked: !!list.unchecked }; }, { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000, ...(first ? { fallbackData: first } : {}) });
   // a later look that says nothing is not taken over a list that is on the page (a failed one leaves the data as it was)
-  const kept = useRef<TokenResult[]>([]); if (found.data?.length) kept.current = found.data;
-  const passed = (found.data?.length ? found.data : kept.current).filter((t) => t.check.status === "ok");
+  const kept = useRef<TokenResult[]>([]); if (found.data?.list.length) kept.current = found.data.list;
+  const passed = (found.data?.list.length ? found.data.list : kept.current).filter((t) => t.check.status === "ok");
   // until the market list says which token has a market, only those the server knew to have none are offered: a row does not show and then go
   const open = hasMarket ? passed.filter((t) => !hasMarket(t.mint)) : passed.some((t) => t.free) ? passed.filter((t) => t.free) : passed;
   const tokens = open.slice(0, most);
@@ -40,7 +41,7 @@ export const TrendingTokens: FC<{ /** not given = the market list is not there y
       right={compact || state === "list" ? undefined : <ButtonLink href="/create" size="s" kind={state === "none" ? "act" : undefined} data-testid="trending-launch">Launch a market</ButtonLink>}>
       {state === "list" || state === "loading" ? <>{compact ? null : <Heads />}<ShortHeads compact={compact} /></> : null}
       {state === "loading" ? <Rows n={3} h={56} words="Looking for tokens…" /> : state === "none" ? (
-        <p data-testid="trending-empty" className="border-t border-line px-3 py-4 text-soft">No trending token is open for a new market right now.{compact ? " You can still search for one above." : ""}</p>
+        <p data-testid="trending-empty" className="border-t border-line px-3 py-4 text-soft">{found.data?.unchecked ? "Not all trending tokens could be checked just now, so there is none to show yet." : "No trending token is open for a new market right now."}{compact ? " You can still search for one above." : ""}</p>
       ) : state === "failed" ? (
         <div data-testid="trending-failed" className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-3 py-3">
           <p className="text-soft">The list of trending tokens could not be loaded.</p>

@@ -2,7 +2,7 @@
  * /create before the app is there (snapshot.ts bootScript): the <head> script asks for the trending list, writes its first rows into the server's frame (components/lean/app/CreateFrame)
  * and keeps a press on one. The app takes both over here. To look at and to choose only: what a token may do is checked where it always was.
  */
-import { parseQualifying, type TokenResult } from "@/lib/feeds/client";
+import { parseQualifying, type TokenList } from "@/lib/feeds/client";
 
 /** an answer older than this is not taken over: the page asks again */
 export const EARLY_MS = 30_000;
@@ -11,12 +11,12 @@ const boot = (): Boot | undefined => (typeof window === "undefined" ? undefined 
 const young = (b: Boot): boolean => b.trendAt === undefined || Date.now() - b.trendAt < EARLY_MS;
 
 /** the list that has arrived already, for the first draw; undefined = none */
-export function bootTrending(): TokenResult[] | undefined {
+export function bootTrending(): TokenList | undefined {
   const b = boot();
   return b?.trend && young(b) ? parseQualifying(b.trending) ?? undefined : undefined;
 }
 /** the list the <head> script asked for, once; null = there is none to take, ask as usual */
-export async function takeBootTrending(): Promise<TokenResult[] | null> {
+export async function takeBootTrending(): Promise<TokenList | null> {
   const b = boot(), p = b?.trend;
   if (!b || !p) return null;
   b.trend = undefined;

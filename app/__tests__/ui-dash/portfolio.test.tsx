@@ -76,6 +76,16 @@ describe("the portfolio", () => {
     expect(text(`lean-my-market-liquidity-${wif.address.toBase58()}`)).toBe("$1,000.00"); expect(screen.getAllByTestId("lean-portfolio-history-row")).toHaveLength(1);
   });
 
+  it("history: a forced row is not called bought or sold; a liquidation says which position it was, a market's end only that it was closed", async () => {
+    const m = market("RAY", { long: true }), at = m.address.toBase58(); h.items = [m];
+    const row = (side: string, o: object) => ({ slab_address: at, side, size: "1000000", price: 1, fee: 0, leg_index: 0, tx_signature: `s${side}${JSON.stringify(o)}`, created_at: new Date().toISOString(), is_liquidation: false, kind: "trade", ...o });
+    // as the indexer writes them: a liquidation carries the position's side, a market's end the side of the closing trade (here of a long)
+    h.trades = [row("long", { is_liquidation: true }), row("short", { is_liquidation: true }), row("short", { kind: "wind_down_close", price: null }), row("long", {}), row("short", {})]; show();
+    fireEvent.click(await screen.findByTestId("lean-portfolio-history-more")); // four are shown before the rest is asked for
+    const said = (await screen.findAllByTestId("lean-portfolio-history-row")).map((r) => r.querySelector('[data-side], [data-testid="history-closed"]')?.textContent);
+    expect(said).toEqual(["long", "short", "Closed", "Bought", "Sold"]);
+  });
+
   it("a market with a closing date: each position there says it, before and after; one that has ended says no date", async () => {
     const lock = (now: bigint | null) => ({ lock: { end: 1_800_000_000n, now } }); h.items = [market("RAY", { long: true, more: lock(1_799_000_000n) }), market("WIF", { long: true, more: lock(1_800_000_000n) }), market("BONK", { long: true, more: lock(null) }), market("JUP", { long: true, more: { ...lock(1_799_000_000n), status: 1 } }), market("PYTH", { long: true })]; show();
     await screen.findAllByTestId("lean-position-row"); expect(screen.getAllByTestId("lean-position-closes").map((x) => x.textContent!.replace(/ \d+ \w+$/, "")).sort()).toEqual(["Closed on", "Closes on", "Closing date:"]);

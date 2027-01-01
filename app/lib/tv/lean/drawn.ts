@@ -7,9 +7,9 @@ import type { ProviderBar } from "../data/provider";
 
 /**
  * The longest stretch without a bar that is drawn as a quiet one; a longer one stays a hole, and the bar after it keeps its own open. The histories do not say why
- * a bar is missing. The longest quiet stretch measured in the pools of the live markets was two hours (1 January), and this is twice that.
+ * a bar is missing. The longest quiet stretch measured in the pools of the live markets was two hours (1 January): that much is still drawn.
  */
-export const QUIET_SECS = 4 * 3_600;
+export const QUIET_SECS = 2 * 3_600;
 /** is what lies between the bar of `from` and the bar of `to` (both bar times, `secs` long) short enough to draw */
 export const isQuiet = (from: number, to: number, secs: number): boolean => to - from - secs <= QUIET_SECS;
 

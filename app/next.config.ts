@@ -229,6 +229,7 @@ const nextConfig = {
       },
       // Pages people type or link that this app answers elsewhere (were a 404): not permanent, so they can move later.
       { source: "/docs", destination: "/developers", permanent: false },
+      { source: "/launch", destination: "/create", permanent: false },
       { source: "/risk", destination: "/earn/risk", permanent: false },
       { source: "/liquidations", destination: "/analytics", permanent: false },
     ];

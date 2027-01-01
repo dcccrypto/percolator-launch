@@ -192,6 +192,12 @@ describe("the page takes the frame over", () => {
     expect(early.className.startsWith(live.className)).toBe(true);
   });
   // keep last: its <head> script has no frame to fill, and keeps looking for one for 3 s
+  it("an early answer that could not check every token is said as that, not as none", async () => {
+    at("/create"); boot({ results: [], unchecked: true });
+    await waitFor(() => expect(win.__LEAN_BOOT__!.trending).toBeDefined());
+    const { findByTestId } = render(card());
+    expect((await findByTestId("trending-empty")).textContent).toContain("Not all trending tokens could be checked");
+  });
   it("until the market list is there, only the tokens the server knew to have none are offered", async () => {
     at("/create");
     boot({ results: rows, early: earlyTokens([rows[1]] as never) }); // A has a feed, B none
