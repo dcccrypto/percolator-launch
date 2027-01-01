@@ -23,7 +23,7 @@ import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { publicHeld } from "@/lib/engine/addons/launcher/lock";
 import { planStakeEnd, stakeEndStillPriced } from "@/lib/engine/addons/seat/plans";
-import { addProblem, askedFor, askedWorth, askProblem, bufferState, bufferWait, freeWorth, sendBufferAdd, sendBufferOut, AGREED_MS, END_MAY_COME, EndMayCome, FeesStayFirst, LockLeaves, feesStayed, planBufferAgain, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, planLockedAsk, planLockedTake, readBuffer, readBuffers, stakeNow, worthOf, feesOf, cameLater, type Alone, type HeldStake, type OutPlan, type PoolView, type StakeView, type Yes } from "@/lib/engine/addons/buffer";
+import { addProblem, askedFor, askedWorth, askProblem, bufferState, bufferWait, freeWorth, sendBufferAdd, sendBufferOut, AGREED_MS, END_MAY_COME, EndMayCome, GIVES_UP_LATER, FeesStayFirst, LockLeaves, feesStayed, planBufferAgain, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, planLockedAsk, planLockedTake, readBuffer, readBuffers, stakeNow, worthOf, feesOf, cameLater, type Alone, type HeldStake, type OutPlan, type PoolView, type StakeView, type Yes } from "@/lib/engine/addons/buffer";
 import { usd } from "@/components/lean/app/ui";
 import { Button, ButtonLink, Card, Field, MarketLabel, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
@@ -177,15 +177,15 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
             // used up in the buffer, and a part of an ended market's fees is still its: that comes out with the shares, at once
             if (s.worth === 0n && fees >= 10_000n && !s.unsure) return (
               <div key={k} data-testid="buffer-row" data-state="fees" className={wrap}>
-                <StatTile label={mineLabel} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(fees)} sub="The market has ended. The fund paid traders' losses and used up this stake there; this part of the fees is still yours." />
+                <StatTile label={mineLabel} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(fees)} sub="The market has ended. The fund paid traders' losses and used up this stake there; this part of the fees is still yours. Taking it closes the stake: fees that come later go to those who are still in." />
                 {button("take", `Withdraw ${usd(fees)}`, (alone) => planBufferClose(ctx, at, alone), "It is in your wallet.")}
               </div>
             );
             if (s.worth === 0n) return (
               <div key={k} data-testid="buffer-row" data-state="empty" className={wrap}>
                 <StatTile label={mineLabel} size={title ? "sm" : "md"} value={s.unsure ? "—" : usd(0n)} sub={s.unsure ? UNSURE_ZERO : heldByFees ? "The fund paid traders' losses. Fees still wait in this market: the SOL of your receipt can come back once they are paid out." : "The fund paid traders' losses and this stake is used up. The SOL of your receipt can still come back."} />
-                {!heldByFees && !s.unsure && button("close", "Get the SOL back", (alone) => planBufferClose(ctx, at, alone), "Closed. Its SOL is in your wallet.")}
-                {!s.unsure && s.waiting?.keeps && <p data-testid="buffer-used-up-keeps" className="w-full text-label text-warn">When this market ends, a part of its fees can still be yours. Getting the SOL back gives that up.</p>}
+                {!heldByFees && !s.unsure && button("close", "Get the SOL back", (alone) => planBufferClose(ctx, { ...at, told: !!s.waiting?.keeps || toldOfEnd.current.has(k) }, alone), "Closed. Its SOL is in your wallet.")}
+                {!s.unsure && s.waiting?.keeps && <p data-testid="buffer-used-up-keeps" className="w-full text-label text-warn">{GIVES_UP_LATER}</p>}
               </div>
             );
             return (

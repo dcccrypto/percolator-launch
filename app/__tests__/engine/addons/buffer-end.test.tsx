@@ -16,7 +16,7 @@ vi.mock("@/lib/engine/addons/views/opening-stake", async (orig) => ({ ...(await 
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map(nameOf)); return { signature: "s" }; } }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
-import { askProblem, planBufferAgain, planBufferAsk, planBufferClose, planBufferTake, planLockedTake, sharesFor, stakeNow, END_MAY_COME, EndMayCome, LockLeaves, NOTHING_LEFT_OUT } from "@/lib/engine/addons/buffer";
+import { askProblem, planBufferAgain, planBufferAsk, planBufferClose, planBufferTake, planLockedTake, sharesFor, stakeNow, END_MAY_COME, EndMayCome, GIVES_UP_LATER, LockLeaves, NOTHING_LEFT_OUT } from "@/lib/engine/addons/buffer";
 import { FEES_FIRST, leaveIx } from "@/lib/engine/addons/launcher/at-end";
 import { asTheyPayNow } from "@/lib/engine/addons/stake-now";
 
@@ -83,6 +83,16 @@ it("the page: says it before the press of a take in a market that will keep, and
   show();
   await waitFor(() => expect((screen.getByTestId("buffer-take") as HTMLButtonElement).disabled).toBe(true));
 });
+it("the page: a stake in the lock of a market that will keep is told before the press too", async () => {
+  h.stakes = [{ ...stake({ cash: 103n, unlock: 900n }), lock: { at: "free" }, keeps: true }]; h.waiting = willKeep;
+  show();
+  await waitFor(() => expect(screen.getByTestId("buffer-may-end").textContent).toBe(END_MAY_COME));
+});
+it("a used-up stake of a market that will keep is not given up before that was said", async () => {
+  h.stakes = [stake({ cash: 0n })]; h.waiting = willKeep;
+  await expect(planBufferClose(ctx, at)).rejects.toThrow(GIVES_UP_LATER);
+  expect((await planBufferClose(ctx, { ...at, told: true })).instructions).toEqual([]);
+});
 it("the page: a used-up stake in a market that will keep says what giving it up costs", async () => {
   h.stakes = [{ ...stake({ cash: 0n }), waiting: willKeep }];
   show();
@@ -138,6 +148,7 @@ it("the page: used up in the buffer, with fees left, is not said to be empty", a
   h.stakes = [stake({ cash: 0n, kept: 8n })]; h.waiting = ended(8n);
   show();
   await waitFor(() => expect(screen.getByTestId("buffer-row").getAttribute("data-state")).toBe("fees"));
+  expect(screen.getByTestId("buffer-row").textContent).toContain("go to those who are still in");
   fireEvent.click(screen.getByTestId("buffer-take"));
   await waitFor(() => expect(h.sent).toEqual([["token account", "leave 0 0", expect.stringContaining("pool ")]]));
 });

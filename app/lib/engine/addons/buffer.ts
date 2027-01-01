@@ -144,8 +144,10 @@ export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehi
 export type Alone = boolean | "refused";
 /** said before a way out of a market that will keep the stakers' part of the fees, while it has not ended: what is signed then can land after the end */
 export const END_MAY_COME = "If this market ends before your withdrawal lands, fees that are still on their way stay with the others.";
+/** said before a used-up stake of such a market is given up */
+export const GIVES_UP_LATER = "When this market ends, a part of its fees can still be yours. Getting the SOL back gives that up.";
 /** the page had not said it: nothing is signed until it was said */
-export class EndMayCome extends Error { constructor() { super(`${END_MAY_COME} Press again to withdraw. Nothing was sent.`); } }
+export class EndMayCome extends Error { constructor(said = `${END_MAY_COME} Press again to withdraw.`) { super(`${said} Nothing was sent.`); } }
 /** a stake in the lock takes no part of the kept fees: said with the amount before it leaves */
 export const lockLeaves = (part: bigint): string => `The market has ended and kept part of its fees for stakers. A stake in the lock cannot take its part, ${usdText(part)}: it stays behind when you withdraw. Press again to withdraw without it. Nothing was sent.`;
 export class LockLeaves extends Error { readonly part: bigint; constructor(part: bigint) { super(lockLeaves(part)); this.part = part; } }
@@ -258,7 +260,7 @@ export async function planBufferAgain(ctx: AddonsContext, a: At): Promise<Engine
 }
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
-export async function planBufferClose(ctx: AddonsContext, a: At, alone: Alone = false): Promise<OutPlan> {
+export async function planBufferClose(ctx: AddonsContext, a: At & { /** the page has said `GIVES_UP_LATER` */ told?: boolean }, alone: Alone = false): Promise<OutPlan> {
   const k = keys(ctx), got = await readStake(ctx.conn, k, a.receipt);
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
     // used up in the buffer in an ended market that keeps: Leave, with what of the fees is still its. Also while nothing is kept yet: fees that
@@ -267,6 +269,7 @@ export async function planBufferClose(ctx: AddonsContext, a: At, alone: Alone = 
       const { mint } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner);
       return { label: feesOf(now) > 0n ? "withdraw your part of the fees" : "close the used-up stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), await leaveOf(ctx, now, now.atEnd, a, { dest, shares: 0n, least: 0n }), insCloseReceipt(k.insuranceModule, a)] };
     }
+    if (now.keeps && !a.told) throw new EndMayCome(`${GIVES_UP_LATER} Press again to get it back all the same.`);
     return { label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner }) };
   }, true);
 }
