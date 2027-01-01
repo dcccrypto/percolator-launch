@@ -16,12 +16,14 @@ import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { stillUnlocked } from "./programs-now";
 import { endedIn } from "./pool-end";
+import { clockSecs, lockDate, lockOf } from "./lock";
 import { PlanRefusal } from "./lp-withdraw";
 import { discoverRiskCfg, RC_CFG_SIZE, vaultNow } from "./rc";
 import { rentFor } from "../../rent";
 import { priceNow, relayRootOf } from "../token-launch/plans";
 import { isRefusedAfterSigning } from "@/lib/error-text";
-import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
+import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast } from "@/lib/tx";
+import { orUndefined } from "../../within";
 import { formatUnits } from "../../units";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 import { FUNDING_STAYS, POOL_COSTS, fundingStays, spreadProblem } from "../launcher/token-costs";
@@ -170,6 +172,8 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
 export interface EnableChain extends TradingState {
   /** the market is winding down, resolved or closed, or its pool's date has come (pool-end.ts): nobody can trade on it again */
   closed?: boolean;
+  /** the creator's notice on the vault, once given: when it ends, and whether the chain's clock has reached that */
+  notice?: { end: bigint; ran: boolean };
   /** its funding never fades (token-costs.ts): no liquidity goes in from here */
   stays?: boolean;
   cfg: RiskCfg | null; cfgAddress: PublicKey | null;
@@ -195,8 +199,8 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   const [li, pool, clock] = found ? await ctx.conn.getMultipleAccountsInfo([found.cfg.lpPortfolio, found.address, SYSVAR_CLOCK_PUBKEY], "confirmed") : [], lp = li ? vaultNow(m, market, parsePortfolio(Buffer.from(li.data))) : null;
   // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
   if (found && !lp) throw new Error(LP_NOT_SHOWN);
-  const over = pool ? await endedIn(ctx, pool.data, clock?.data) : false;
-  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE || over, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
+  const over = pool ? await endedIn(ctx, pool.data, clock?.data) : false, end = pool ? lockOf(pool.data)?.end ?? null : null, now = clockSecs(clock?.data);
+  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE || over, ...(end !== null && now !== null ? { notice: { end, ran: now >= end } } : {}), ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); InitRisk of a launched market is refused without it (notAuthority 1039) */
@@ -226,6 +230,28 @@ export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read =
     await sleep(500);
   }
   throw new Error(OPEN_NOT_SHOWN);
+}
+
+/** the market ended while the wallet asked: nothing was sent (#4255) */
+export const MARKET_ENDED_SIGNED = "This market ended while your wallet asked, so nothing was sent.";
+/** the words by which a sentence says that the money went in (useMarketLimits reads them) */
+const IN_VAULT = "Your USDC is in its vault.";
+export const moneyWentIn = (message: string): boolean => message.includes(IN_VAULT);
+/** who reads it: the press that opened the market, the one that added to its vault, or one that only found it over */
+const OVER = { opening: "This market ended while you were opening it.", adding: "This market ended while you were adding to it.", found: "This market has ended." } as const;
+/**
+ * A market that is over with money in its vault, and the way to it (#4255). A vault of a launched market is locked, and pays after its creator's notice: `notice` is what the chain
+ * says of one that was given; null: it was not read, so no time is named
+ */
+export const endedFilled = (how: keyof typeof OVER, notice?: EnableChain["notice"] | null): string => {
+  const way = notice === null || notice?.ran ? " to see what you can take out" : `: a locked vault pays ${notice ? `from ${lockDate(notice.end)}` : "7 days after you give notice there"} and once nobody has a position`;
+  return `${OVER[how]} ${IN_VAULT} Press Manage on it under My markets${way}.`;
+};
+export const ENDED_FILLED = endedFilled("opening");
+/** whether the market has ended by now (closed: resolved, wound down, or its pool's date came). A read that fails or is late, 2 seconds at the most, says false: a slow node never stops an opening */
+export async function endedNow(d: Pick<AddonFlowDeps, "ctx" | "wallet">, market: PublicKey, read: Read = readEnableChain): Promise<boolean> {
+  const s = await orUndefined(new Promise<EnableChain>((ok) => ok(read(d.ctx, market, d.wallet.publicKey))), 2_000);
+  return s?.closed === true;
 }
 
 /** a node's answer that says it did not take the transaction (all of 4xx but a time-out; a 429 is said in its own words) */
@@ -259,6 +285,8 @@ const refills = (() => {
 const sent = new Map<string, number[]>();
 export const OPENED_BEFORE = "This market was opened before and has an empty vault now. Nothing was sent. You can add to your vault on your portfolio.";
 export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
+/** the same where its vault holds money, from another tab or an earlier press */
+export const MARKET_CLOSED_FILLED = "This market has closed, so nothing was sent. The USDC in your vault on it is under My markets.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
 export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
 /**
@@ -314,7 +342,7 @@ export const depositUnclear = (market: PublicKey): boolean => Date.now() - refil
 export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; before?: TransactionInstruction[] } = {}): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
-  if (st.closed) throw new Error(MARKET_CLOSED);
+  if (st.closed) throw new Error(st.lpEquity > 0n ? MARKET_CLOSED_FILLED : MARKET_CLOSED);
   if (st.stays && st.stage !== "ready") throw new Error(FUNDING_STAYS); // neither opened nor filled up again
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's vault belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
@@ -326,11 +354,16 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   if (relevant.length) throw refusalError(relevant);
   const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record, before, saidUnlocked: a.saidUnlocked }));
   if (!st.cfg) {
-    const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
-    return { signatures: [signature], state: await waitOpen(d, a.market, read) };
+    // a wallet that signs before it sends is asked once more between its signature and the sending: a market that ended meanwhile gets nothing sent (#4255)
+    const w = d.wallet, signsFirst = w.signTransaction ? { signTransaction: async (tx: Transaction) => { const signed = await w.signTransaction!.call(w, tx); if (await endedNow(d, a.market, read)) throw markNotBroadcast(new Error(MARKET_ENDED_SIGNED)); d.press?.check(); /* the look took time: the page may have been left in it */ return signed; } } : {};
+    const { signature } = await runPlan({ ...d, wallet: { ...w, publicKey: w.publicKey, ...signsFirst } as typeof w }, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
+    const state = await waitOpen(d, a.market, read);
+    if (state.closed) throw new Error(endedFilled("opening", state.notice));
+    return { signatures: [signature], state };
   }
   const signature = await sendDeposit(d, a.market, "Adding to your vault…", plan);
   const state = await waitOpen(d, a.market, read);
   depositDone(a.market, signature);
+  if (state.closed) throw new Error(endedFilled("adding", state.notice));
   return { signatures: [signature], state };
 }

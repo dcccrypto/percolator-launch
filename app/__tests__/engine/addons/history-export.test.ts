@@ -20,6 +20,10 @@ describe("history: export", () => {
     expect(head).toBe("time (UTC),market,side,what,tokens,price (USDC),value (USDC),transaction,market address");
     expect(line).toBe("2026-12-26T01:00:00.000Z,RAY,long,trade,2,1.5,3.00,sig,A");
   });
+  it("a market's end says closed, as the page does, not the side of the trade that closed it", () => {
+    const lines = tradesCsv([t({ kind: "wind_down_close", side: "short" }), t({ is_liquidation: true })], named).split("\r\n").slice(1).map((l) => l.split(",").slice(2, 4));
+    expect(lines).toEqual([["closed", "market ended"], ["long", "liquidated"]]);
+  });
   it("leaves unknown units empty and keeps a name from being a formula", () => {
     const line = tradesCsv([rows[1]!], named).split("\r\n")[1]!;
     expect(line).toBe(`2026-12-26T01:00:00.000Z,"'=HYPERLINK(""x""),b",short,trade,,,3.00,sig,B`);

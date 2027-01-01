@@ -19,11 +19,11 @@ import type { Press } from "@/lib/engine/press";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
-import { depositUnclear, openTradingFlow, REFILL_BUSY, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { depositUnclear, moneyWentIn, openTradingFlow, REFILL_BUSY, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { moneyToast } from "@/components/lean/addons/money-toast";
 import { planNotice, planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { planCloseHolders } from "@/lib/engine/addons/views/closing";
-import { CAN_TAKE_ALL } from "@/lib/engine/addons/views/lock";
+import { CAN_TAKE_ALL, CLOSE_PRICE } from "@/lib/engine/addons/views/lock";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
 import { readStart } from "@/lib/engine/addons/views/start-money";
 import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
@@ -93,7 +93,7 @@ async function told<D extends { onStatus?: (s: string) => void }>(title: string,
   try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(typeof done === "string" ? done : done(r), r.signature); return r; } catch (e) {
     // what cannot be told is not known; and the caller, whose amount box waits for it, always gets the press's own error
     let open: boolean; try { open = !!unclear?.(e); } catch { open = true; }
-    if (open) t.fail(friendlyRpcError(e), null); else t.error(e); throw e;
+    if (open) t.fail(friendlyRpcError(e), null); else if (e instanceof Error && moneyWentIn(e.message)) t.fail(e.message, true); /* the one refusal after the money went in */ else t.error(e); throw e;
   }
 }
 /** the creator's page has no other line for it: without the toast a deposit that landed, and one that was refused, both said nothing there */
@@ -157,7 +157,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     enableTrading: (a, settle) => run("enable trading", a.market, (d) => told(a.refill ? "Add to your vault" : "Finish opening", openedText(a.refill), d, async (s) => { const r = await openTradingFlow(s, a); return { signature: r?.signatures?.[0], ...r }; }, (e) => depositUnclear(a.market) && !(e instanceof Error && e.message === REFILL_BUSY)), settle, "Trading is open").finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
     endMarket: (cfgAddress) => run("end the market", cfgAddress, (d) => told("End the market", "The market has ended. This page shows what can be withdrawn.", d, (s) => runPlan(s, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "The market has ended. This page shows what can be withdrawn.").finally(() => setPressCount((n) => n + 1)),
     giveNotice: (cfgAddress) => run("give notice", cfgAddress, (d) => told("Give notice", "Notice given. The 7 days have started.", d, (s) => runPlan(s, "Approve it in your wallet: the 7 days start, and this cannot be taken back.", () => planNotice(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Notice given. The 7 days have started.").finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
-    closeLeft: (cfgAddress) => run("close open positions", cfgAddress, (d) => told("Close open positions", CLOSED_LEFT, d, (s) => runPlan(s, `Approve it in your wallet: positions that are left here are closed at the market's price, yours with them if you have one. That price can be behind the token's. ${CAN_TAKE_ALL}`, () => planCloseHolders(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, CLOSED_LEFT).finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
+    closeLeft: (cfgAddress) => run("close open positions", cfgAddress, (d) => told("Close open positions", CLOSED_LEFT, d, (s) => runPlan(s, `Approve it in your wallet: positions that are left here are closed, yours with them if you have one. ${CLOSE_PRICE} The market's price can be behind the token's. ${CAN_TAKE_ALL}`, () => planCloseHolders(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, CLOSED_LEFT).finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
     settleOthers: (cfgAddress) => run("settle open positions", cfgAddress, (d) => told("Settle open positions", "Settled. The page shows what is left.", d, (s) => runPlan(s, "Settling what others left open…", () => planSettleOthers(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Settled. The page shows what is left.").finally(() => setPressCount((n) => n + 1)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {

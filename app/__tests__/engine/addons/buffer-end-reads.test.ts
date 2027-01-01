@@ -61,11 +61,11 @@ it("what is held is read now: a list of records from before the last payout is n
 });
 it("ended under a config from before: as before", async () => {
   set(false, 0n); market(2, 50n * U);
-  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: true, fees: 50n * U, toBuffer: null });
+  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: true, settled: true, fees: 50n * U, toBuffer: null, atMost: null });
 });
 it("a running market reads no config and is as before", async () => {
   set(true, 0n); market(0, 50n * U);
-  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, fees: 50n * U, toBuffer: null });
+  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: false, fees: 50n * U, toBuffer: null, atMost: null });
   expect(cfgReads).toBe(0);
 });
 it("the creator's part is of the fees that wait", async () => {

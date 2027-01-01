@@ -31,6 +31,7 @@ const json = (x: object, status = 200) => new Response(JSON.stringify(x), { stat
 const api = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/lean/tokens")) { if (searches.length) return searches.shift()!(); const q = decodeURIComponent(url.split("q=")[1] ?? ""), all = [token(good, "BONK", "ok"), token(other, "BONK2", "ok"), token(bad, "RUG", "refused", [NO, "second"])]; return json({ results: all.filter((t) => q.length < 32 || t.mint === q) }); }
   if (init?.method === "POST") { if (offers.length) return offers.shift()!(); return json({ status: funded ? "exists" : "unfunded", ...(funded ? {} : { lamports: 4_899_840 }), feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5_000, spreadBps: 200, priceUsd: 0.000023 }); }
+  if (url === "/api/lean/qualifying") return json({ results: [] });
   return json({ program: "p", set: "s", feeds: [] });
 });
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -99,6 +100,23 @@ describe("what the server offers for it", () => {
     fireEvent.click(screen.getByTestId("launch-offer-failed").querySelector("button")!); await tick(50); expect(submit().disabled).toBe(false); cleanup();
     offers.push(async () => json({ error: "You can start 5 price feeds an hour. Try again later.", retryAfterSec: 90 }, 429)); await picked(); expect(text("launch-offer-failed")).toContain("Try again in 90 seconds");
   });
+});
+
+describe("a pool sum the search could not read", () => {
+  /** a search that was too busy for this token's pools, as the server says it: no sum, to be judged later; the quote that follows passes */
+  const unread = async () => {
+    const t = token(good, "BONK", "ok");
+    searches.push(async () => json({ results: [{ ...t, liquidityUsd: null, check: { ...t.check, status: "refused", later: true, reasons: [NOT_CHECKED] } }] }));
+    await open({ mint: good }); await tick(400);
+  };
+  const lp = () => (screen.getByTestId("launch-lp") as HTMLInputElement).value, put = (v: string) => fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: v } });
+  it("the smallest vault is offered and the page says why, whatever is typed", async () => {
+    await unread(); expect(lp()).toBe("100");
+    const words = "What this token's pools hold could not be read, so 100 USDC is offered. With more than they can carry, a stranger can push the price and take from your vault.";
+    expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false);
+    put("2000"); expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false); // typing more stays the creator's choice
+  });
+  it("the search read it: nothing changes", async () => { await picked(); expect(lp()).toBe("680"); expect(text("launch-depth-unread")).toBeNull(); });
 });
 
 describe("before the press", () => {
@@ -237,7 +255,7 @@ describe("the press", () => {
     } finally { api.mockImplementation(usual); window.history.replaceState(null, "", "/"); }
   });
   // F34 (David, 26 Dec: "maybe we have trending tokens section here")
-  it("trending tokens without a market: logo, price, 24 h change and money in pools; what is not known is not shown, and with nothing to show there is no block", async () => {
+  it("trending tokens without a market: logo, price, 24 h change and money in pools; what is not known is not shown, and with nothing to show the block stays and says so", async () => {
     const usual = api.getMockImplementation()!, moved = { ...token(other, "BONK2", "ok"), change24h: -4.2 }, quiet = { ...token(good, "BONK", "ok"), priceUsd: null, liquidityUsd: null };
     let results: object[] = [moved, quiet];
     api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/qualifying" ? json({ results }) : usual(url, init)));
@@ -246,7 +264,7 @@ describe("the press", () => {
       expect(text("start-qualifying")).toContain("Trending");
       expect(text(`trending-${other}`)).toContain("$0.0₄2300"); expect(text(`trending-${other}`)).toContain("-4.20%"); expect(text(`trending-${other}`)).toContain("$80K");
       expect(text(`trending-${good}`)).not.toMatch(/[$%–]|pool/); cleanup();
-      results = []; await open(); await tick(50); expect(screen.queryByTestId("start-qualifying")).toBeNull();
+      results = []; await open(); await tick(50); expect(text("trending-empty")).toContain("No trending token is open for a new market right now.");
     } finally { api.mockImplementation(usual); }
   });
   it("every wallet prompt is named with its reason before the press, and a running launch shows its clock", async () => {

@@ -25,7 +25,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 
 **In a fast crash, a position near the margin line can end with nothing.** While it still has 10 % at the market's price, it is not closed until the market's price is within 1 % of the token's. That protects you from a short push. But if the fall goes on, nothing may be left. In 28 of 340 test cases it ended with nothing, where an earlier close would have left 1.8 % to 5.7 % of the position.
 
-**After a creator's notice** on a market with a locked vault, anybody can close you from 7 days after it: while you are over the margin line, at up to 1 % from the market's price (up to 10 % if the vault is at its stop, as on any day). It can happen while the market's price is still behind the token's, and what you would have won by the rest of that run is lost then. Under the margin line, count on the two rules above: a close there can leave nothing. The market's page and your portfolio show the date from the day of the notice on.
+**After a creator's notice** on a market with a locked vault, anybody can close you from 7 days after it: while you are over the margin line, at up to 1 % from the market's price (up to 10 % if the vault is at its stop, as on any day). It can happen while the market's price is still behind the token's, and what you would have won by the rest of that run is lost then. Under the margin line a close can leave nothing. From a day after the date, the rule above that holds a close until the market's price is within 1 % of the token's is not promised: do not count on it. The market's page and your portfolio show the date from the day of the notice on.
 
 ## A close can wait
 
@@ -40,6 +40,8 @@ Under the margin line you can lose everything left, if the token's price is far 
 ## Devices and orders
 
 Adding or removing a device cancels an order of yours that has not filled yet, and can cancel a close you asked for with your wallet. Look at your position afterwards. Orders that another allowed device has signed ahead, for later, stay good. Orders signed by a device you have removed are refused.
+
+After a reload during **Deposit and long**, the page's notice about it is not always right. It can name money that you have since taken out elsewhere, or say that nothing was opened although your order filled and the account was closed and opened again on another device, or while a copy of the tab still has the order on its way. It names no market, and a press that is then refused still takes it off the page, or keeps it from being shown at all. Read the figures of the market itself before you press again. Long after the press, a deposit that the chain has not yet confirmed can be treated as not having happened, and the page then says nothing about it.
 
 ## Gains are not promised
 
@@ -61,4 +63,6 @@ When losses use up a market's insurance fund, the market closes and everyone is 
 - After a very deep fall (more than about 90 %) a market has little room left. Holders can still leave.
 - If a token falls by about 99.9 % after its market was launched (99 % for one that was very cheap then) while somebody has a position, the market's price stops moving. It does not come back, even if the token does. No new positions can open, and the way out is for the market to end.
 - The price servers see an order before it fills.
+- After the date in a creator's notice, the page still lets you add money behind a position you still have in that market. Nothing new can be opened with it. Do not add any then: close the position. No new stake can be added to its insurance fund then, and a stake that is in it can still be used up by the losses of positions that are open.
+- A token's picture comes from hosts we do not run. While many of them are away, another token can show its letter instead of its picture, for a long time where nothing caches pictures in front of the site.
 - Some closes that you did not ask for are missing in the history, or stand there without side and price, sometimes without size too: when an account lost more than it had, when a market ended, and one of the two when positions are closed against each other. Your position and your money are read from the chain and stay right.

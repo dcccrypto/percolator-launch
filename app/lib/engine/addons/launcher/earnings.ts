@@ -168,10 +168,11 @@ async function keepingCfgs(ctx: AddonsContext): Promise<readonly PublicKey[]> {
 }
 
 /**
- * `fees`: what waits in the market to be paid out. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
- * `resolved`: a withdrawal request's limit does not count. `atEnd`: the market has ended and keeps the stakers' part (at-end.ts)
+ * `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
+ * For what a leaver may lose, neither of which a second read can lower: `settled`, the market's own status; `atMost`, what of the fees its record gives the loss buffer; null: no record was read.
+ * `atEnd`: the market has ended and keeps the stakers' part (at-end.ts)
  */
-export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; atEnd?: AtEnd }
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; atEnd?: AtEnd }
 /** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records. The market of a config that keeps is never closed */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
@@ -188,16 +189,17 @@ export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId:
       const [pool, newShares] = await Promise.all([m.bufferAuth && fees ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, fees ? newSharesThere(ctx) : false]);
       const part = fees ? feeParts(rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer : 0n;
       // its pool's program may count the request's limit also after the end: then the page must not promise more
-      return { resolved: false, fees, toBuffer: 0n, atEnd: { record: row.record, cfg: rec.cfg, ...(rec.kept > 0n ? { keptAt: rec.keptAt } : {}), kept: rec.kept + part, unsplit: fees } };
+      return { resolved: false, settled: true, fees, toBuffer: 0n, atMost: fees ? feeParts(rec, fees, { buffer: true, pool: false }).buffer : 0n, atEnd: { record: row.record, cfg: rec.cfg, ...(rec.kept > 0n ? { keptAt: rec.keptAt } : {}), kept: rec.kept + part, unsplit: fees } };
     }
   }
   // the request's limit is lifted by the InsuranceModule of the same update as the launcher
-  const resolved = m.status === STATUS.RESOLVED && (await newSharesThere(ctx)), fees = m.rewardAccrued;
-  if (fees === 0n || !part) return { resolved, fees, toBuffer: fees === 0n ? 0n : null };
+  const settled = m.status === STATUS.RESOLVED, resolved = settled && (await newSharesThere(ctx)), fees = m.rewardAccrued, none = fees === 0n ? 0n : null;
+  if (fees === 0n || !part) return { resolved, settled, fees, toBuffer: none, atMost: none };
   const row = await recordAt(ctx, market, marketId);
-  if (!row) return { resolved, fees, toBuffer: null };
+  if (!row) return { resolved, settled, fees, toBuffer: null, atMost: null };
   const [pool, newShares] = await Promise.all([m.bufferAuth ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, newSharesThere(ctx)]);
-  return { resolved, fees, toBuffer: feeParts(row.rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer };
+  const buffer = (there: boolean) => feeParts(row.rec, fees, { buffer: there, pool: false }).buffer;
+  return { resolved, settled, fees, toBuffer: buffer(takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares))), atMost: buffer(true) };
 }
 
 /** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */

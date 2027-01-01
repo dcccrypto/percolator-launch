@@ -30,7 +30,7 @@ const stake = (o: { cash?: bigint; unlock?: bigint; most?: bigint; kept?: bigint
   return { address: key(), receipt: { shares }, pool: { address: key(), market, marketId: 1n, withdrawDelaySlots: 4_500n, cooldownSlots: 0n, slot: 10_000n, cash, money: cash, pool: { totalShares: shares, dex }, closed: cash ? null : "the pool has lost everything" }, worth: cash, cooldownUntil: 0n,
     request: o.unlock === undefined ? null : { shares, most: (o.most ?? 100n) * U, unlockSlot: o.unlock }, ...(o.kept === undefined ? {} : { atEnd: atEnd(o.kept) }) } as never;
 };
-const ended = (kept: bigint, fees = 0n) => ({ resolved: false, fees: fees * U, toBuffer: 0n, atEnd: atEnd(kept, fees * U) });
+const ended = (kept: bigint, fees = 0n) => ({ resolved: false, settled: true, fees: fees * U, toBuffer: 0n, atMost: 0n, atEnd: atEnd(kept, fees * U) });
 const at = { receipt: key(), owner: wallet };
 const show = () => render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
 beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; }); afterEach(cleanup);

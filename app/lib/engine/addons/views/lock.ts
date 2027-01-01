@@ -7,7 +7,8 @@ import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 
 const CFG_SIZE = 472, LOCK_BIT = 0x80, MARK_A = 0x31765f4b434f4c50n, MARK_B = 0xd3a97c1e5b60f284n, NEVER = 0xffffffffffffffffn;
 export const NOTICE_SECS = 604_800n;
-/** said before a press of "Close what is left" (op 22): the price on chain is taken, and with little margin left nothing may remain */
+/** said before a press of "Close what is left" (op 22): how much worse than the price on chain it can fill (docs/lean-beta/risks.md), and that with little margin left nothing may remain */
+export const CLOSE_PRICE = "A position over the margin line closes at up to 1 % worse than the market's price (up to 10 % if the vault is at its stop).";
 export const CAN_TAKE_ALL = "If yours is at or near liquidation, you can lose all that is left of it.";
 /** null: a pool without a lock. `end`: chain time in seconds; null: no notice given yet. A DataView: a browser's Buffer has no BigInt reads */
 export function lockOf(cfg: Uint8Array): { end: bigint | null } | null {
@@ -27,15 +28,21 @@ export const noticeIx = (program: PublicKey, a: { cfg: PublicKey; creator: Publi
 export const lockDate = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 /** "8 January": where the year and the hour have no room */
 export const lockDay = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long" });
-const clocks = new WeakMap<object, { shown: bigint; kept: bigint | null; last: bigint }>();
-/** the chain's clock as `conn` showed it. A time that two reads in a row have reached is kept (the same answer again is one read: the RPC proxy may repeat it): a node that is behind does not turn it back. One read alone is shown but not kept, so one from a node that is ahead is gone with the next good one.
- *  A read without the clock goes by the one before */
+/** how many of the latest reads are looked through for a second one that reached a time: enough for a node behind that answers every other read, and no more, since a node ahead holds for as long */
+const LATEST = 4;
+const clocks = new WeakMap<object, { shown: bigint; kept: bigint | null; latest: bigint[] }>();
+/** the chain's clock as `conn` showed it. A time that two reads in a row have reached is kept (the same answer again is one read: the RPC proxy may repeat it): a node that is behind does not turn it back.
+ *  A time that two different ones of the last `LATEST` reads have reached holds too, while they are among those: a node that is behind may answer every other read. One read alone is shown but not kept, so one
+ *  from a node that is ahead is gone with the next good one. A read without the clock goes by the one before */
 export const clockKept = (conn: object, read: bigint | null): bigint | null => {
   const was = clocks.get(conn);
   if (read === null) return was?.shown ?? null;
-  const both = was && was.last !== read ? (was.last < read ? was.last : read) : null, before = was?.kept ?? null, kept = both !== null && (before === null || both > before) ? both : before;
-  const shown = kept !== null && kept > read ? kept : read;
-  clocks.set(conn, { shown, kept, last: read }); return shown;
+  const latest = [...(was?.latest ?? []), read].slice(-LATEST), last = was?.latest.at(-1);
+  const both = last !== undefined && last !== read ? (last < read ? last : read) : null, before = was?.kept ?? null, kept = both !== null && (before === null || both > before) ? both : before;
+  const second = [...new Set(latest)].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))[1];
+  let shown = read;
+  for (const x of [kept, second]) if (x !== null && x !== undefined && x > shown) shown = x;
+  clocks.set(conn, { shown, kept, latest }); return shown;
 };
 /** the closing date of a market, once its creator gave notice; `ended`: by the chain's clock of that read. `unread`: that clock is not known, so nothing is said of before or after. null: no lock, or no notice yet */
 export function closingOf(it: { lock?: { end: bigint | null; now?: bigint | null } }): { end: bigint; ended: boolean; unread?: true } | null {

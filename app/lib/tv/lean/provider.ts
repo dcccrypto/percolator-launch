@@ -10,6 +10,7 @@
  */
 import { indexMatchesMark, type IndexSymbol } from "@/lib/engine/index/candles";
 import { joinBars, ownBars, ownCandlesUrl } from "@/lib/engine/index/own";
+import { drawnBars, isQuiet } from "./drawn";
 import { RESOLUTION_SECONDS, normalizeBars, type BarsPage, type ChartDataProvider, type ProviderBar, type ProviderResolution } from "../data/provider";
 
 export interface ChartMarket {
@@ -75,13 +76,14 @@ export function historyFits(m: ChartMarket, lastClose: number, r: Refs): boolean
 }
 
 /**
- * The forming bar after one price. A new bar opens where the last one closed, so a pause in the stream (or a pool nobody traded in) leaves no step between bars.
+ * The forming bar after one price. A new bar opens where the last one closed, so a pause in the stream (or a pool nobody traded in) leaves no step between bars;
+ * after a hole too long to be drawn as quiet (drawn.ts) it opens at the price.
  * Never earlier than the last bar: TradingView refuses that.
  */
 export function foldPrice(last: ProviderBar | null, price: number, nowSec: number, res: ProviderResolution): ProviderBar {
   const size = RESOLUTION_SECONDS[res], t = Math.floor(nowSec / size) * size;
   if (!last) return { timeSec: t, open: price, high: price, low: price, close: price, volume: 0 };
-  if (t > last.timeSec) return { timeSec: t, open: last.close, high: Math.max(last.close, price), low: Math.min(last.close, price), close: price, volume: 0 };
+  if (t > last.timeSec) { const from = isQuiet(last.timeSec, t, size) ? last.close : price; return { timeSec: t, open: from, high: Math.max(from, price), low: Math.min(from, price), close: price, volume: 0 }; }
   return { ...last, high: Math.max(last.high, price), low: Math.min(last.low, price), close: price };
 }
 
@@ -102,6 +104,8 @@ export type HistoryState = "shown" | "refused" | "missing" | "at-mark";
 export const MARK_FOLLOW_MS = 2_000;
 /** a live price not repeated for this long is no longer the price now (the chart repeats a live one every 2 s) */
 export const LIVE_FOR_SECS = 30;
+/** flat bars that turn out to have had trades have the chart read again, this often at most: a history that always comes a minute or two late must not keep reloading it */
+export const REREAD_SECS = 600;
 /** after asking for the chart to be read again, ticks are left out this long at most */
 export const RELOAD_WAIT_SECS = 10;
 export interface LeanProviderDeps {
@@ -151,6 +155,8 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
   const unjudged = new Set<ProviderResolution>();
   /** asked to be read again: until then no tick is folded into the old bars */
   const reloading = new Map<ProviderResolution, number>();
+  /** when each chart was last read again for a flat bar that was wrong */
+  const reread = new Map<ProviderResolution, number>();
   const good = new Map<ProviderResolution, ProviderBar[]>();
   const mark = () => d.mark?.() ?? null;
   const fits = (close: number) => historyFits(m, close, { live: livePrice(), mark: mark(), markFresh: d.markFresh?.() ?? true });
@@ -216,7 +222,7 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
         // behind our own bars alone, an outside history that was not judged yet is not drawn
         const skip = refused || (bare.has(res) && keptOwn.has(res));
         const [theirs, mine] = await Promise.all([skip ? Promise.resolve([] as ProviderBar[]) : readSure(res, req.toSec).catch(() => [] as ProviderBar[]), readOwn(res, req.toSec)]);
-        const older = joinBars(theirs, mine, RESOLUTION_SECONDS[res]);
+        const older = drawnBars(joinBars(theirs, mine, RESOLUTION_SECONDS[res]), RESOLUTION_SECONDS[res], null, req.toSec);
         if (kind === "dex" && theirs.length) d.onPoolBars?.();
         return { bars: older, noMoreHistory: older.length === 0, source };
       }
@@ -272,6 +278,7 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
         const live = livePrice(), at = live ?? mark();
         if (at !== null) { bars = [foldPrice(null, at, now(), res)]; if (live === null && kind !== "mark") fromMark.add(res); }
       }
+      bars = drawnBars(bars, RESOLUTION_SECONDS[res]);
       atMark = fromMark.has(res);
       d.onHistory?.(atMark ? "at-mark" : refused ? "refused" : has && !answered ? "missing" : "shown");
       d.onOwn?.(mine.length > 0 && !extended);
@@ -282,7 +289,13 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
     subscribeBars(_slab, res, handlers, lastBar) {
       let heard = 0, tickedAt: number | null = null, stopped = false;
       const current = (): ProviderBar | null => last.get(res) ?? lastBar;
-      const push = (bar: ProviderBar) => { last.set(res, bar); handlers.onBar(bar); };
+      /** flat bars this chart drew where no history had one yet, with their price */
+      const guessed = new Map<number, number>();
+      const push = (bar: ProviderBar) => {
+        const drawn = drawnBars([bar], RESOLUTION_SECONDS[res], current());
+        for (const b of drawn.slice(0, -1)) if (b.volume === 0 && b.high === b.low) guessed.set(b.timeSec, b.close);
+        for (const b of drawn) { last.set(res, b); handlers.onBar(b); }
+      };
       const startOver = (t: number) => { heard = t; tickedAt = null; reloading.set(res, t + RELOAD_WAIT_SECS); handlers.onReset?.(); };
       const again = () => { if (!stopped) startOver(now()); };
       resetters.set(res, again);
@@ -308,8 +321,13 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
         // the history that was missing or refused is judged again, and if it is good the whole chart is read again, not only its newest bars
         if (bare.has(res) && theirs.length && accepts(theirs.at(-1)!.close, mine)) { bare.delete(res); keptOutside.set(res, theirs); handlers.onReset?.(); return; }
         const bars = joinBars(bare.has(res) ? [] : theirs, mine, RESOLUTION_SECONDS[res]);
+        // trades that were read late: the flat bars drawn over their time are taken back with the whole chart
+        const moved = bars.some((b) => { const p = guessed.get(b.timeSec); return p !== undefined && b.timeSec < (current()?.timeSec ?? 0) && (b.high !== p || b.low !== p); });
+        if (moved && now() - (reread.get(res) ?? -Infinity) >= REREAD_SECS) { reread.set(res, now()); handlers.onReset?.(); return; }
         // once accepted, a history is followed wherever it goes: a source that moves away from a mark that stands still is exactly what has to be seen
-        for (const b of bars.slice(-3)) {
+        const held = current()?.timeSec;
+        // every bar from the one on the chart on: one that was passed over would be drawn as quiet
+        for (const b of held === undefined ? bars.slice(-3) : bars.filter((x) => x.timeSec >= held)) {
           // a live price that stopped does not hold the close of a long bar: after a while the history's is the newer one
           const bar = mergeBar(current(), b, tickedAt === b.timeSec && now() - heard <= PAUSE_SECS);
           if (bar) push(bar);

@@ -8,7 +8,7 @@ A market has one source of liquidity: the person who launches it. That money is 
 
 Open **Launch** and search by name or mint address. The app says for each token whether it can have a market, and why not. It needs, among other things:
 
-- at least $25,000 in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora. A pool counts for at most twice its smaller side. DLMM pools do not count, and who owns them is not checked, also where a price reads one;
+- at least $25,000 in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora. A pool counts for at most twice its smaller side, and not at all when we find that one owner, or three, could empty it or leave too little in it (except the few we let in by name). DLMM pools do not count, and who owns them is not checked, also where a price reads one;
 - one pool with at least $5,500 on each side (the token, and SOL, USDC or USDT) near the price;
 - 24 hours of trading or more;
 - for an unverified token, nobody able to mint more of it or freeze holders.
@@ -75,7 +75,7 @@ Each market has an insurance fund. The vault is the other side of every trade an
 
 **What it can lose:** all of it. A crash can take the whole fund. How much survives depends on a service that closes broke accounts within seconds. We run one; nothing on chain makes sure of it. If losses use up the fund, the market closes.
 
-**Adding more:** press **Deposit** on your stake and type how much. Once a market has passed its closing date, this site takes no new stake for it; what is in comes out as described here.
+**Adding more:** press **Deposit** on your stake and type how much. Once a market has passed its closing date, this site takes no new stake for it; what is in comes out as described here. Until it is out, the fund still pays losses of positions left open, up to all of it.
 
 **Waiting time:** press **Withdraw** on your stake, type how much (or **Max**) and press **Ask for …**. You can take that out 4,500 slots (roughly 18 to 30 minutes) later, by pressing **Withdraw** again. The rest stays in. Until then you cannot add to that stake or ask for more.
 
