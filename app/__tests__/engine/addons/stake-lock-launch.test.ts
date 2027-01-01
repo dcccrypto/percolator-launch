@@ -1,11 +1,11 @@
 // @vitest-environment node
-/** A launch and the lock of the opening stake: the lock is used only where the page said so and the chain confirms it at the press, and it never stops a launch. On the real programs: stake-lock.it.test.ts */
+/** A launch and the lock of the opening stake: the lock is used only where the page said so and the chain confirms it at the press, and where it cannot be, the creator is asked. On the real programs: stake-lock.it.test.ts */
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ gate: true, asked: 0, chain: { stage: "none" } as Record<string, unknown>, env: null as unknown, sent: [] as string[], price: [] as unknown[], signed: [] as string[][], again: null as unknown, batchFails: null as null | ((label: string) => void),
   /** what the market reads as before the opening, and after it */ enable: { stage: "no-risk" } as Record<string, unknown>, opened: { stage: "ready" } as Record<string, unknown>,
-  /** the market has ended once this step has been sent (null: it has not) */ endedAfter: null as string | null, /** what the opening by itself is refused with */ openSays: null as string | null, /** the node does not answer the look at the market */ silent: false, /** the launch reads as over once this step has been sent (null: it does not) */ overAfter: null as string | null }));
+  /** the market has ended once this step has been sent (null: it has not) */ endedAfter: null as string | null, /** what the opening by itself is refused with */ openSays: null as string | null, /** the node does not answer the look at the market */ silent: false, /** the launch reads as over once this step has been sent (null: it does not) */ overAfter: null as string | null, /** what the chain shows of this wallet's other launches */ stopped: [] as unknown[] }));
 const lands = (label: string) => {
   if (label.startsWith("accounts")) h.chain = { stage: "made", lockReady: label === "accounts lock" }; if (label.startsWith("market")) h.chain = { ...h.chain, stage: "market", market: Keypair.generate().publicKey, relay: Keypair.generate().publicKey, maxOi: 1n, buffered: label !== "market apart", ...(label === "market lock" ? { locked: true, lockReady: false } : {}) };
   if (label === "stake lock") h.chain = { ...h.chain, buffered: true, locked: true, lockReady: false }; if (label.startsWith("price")) h.chain = { ...h.chain, stage: "priced", buffered: true };
@@ -15,7 +15,7 @@ vi.mock("@/lib/engine/addons/views/programs-now", async (o) => ({ ...(await o<ob
 vi.mock("@/lib/engine/addons/token-launch/plans", async (o) => ({ ...(await o<object>()), rentsAhead: () => {}, tokenLaunchEnv: async (_c: unknown, _of: unknown, locked = false) => ({ ...(h.env as object), ...(locked ? { lock: {} } : {}) }),
   planRehearsal: async () => plan("rehearsal"), planAccounts: async (_c: unknown, env: { lock?: object }) => plan(env.lock ? "accounts lock" : "accounts"), planLockAgain: async () => { const r = h.again; h.again = null; return r; }, readBuffer: async () => null,
   planMarket: async (_c: unknown, env: { lock?: object }, a: { apart?: boolean }) => plan(a.apart ? "market apart" : env.lock ? "market lock" : "market"), planStake: () => plan("stake lock"), planPrice: async (_c: unknown, _e: unknown, a: { stake?: object }) => { return plan(a.stake === undefined ? "price" : "price with stake"); } }));
-vi.mock("@/lib/engine/addons/token-launch/state", async (o) => ({ ...(await o<object>()), readTokenLaunch: async () => (h.overAfter !== null && h.sent.includes(h.overAfter) ? { ...h.chain, stage: "closed" } : { ...h.chain }), stoppedOnChain: async () => [] }));
+vi.mock("@/lib/engine/addons/token-launch/state", async (o) => ({ ...(await o<object>()), readTokenLaunch: async () => (h.overAfter !== null && h.sent.includes(h.overAfter) ? { ...h.chain, stage: "closed" } : { ...h.chain }), stoppedOnChain: async () => h.stopped }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readWalletQuote: async () => 10_000_000_000n, planOpen: async () => plan("open"), readEnableChain: async () => (h.silent ? new Promise<never>(() => {}) : { ...h.enable }), waitOpen: async () => ({ ...h.opened }), endedNow: async () => h.endedAfter !== null && h.sent.includes(h.endedAfter), openTradingFlow: async () => { if (h.openSays) throw new Error(h.openSays); h.sent.push("open"); return { signatures: ["o"], state: { ...h.opened } }; } }));
 vi.mock("@/lib/engine/addons/launcher/open", async (o) => { const real = await o<typeof import("@/lib/engine/addons/launcher/open")>(); return { ...real,
   // one approval for all, sent one after the other: the first by the sender, the others by sendStep
@@ -23,25 +23,27 @@ vi.mock("@/lib/engine/addons/launcher/open", async (o) => { const real = await o
   sendStep: async (_d: unknown, b: { plans: { label: string }[] }, i: number) => { const { label } = b.plans[i]!; h.batchFails?.(label); lands(label); h.sent.push(label); return "s"; } }; });
 vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: () => true, startsTooLow: () => false }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), prewarmTxLanding: () => {} }));
-import { ENDED_BUFFERED, UNKNOWN_MARKET, inLock, launchTokenFlow } from "@/lib/engine/addons/token-launch/flow";
+import { ENDED_BUFFERED, SECOND_BY_FINISH, UNKNOWN_MARKET, WALLET_TOO_LONG, askNoLock, inLock, launchTokenFlow, type LockAsk, type PlainOk } from "@/lib/engine/addons/token-launch/flow";
 import { ENDED_FILLED, MARKET_CLOSED, MARKET_ENDED_SIGNED } from "@/lib/engine/addons/views/enable";
 import { EngineRefusal } from "@/lib/engine/addons/context";
 import { TOO_LONG } from "@/lib/engine/addons/launcher/open";
 import { DEFAULT_BUFFER, DEFAULT_LIQUIDITY } from "@/lib/engine/addons/token-launch/terms";
 
 const k = () => Keypair.generate().publicKey, refused = (code: number) => new EngineRefusal(code, `refused ${code}`, "x", new Error("x")), once = (label: string, e: unknown) => { let n = 0; return (l: string) => { if (l === label && !n++) throw e; }; };
-function browser() {
-  const pushFeed = k(), feed = k(), m = new Map<string, string>(), me = k(); h.env = { cfgKey: k(), pushFeed, launcher: k(), cfg: {}, feedRelay: k(), percolator: k(), relayRoot: k() };
+function browser(feedRent = 0) {
+  const pushFeed = k(), feed = k(), m = new Map<string, string>(), me = k(), mint = k().toBase58(); h.env = { cfgKey: k(), pushFeed, launcher: k(), cfg: {}, feedRelay: k(), percolator: k(), relayRoot: k() };
   const conn = { getBlockHeight: async () => 1, getSlot: async () => 1, getBalance: async () => 5e9, getAccountInfo: async (a: PublicKey) => (a.equals(feed) ? { owner: pushFeed, data: Buffer.alloc(8), lamports: 1 } : null), getMultipleAccountsInfo: async (a: PublicKey[]) => a.map(() => null), getMinimumBalanceForRentExemption: async (n: number) => n * 7000, getProgramAccounts: async () => [] };
   const ctx = { conn, lean: { isTransientError: () => false, explainError: String }, dep: { launcher: { cfg: k(), program: k() }, feedRelay: k(), risk: { program: k() } } };
-  const press = (o: { resume?: boolean; said?: boolean; together?: boolean; fails?: (label: string) => void } = {}) => { h.batchFails = o.fails ?? null; const [note] = o.resume ? (JSON.parse([...m].find(([x]) => x.startsWith("percolator:token-launch"))![1]) as { record: string; relay: number[] }[]) : [];
+  const press = (o: { resume?: boolean; said?: boolean; together?: boolean; fails?: (label: string) => void; plainOk?: PlainOk; feed?: () => Promise<unknown> } = {}): Promise<{ said: string; plain: boolean; ask?: LockAsk }> => { h.batchFails = o.fails ?? null; const [note] = o.resume ? (JSON.parse([...m].find(([x]) => x.startsWith("percolator:token-launch"))![1]) as { record: string; relay: number[] }[]) : [];
     if (note) h.chain = { ...h.chain, relay: Keypair.fromSeed(Uint8Array.from(note.relay)).publicKey }; return launchTokenFlow({ ctx, store: { get: (x: string) => m.get(x) ?? null, set: (x: string, v: string) => void m.set(x, v), remove: (x: string) => void m.delete(x) }, sleep: async () => {}, now: () => 0,
-    wallet: { publicKey: me, signTransaction: async (t: Transaction) => t, ...(o.together ? { signAllTransactions: async (t: Transaction[]) => t } : {}) }, feed: async () => ({ status: "ready", feed: feed.toBase58(), oiCapUsd: 5000, lamports: 0, spreadBps: 100, flags: [] }),
-    ...(o.together ? {} : { sender: async ({ plan: p }: { plan: { label: string } }) => { o.fails?.(p.label); lands(p.label); h.sent.push(p.label); return "s"; } }) } as never,
-    { mint: k().toBase58(), symbol: "X", choices: { spreadBps: 150n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER }, ...(o.said === false ? {} : { stakeLocked: true }), ...(note ? { resume: new PublicKey(note.record) } : {}) }).then((r) => ({ said: r.state.stage as string, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, plain: false })); };
-  return { press, store: m };
+    wallet: { publicKey: me, signTransaction: async (t: Transaction) => t, ...(o.together ? { signAllTransactions: async (t: Transaction[]) => t } : {}) }, feed: async () => ({ status: feedRent ? "unfunded" : "ready", feed: feed.toBase58(), oiCapUsd: 5000, lamports: feedRent, spreadBps: 100, flags: [] }),
+    ...(o.feed ? { feed: o.feed } : {}), ...(o.together ? {} : { sender: async ({ plan: p }: { plan: { label: string } }) => { o.fails?.(p.label); lands(p.label); h.sent.push(p.label); return "s"; } }) } as never,
+    { mint, symbol: "X", choices: { spreadBps: 150n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER }, ...(o.said === false ? {} : { stakeLocked: true }), ...(o.plainOk ? { plainOk: o.plainOk } : {}), ...(note ? { resume: new PublicKey(note.record) } : {}) }).then((r) => ({ said: r.state.stage as string, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, plain: false, ...(e.name === "LockAsk" ? { ask: e as LockAsk } : {}) })); };
+  /** "Stake without the lock": the question stood, and the press goes again as the page sends it (useTokenLaunch) */
+  const yes = (asked: { said: string; ask?: LockAsk }, o: Parameters<typeof press>[0] = {}) => { const q = asked.ask; expect(q, asked.said).toBeTruthy(); expect(asked.said).toBe(askNoLock(q!.record !== null)); return press({ ...o, resume: q!.record !== null, plainOk: q!.answer }); };
+  return { press, yes, feed, store: m };
 }
-beforeEach(() => { Object.assign(h, { gate: true, asked: 0, chain: { stage: "none" }, sent: [], signed: [], again: null, batchFails: null, enable: { stage: "no-risk" }, opened: { stage: "ready" }, endedAfter: null, openSays: null, silent: false, overAfter: null }); });
+beforeEach(() => { Object.assign(h, { gate: true, asked: 0, chain: { stage: "none" }, sent: [], signed: [], again: null, batchFails: null, enable: { stage: "no-risk" }, opened: { stage: "ready" }, endedAfter: null, openSays: null, silent: false, overAfter: null, stopped: [] }); });
 /** what is said of the insurance stake after the money went into a market that is over: a locked one cannot be withdrawn yet */
 const LOCKED_LATER = "Your insurance stake can be withdrawn once this market has ended and is settled.", PLAIN_NOW = "Withdraw your insurance stake in your portfolio too.";
 /** the launch notes this browser keeps */
@@ -53,21 +55,31 @@ describe("a launch and the lock", () => {
     Object.assign(h, { chain: { stage: "none" }, sent: [] }); expect(await browser().press({ together: true })).toEqual({ said: "ready", plain: false }); expect(h.signed).toEqual([["accounts lock", "market lock", "price", "open"]]); expect(h.sent).toEqual(h.signed[0]);
   });
   it("the page did not say it: a plain deposit, whatever the chain has, and nobody is asked", async () => { expect(await browser().press({ said: false })).toEqual({ said: "ready", plain: false }); expect(h.sent).toEqual(["accounts", "market", "price", "open"]); expect(h.asked).toBe(0); });
-  it("the page said it and the chain does not confirm it: a plain deposit, and the creator is told", async () => { h.gate = false; expect(await browser().press()).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts", "market", "price", "open"]); });
-  it("the lock says no: the market is made without it, from the same accounts", async () => {
-    for (const code of [1400, 1405, 1410, 1411]) for (const together of [false, true]) { Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect(await browser().press({ together, fails: once("market lock", refused(code)) })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts lock", "market", "price", "open"]); if (together) expect(h.signed).toEqual([["accounts lock", "market lock", "price", "open"], ["market", "price", "open"]]); }
+  it("the page said it and the chain does not confirm it: asked before anything is paid, and a plain deposit only after the yes", async () => {
+    h.gate = false; const b = browser(), first = await b.press(); expect(first.said).toBe(askNoLock(false)); expect(h.sent).toEqual([]); expect(notesOf(b.store)).toEqual([]);
+    expect(await b.yes(first)).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts", "market", "price", "open"]);
+  });
+  it("the lock says no: asked, and after the yes the market is made without it, from the same accounts", async () => {
+    for (const code of [1400, 1405, 1410, 1411]) for (const together of [false, true]) {
+      Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(), first = await b.press({ together, fails: once("market lock", refused(code)) });
+      expect(first.ask?.record).toBeTruthy(); expect(h.sent).toEqual(["accounts lock"]);
+      expect(await b.yes(first, { together })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts lock", "market", "price", "open"]); if (together) expect(h.signed).toEqual([["accounts lock", "market lock", "price", "open"], ["market", "price", "open"]]);
+    }
   });
   it("the wallet's permission went to somebody else in the middle: the lock is made ready once more, and only once", async () => {
     const ready = { label: "ready", signers: [], instructions: [] }; expect(await browser().press({ fails: (() => { let n = 0; return (l: string) => { if (l === "market lock" && !n++) { h.again = ready; throw refused(4); } }; })() })).toEqual({ said: "ready", plain: false }); expect(h.sent).toEqual(["accounts lock", "market lock", "price", "open"]);
     Object.assign(h, { chain: { stage: "none" }, sent: [] }); const r = await browser().press({ fails: (l) => { if (l === "market lock") { h.again = ready; throw refused(4); } if (l === "ready") h.again = null; } }); expect(r.said).toMatch(/refused 4/); expect(h.sent.filter((x) => x.startsWith("market"))).toEqual([]);
   });
-  it("a wallet that signs all at once and refuses the batch as too long: nothing has left, and the launch starts again with the stake after the market, then without the lock", async () => {
+  it("a wallet that signs all at once and refuses the batch as too long: nothing has left, and the launch starts again with the stake after the market; without the lock only after the yes", async () => {
     const long = new Error("Transaction too large: 1250 > 1232"), refuses = (...labels: string[]) => (l: string) => { if (l.startsWith("accounts") && h.signed.at(-1)!.some((x) => labels.includes(x))) throw long; };
     expect(await browser().press({ together: true, fails: refuses("market lock") })).toEqual({ said: "ready", plain: false });
     expect(h.signed).toEqual([["accounts lock", "market lock", "price", "open"], ["accounts lock", "market apart", "stake lock", "price", "open"]]); expect(h.sent).toEqual(["accounts lock", "market apart", "stake lock", "price", "open"]);
-    Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect(await browser().press({ together: true, fails: refuses("market lock", "market apart") })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts", "market", "price", "open"]); expect(h.signed).toHaveLength(3);
-    // a wallet that refuses even that: three tries, and the launch says what the wallet said
-    Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect((await browser().press({ together: true, fails: refuses("market lock", "market apart", "market") })).said).toMatch(/too large/); expect(h.signed).toHaveLength(3); expect(h.sent).toEqual([]);
+    Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(), fails = refuses("market lock", "market apart"), asked = await b.press({ together: true, fails });
+    expect(asked.said).toBe(askNoLock(false)); expect(h.sent).toEqual([]); expect(h.signed).toHaveLength(2); expect(notesOf(b.store)).toEqual([]);
+    expect(await b.yes(asked, { together: true, fails })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts", "market", "price", "open"]); expect(h.signed).toHaveLength(3);
+    // a wallet that refuses even that: asked after two tries, and after the yes the launch says that the wallet makes it too long
+    Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); const c = browser(), all = refuses("market lock", "market apart", "market");
+    expect((await c.yes(await c.press({ together: true, fails: all }), { together: true, fails: all })).said).toBe(WALLET_TOO_LONG); expect(h.signed).toHaveLength(3); expect(h.sent).toEqual([]);
     // no other refusal starts it again
     Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect((await browser().press({ together: true, fails: (l) => { if (l === "accounts lock") throw new Error("User rejected the request."); } })).said).toMatch(/rejected/); expect(h.signed).toHaveLength(1);
   });
@@ -81,10 +93,11 @@ describe("a launch and the lock", () => {
     expect(await browser().press({ together: true, fails: once("market lock", long) })).toEqual({ said: "ready", plain: false }); expect(h.signed).toEqual([["accounts lock", "market lock", "price", "open"], ["market apart", "stake lock", "price", "open"]]); expect(h.sent).toEqual(["accounts lock", "market apart", "stake lock", "price", "open"]);
     Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect(await browser().press({ fails: once("market lock", long) })).toEqual({ said: "ready", plain: false }); expect(h.sent).toEqual(["accounts lock", "market apart", "stake lock", "price", "open"]);
   });
-  it("... and that stake is refused: what was signed for after it is not sent, and it goes in with the price", async () => {
+  it("... and that stake is refused: what was signed for after it is not sent, the creator is asked, and after the yes it goes in with the price", async () => {
     for (const together of [false, true]) {
       Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); const one = once("market lock", new Error("Transaction too large: 1250 > 1232")), two = once("stake lock", refused(1403));
-      expect(await browser().press({ together, fails: (l) => { one(l); two(l); } })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts lock", "market apart", "price with stake", "open"]);
+      const b = browser(), asked = await b.press({ together, fails: (l) => { one(l); two(l); } }); expect(h.sent).toEqual(["accounts lock", "market apart"]);
+      expect(await b.yes(asked, { together })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts lock", "market apart", "price with stake", "open"]);
     }
   });
   it("... or the wallet says no to it, or nobody knows whether it landed: nothing more is sent, and no market opens without its stake", async () => {
@@ -93,22 +106,63 @@ describe("a launch and the lock", () => {
       expect((await browser().press({ together, fails: (l) => { one(l); two(l); } })).said).toMatch(says); expect(h.sent).toEqual(["accounts lock", "market apart"]);
     }
   });
-  it("a launch that goes on from a market without its stake: that goes into its lock first; refused, or without the word for it, it goes in with the price, and the creator is told what the page had said otherwise", async () => {
+  it("a launch that goes on from a market without its stake: that goes into its lock first; refused, or without the word for it, the creator is asked before it goes in with the price", async () => {
     const STAKED = "stake lock";
     for (const [o, sent, plain] of [[{}, [STAKED, "price", "open"], false], [{ fails: once(STAKED, refused(1405)) }, ["price with stake", "open"], true], [{ gate: false }, ["price with stake", "open"], true], [{ lockReady: false }, ["price with stake", "open"], true], [{ said: false }, ["price with stake", "open"], /* the first press was made under those words */ true]] as const) {
       Object.assign(h, { gate: true, chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(), one = once("market lock", new Error("Transaction too large: 1250 > 1232")), two = once("stake lock", new Error("User rejected the request."));
       expect((await b.press({ fails: (l) => { one(l); two(l); } })).said).toMatch(/rejected/); h.sent = []; if ("gate" in o) h.gate = false; if ("lockReady" in o) h.chain = { ...h.chain, lockReady: false };
-      expect(await b.press({ resume: true, ...("fails" in o ? { fails: o.fails } : {}), ...("said" in o ? { said: false } : {}) })).toEqual({ said: "ready", plain }); expect(h.sent).toEqual(sent);
+      const r = await b.press({ resume: true, ...("fails" in o ? { fails: o.fails } : {}), ...("said" in o ? { said: false } : {}) });
+      if (plain) { expect(h.sent).toEqual([]); expect(r.ask?.answer.finish).toBe(true); }
+      expect(plain ? await b.yes(r, "said" in o ? { said: false } : {}) : r).toEqual({ said: "ready", plain }); expect(h.sent).toEqual(sent);
     }
   });
   it("... also when no lock was made for it, and when only an earlier press was made under those words", async () => {
     for (const later of [{}, { said: false }]) {
-      Object.assign(h, { gate: false, chain: { stage: "none" }, sent: [] }); const b = browser(); expect((await b.press({ fails: once("price", new Error("User rejected the request.")) })).said).toMatch(/rejected/); expect(h.chain.lockReady).toBe(false); expect(await b.press({ resume: true, ...later })).toEqual({ said: "ready", plain: true });
+      // the yes of the first press is not kept: a press that still has a stake to sign for asks again
+      Object.assign(h, { gate: false, chain: { stage: "none" }, sent: [] }); const b = browser(), first = await b.press(); expect((await b.yes(first, { fails: once("price", new Error("User rejected the request.")) })).said).toMatch(/rejected/); expect(h.chain.lockReady).toBe(false); expect(await b.press({ resume: true, ...later })).toEqual({ said: "ready", plain: true });
     }
     Object.assign(h, { gate: false, chain: { stage: "none" }, sent: [] }); const b = browser(); await b.press({ said: false, fails: once("price", new Error("User rejected the request.")) }); expect(await b.press({ resume: true, said: false })).toEqual({ said: "ready", plain: false });
   });
   it("a launch whose stake went in without its lock says so also when a later press opens it", async () => {
-    const b = browser(), no = once("market lock", refused(1400)), stop = once("price", new Error("User rejected the request.")); expect((await b.press({ fails: (l) => { no(l); stop(l); } })).said).toMatch(/rejected/); expect(await b.press({ resume: true })).toEqual({ said: "ready", plain: true });
+    const b = browser(), no = once("market lock", refused(1400)), stop = once("price", new Error("User rejected the request.")); const first = await b.press({ fails: no }); expect((await b.yes(first, { fails: stop })).said).toMatch(/rejected/); expect(await b.press({ resume: true })).toEqual({ said: "ready", plain: true });
+  });
+  // every other way to a stake outside the lock
+  it("the lock cannot be got ready for a launch that goes on: asked, and no market is made before the yes", async () => {
+    for (const together of [false, true]) {
+      Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(); await b.press({ together, fails: once("accounts lock", new Error("confirmation timeout: it may still land")) });
+      Object.assign(h, { chain: { stage: "made", lockReady: false }, sent: [], again: { label: "ready", signers: [], instructions: [] } });
+      const r = await b.press({ resume: true, together, fails: once("ready", refused(1)) }); expect(r.said).toBe(askNoLock(true)); expect(h.sent).toEqual([]);
+      expect(await b.yes(r, { together })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["market", "price", "open"]);
+    }
+  });
+  it("the stake's own step comes back too long, in a press that made the market and in one that goes on: the creator is asked", async () => {
+    const long = new Error("Transaction too large: 1250 > 1232");
+    for (const together of [false, true]) {
+      Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(), one = once("market lock", long), two = once("stake lock", long), r = await b.press({ together, fails: (l) => { one(l); two(l); } });
+      expect(r.said).toBe(askNoLock(true)); expect(h.sent).toEqual(["accounts lock", "market apart"]);
+      // "stop here, finish later": the next Finish launch meets the same wallet, and is asked too
+      // (a press that goes on signs the stake by itself, whatever the wallet can do: lib/tx.ts, here the stand-in sender)
+      const again = await b.press({ resume: true, fails: once("stake lock", long) }); expect(again.said).toBe(askNoLock(true)); expect(h.sent).toEqual(["accounts lock", "market apart"]);
+    }
+  });
+  it("asked before the price feed's rent: on a new launch, and on one that goes on with its market made", async () => {
+    // (the stand-in sender has no name for the rent's step: paying it would throw before any question)
+    h.gate = false; const b = browser(1); expect((await b.press()).said).toBe(askNoLock(false)); expect(h.sent).toEqual([]);
+    Object.assign(h, { gate: true, chain: { stage: "none" }, sent: [] }); const c = browser(); await c.press({ fails: once("price", new Error("User rejected the request.")) }); h.chain = { ...h.chain, buffered: false, locked: false, lockReady: false }; h.sent = [];
+    let asked = 0; expect((await c.press({ resume: true, feed: async () => { asked++; throw new Error("no server"); } })).said).toBe(askNoLock(true)); expect(asked).toBe(0); expect(h.sent).toEqual([]);
+  });
+  it("one by one, the accounts with the lock are too long: asked before anything is sent", async () => {
+    const b = browser(), r = await b.press({ fails: once("accounts lock", new Error("Transaction too large: 1250 > 1232")) });
+    expect(r.said).toBe(askNoLock(false)); expect(h.sent).toEqual([]); expect(notesOf(b.store)).toEqual([]);
+  });
+  it("the yes goes on as the press that asked: a market this wallet had on the token already is not asked about again, and one that is new since then stops it", async () => {
+    const b = browser(), open = () => ({ stage: "priced", buffered: true, feed: b.feed, market: k(), record: k() });
+    h.stopped = [open()]; h.enable = { stage: "ready" }; const r = await b.press({ fails: once("market lock", refused(1400)) }); expect(r.ask?.answer.finish).toBe(false);
+    // (without the yes this Finish is a new wish for a second market, and is asked about it)
+    expect((await b.press({ resume: true })).said).toBe(SECOND_BY_FINISH);
+    expect(await b.yes(r)).toEqual({ said: "ready", plain: true });
+    const c = browser(); Object.assign(h, { chain: { stage: "none" }, stopped: [] }); const q = await c.press({ fails: once("market lock", refused(1400)) }); h.stopped = [{ stage: "priced", buffered: true, feed: c.feed, market: k(), record: k() }];
+    expect((await c.yes(q)).said).toMatch(/just opened elsewhere/);
   });
   // #4255: a market that ends after the price step, or that is closed once its money is in
   it("(e) signed together, the market ends after the price step: the opening is not sent, and the press says it ended, with the stake's words", async () => {

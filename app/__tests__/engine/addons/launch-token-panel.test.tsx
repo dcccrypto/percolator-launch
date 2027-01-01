@@ -15,7 +15,7 @@ import { SWRConfig } from "swr";
 import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
-import { LaunchPaused, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
+import { askNoLock, LaunchPaused, LockAsk, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
 import { OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { resetFeedCache } from "@/lib/feeds/client";
 import { NOT_CHECKED } from "@/lib/feeds/rules";
@@ -419,6 +419,18 @@ describe("the lock of the insurance stake", () => {
   });
   it("said, and the stake went in without it: the page of the open market says so", async () => {
     up.stake = true; await picked(); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [], plainStake: true }); fireEvent.click(submit()); await tick(10); expect(text("done-plain-stake")).toBe("Your insurance stake went in without the program's lock. It stays in while the market runs, a rule of this site for now.");
+  });
+  it("the stake cannot go into the lock: one question with two answers, and nothing goes on by itself", async () => {
+    up.stake = true; const record = key().toBase58(), answer = { finish: false }, ask = (of: string | null) => Object.assign(new LockAsk(of), { answer });
+    for (const [of, later] of [[record, "Stop here, finish later"], [null, "Stop here, launch later"]] as const) {
+      h.flow.mockReset(); await picked(); h.flow.mockRejectedValueOnce(ask(of)); fireEvent.click(submit()); await tick(10);
+      expect(text("launch-error")).toBe(`BONK: ${askNoLock(of !== null)}`); expect(text("launch-ask-unlocked")).toBe("Stake without the lock"); expect(text("launch-ask-stop")).toBe(later); expect(screen.getByTestId("launch-ask").querySelectorAll("button")).toHaveLength(2);
+      await tick(60_000); expect(h.flow).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId("launch-ask-stop")); await tick(10); expect(screen.queryByTestId("launch-ask")).toBeNull(); expect(screen.queryByTestId("launch-error")).toBeNull(); expect(h.flow).toHaveBeenCalledTimes(1); cleanup();
+      h.flow.mockReset(); await picked(); h.flow.mockRejectedValueOnce(ask(of)); fireEvent.click(submit()); await tick(10); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("plainOk");
+      h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [], plainStake: true }); const yes = screen.getByTestId("launch-ask-unlocked"); fireEvent.click(yes); fireEvent.click(yes); await tick(10);
+      expect(h.flow).toHaveBeenCalledTimes(2); const sent = h.flow.mock.calls[1]![1]; expect(sent).toMatchObject({ plainOk: answer, stakeLocked: true, mint: good }); expect(sent.resume?.toBase58()).toBe(of ?? undefined); expect(text("done-plain-stake")).toContain("without the program's lock"); cleanup();
+    }
   });
   it("a launch that goes on: the lock is spoken of only where its stake can still go into it", async () => {
     up.stake = true; const chose = { spreadBps: "100", lpAmount: "70000000", bufAmount: "50000000" }, of = (state: object) => ({ launch: { record: key().toBase58(), market: key().toBase58(), mint: key().toBase58(), symbol: "WIF", chose }, state, unsure: false });

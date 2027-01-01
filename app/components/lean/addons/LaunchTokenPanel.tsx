@@ -194,6 +194,17 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
   if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={/* a finished launch may stand under an earlier config, with that one's split */ finishing ? null : split} plainStake={T.plainStake} onAgain={leave} />;
 
+  /** what stopped the last press. Where that is a question, it has its two answers under it */
+  const stopped = !T.error ? null : (
+    <div className="flex flex-col gap-2">
+      <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.ask ? `${T.ask.symbol}: ` : ""}{T.error}</p>
+      {T.ask && <div data-testid="launch-ask" className="flex flex-wrap gap-2">
+        <Button data-testid="launch-ask-unlocked" onClick={T.ask.yes}>Stake without the lock</Button>
+        <Button data-testid="launch-ask-stop" kind="quiet" onClick={T.ask.no}>Stop here, {T.ask.made ? "finish" : "launch"} later</Button>
+      </div>}
+    </div>
+  );
+
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-1">
       {!T.busy && half.map((u) => (
@@ -260,7 +271,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
                 </Facts>
                 {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{rules.lock ? LOCK_START : `${START_STAYS} ${NO_END}`} <Help label="when it comes back">{rules.lock ? LOCK_RULE : `${START_RULE} What is above it you can take out while nobody has a position.`} {lock ? HELD_RULE : STAKE_RULE}</Help></p>}
               </div>}
-              {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
+              {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && !T.goingOn && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">{sureHalf ? "Launching here makes a second market and pays again. Finish launch is above." : "Your earlier launch may still arrive: see above. Launching here may make a second market and pay again."}</p>}
               {!wallet.publicKey ? (
@@ -268,12 +279,12 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
               {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough devnet SOL for setup.</p>}
               {!T.busy && (short || lowSol) ? faucet : null}
-              {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.error}</p>}
+              {stopped}
             </div>
           </Card>
         </LaunchSettings>
       )}
-      {alone && T.error && <p data-testid="launch-error" role="alert" className="px-3 text-warn">{T.error}</p>}
+      {alone && T.error && (T.ask ? <div className="px-3">{stopped}</div> : <p data-testid="launch-error" role="alert" className="px-3 text-warn">{T.error}</p>)}
       {alone && T.busy && <Card pad><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /><p data-testid="launch-elapsed" className="mt-2 tabular-nums text-soft">Working: {elapsed} s.</p></Card>}
     </div>
   );
