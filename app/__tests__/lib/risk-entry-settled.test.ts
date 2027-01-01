@@ -209,7 +209,7 @@ describe("wiring: the risk surfaces read the risk entry, display keeps the entry
     "components/portfolio/PortfolioPositionsView.tsx",
     "components/trade/OtherMarketPositions.tsx",
     "hooks/usePortfolio.ts",
-    "app/trader/[wallet]/page.tsx",
+    "app/trader/[wallet]/RustPage.tsx",
   ])("%s: risk entry from the polled position", (f) => {
     expect(src(f)).toContain("entryPriceE6: pos.riskEntryPrice ?? pos.effectiveEntryPrice,");
   });

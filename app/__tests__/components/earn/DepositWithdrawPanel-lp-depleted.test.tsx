@@ -64,7 +64,7 @@ describe("Earn deposit note when the market's counterparty is out of funds", () 
 
   // Both Earn deposit surfaces render this panel; wiring only one would leave the other silent.
   it("both parents pass the market's lpDepleted", () => {
-    for (const rel of ["app/earn/[slab]/page.tsx", "components/earn/VaultDepositRail.tsx"]) {
+    for (const rel of ["app/earn/[slab]/RustPage.tsx", "components/earn/VaultDepositRail.tsx"]) {
       const src = readFileSync(join(__dirname, "..", "..", "..", rel), "utf8");
       expect(src, rel).toMatch(/lpDepleted=\{marketHealth\?\.lpDepleted === true\}/);
       expect(src, rel).toMatch(/const marketHealth = useSingleMarketHealth\(/);

@@ -55,7 +55,7 @@ describe("stake withdraw chips", () => {
   });
 
   it("the page uses them, disables Withdraw and says why", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "../../app/stake/page.tsx"), "utf8");
+    const src = fs.readFileSync(path.resolve(__dirname, "../../app/stake/RustPage.tsx"), "utf8");
     expect(src).toContain("setWithdrawAmount(stakeWithdrawChipAmount(withdrawMaxLpRaw(withdrawPosition), pct, withdrawPosition.lpDecimals))");
     expect(src).not.toMatch(/setWithdrawAmount\(val\.toFixed\(4\)\)/);
     expect(src).toMatch(/disabled=\{[^}]*withdrawExceeds[^}]*\}/);

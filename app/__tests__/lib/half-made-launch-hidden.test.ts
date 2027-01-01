@@ -56,7 +56,7 @@ describe("half-made launches are hidden by rule", () => {
     for (const slab of HALF_MADE) expect(HARDCODED_BLOCKED_SLABS).not.toContain(slab);
   });
   it("the three browse surfaces use the shared predicate", () => {
-    for (const f of ["app/trade/page.tsx", "components/trade/MarketSelector.tsx"]) {
+    for (const f of ["app/trade/RustPage.tsx", "components/trade/MarketSelector.tsx"]) {
       expect(readFileSync(join(__dirname, "../..", f), "utf8")).toMatch(/isBrowsableMarketRow\(/);
     }
     // The switcher builds its lists in lib/market-switcher-lists.ts: it must take its markets from

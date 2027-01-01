@@ -10,7 +10,7 @@ const src = (p: string) => readFileSync(join(__dirname, "../..", p), "utf8");
 
 describe("RC12 copy", () => {
   it("landing: no 'Perps' or 'DEX pool' in the headline or the value sentence", () => {
-    const page = src("app/page.tsx");
+    const page = src("app/RustPage.tsx");
     const hero = page.slice(page.indexOf("<h1"), page.indexOf("reveal-up\" style={{ animationDelay: \"0.18s\""));
     expect(hero).not.toMatch(/Perps|DEX pool/);
   });

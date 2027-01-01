@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 /** /trade in the trading layout (ui-relaunch-1224): on a phone the chart and the two buttons, the ticket in a sheet; from 768 px chart, dock and the ticket in the right-hand column. */
+import { sheetOpen } from "@/lib/chart-first";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -72,6 +73,9 @@ describe("/trade layout order", () => {
     const chosen = () => ["seat-side-long", "seat-side-short"].map((id) => screen.getByTestId(id).getAttribute("aria-checked"));
     fireEvent.click(screen.getByTestId("phone-short"));
     expect(sheet.hidden).toBe(false); expect(chosen()).toEqual(["false", "true"]);
+    // the order goes first: what waits for the sheet to shut (the chart, other pages' code) goes on then, not before
+    expect(sheetOpen()).toBe(true);
+    fireEvent.keyDown(document.body, { key: "Escape" }); expect(sheet.hidden).toBe(true); expect(sheetOpen()).toBe(false);
     fireEvent.click(screen.getByTestId("phone-long"));
     expect(sheet.hidden).toBe(false); expect(chosen()).toEqual(["true", "false"]);
     fireEvent.click(screen.getByTestId("phone-tab-pool"));

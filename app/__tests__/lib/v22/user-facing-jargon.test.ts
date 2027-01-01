@@ -58,7 +58,7 @@ describe("one name for staking", () => {
   });
   it("the page eyebrow no longer says 'insurance stake' over a 'Fee staking' title", () => {
     // RAW source: the eyebrow is JSX text that starts with "//", which the comment stripper would delete.
-    const raw = readFileSync(join(process.cwd(), "app/stake/page.tsx"), "utf8");
+    const raw = readFileSync(join(process.cwd(), "app/stake/RustPage.tsx"), "utf8");
     expect(raw).not.toMatch(/^\s*\/\/ insurance stake\s*$/m);
     expect(raw).toMatch(/^\s*\/\/ staking\s*$/m);
   });
@@ -66,11 +66,11 @@ describe("one name for staking", () => {
 
 describe("one name for the collateral: USDC", () => {
   const USER_FACING = [
-    "app/faucet/page.tsx",
+    "app/faucet/RustPage.tsx",
     "app/faucet/layout.tsx",
-    "app/stake/page.tsx",
-    "app/wallet/page.tsx",
-    "app/page.tsx",
+    "app/stake/RustPage.tsx",
+    "app/wallet/RustPage.tsx",
+    "app/RustPage.tsx",
     "components/playground/SimUsdcBalance.tsx",
     "components/earn/EarnVaultView.tsx",
     "components/create/CreateMarketWizard.tsx",

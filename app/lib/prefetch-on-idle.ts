@@ -6,7 +6,7 @@
  * has it (not Safari), otherwise a short timeout. Failures are ignored: the import runs again,
  * for real, when the tab mounts.
  */
-export function prefetchOnIdle(loaders: ReadonlyArray<() => Promise<unknown>>): () => void {
+export function prefetchOnIdle(loaders: ReadonlyArray<() => Promise<unknown>>, /** at the latest after */ withinMs = 4000): () => void {
   if (typeof window === "undefined" || loaders.length === 0) return () => {};
   const run = () => {
     for (const load of loaders) load().catch(() => {});
@@ -16,9 +16,9 @@ export function prefetchOnIdle(loaders: ReadonlyArray<() => Promise<unknown>>): 
     cancelIdleCallback?: (id: number) => void;
   };
   if (w.requestIdleCallback) {
-    const id = w.requestIdleCallback(run, { timeout: 4000 });
+    const id = w.requestIdleCallback(run, { timeout: withinMs });
     return () => w.cancelIdleCallback?.(id);
   }
-  const t = window.setTimeout(run, 1500);
+  const t = window.setTimeout(run, Math.min(1500, withinMs));
   return () => window.clearTimeout(t);
 }

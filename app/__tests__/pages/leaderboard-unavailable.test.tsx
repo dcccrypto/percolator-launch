@@ -14,7 +14,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({
   useWalletCompat: () => ({ publicKey: { toBase58: () => WALLET }, connected: true }),
 }));
 
-import LeaderboardPage from "@/app/leaderboard/page";
+import LeaderboardPage from "@/app/leaderboard/RustPage";
 
 const ok = () =>
   new Response(

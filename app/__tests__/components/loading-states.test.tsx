@@ -25,7 +25,7 @@ describe("LoadingValue", () => {
     // App bug 2026-10-29: TVL is also "—" while a bound vault has no program price yet.
     expect(rail).toContain('<Figure label="TVL" loading={!everLoaded || vaultUsd === null}');
     expect(rail).toContain("<LoadingValue loading={loading}>{value}</LoadingValue>");
-    const page = readFileSync(resolve(process.cwd(), "app/earn/[slab]/page.tsx"), "utf8");
+    const page = readFileSync(resolve(process.cwd(), "app/earn/[slab]/RustPage.tsx"), "utf8");
     expect(page).toContain("<LoadingValue loading={firstLoad || vaultUsd === null}>${formatCompact(vaultUsd ?? 0)}</LoadingValue>");
     expect(page).toMatch(/label="Withdrawal wait"\s*value=\{loadingText\(firstLoad,/);
     expect(page).toMatch(/label="Vault status"\s*value=\{loadingText\(firstLoad,/);

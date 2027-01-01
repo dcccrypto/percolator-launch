@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import fs from "fs";
 import path from "path";
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/page.tsx"), "utf8");
+const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/RustPage.tsx"), "utf8");
 
 function classesBefore(anchor: RegExp): string[] {
   const m = anchor.exec(SRC);

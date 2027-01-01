@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { stripPublicRpcKeys } from "./lib/public-env-guard";
+import { tvAheadFiles } from "./lib/tv/files";
 
 // S3-C10: never inline an RPC API key into the browser bundle (see lib/public-env-guard.ts).
 // Runs before the config object below is read, i.e. before any NEXT_PUBLIC_* is inlined.
@@ -81,6 +82,7 @@ const LEAN_BUILD = process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase
 const nextConfig = {
   env: {
     NEXT_PUBLIC_TV_LIBRARY_VERSION: tvLibraryVersion(),
+    NEXT_PUBLIC_TV_AHEAD: tvLibraryVersion() ? tvAheadFiles(path.join(process.cwd(), "public", "charting_library", "bundles")) : "",
     // v2.2 preview build tag (components/v22/BuildTag.tsx): public commit + deployment ids only, no secrets.
     NEXT_PUBLIC_BUILD_SHA: (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 9),
     // Sentry release = full commit SHA (Vercel, else local git). Public, no secret.

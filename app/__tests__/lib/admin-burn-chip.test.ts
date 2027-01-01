@@ -68,7 +68,7 @@ describe("no burn-admin overclaim on the surfaces #3463 / the review named", () 
     expect(src("components/layout/TickerBanner.tsx")).not.toMatch(/burn the admin key/i);
   });
   it("landing: the hero names the creator's key, and no 'once burned' claim", () => {
-    const p = src("app/page.tsx");
+    const p = src("app/RustPage.tsx");
     expect(p).not.toMatch(/can burn its own admin key/i);
     expect(p).not.toMatch(/once burned/i);
     expect(p).toContain("ADMIN_BURN_COPY.landing");

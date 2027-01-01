@@ -95,11 +95,12 @@ describe("Finding #12: ClosedSeats wallet switch leaks Wallet A status onto Wall
 });
 
 describe("Finding #13: Home page (/) in Lean long-tail mode contradicts any-token launch & immutable dials", () => {
-  it("CONTROL (classic) vs REPRO (lean longtail): Lean home claims BTC/SOL/ETH-only and falsely claims creator can still change leverage limit/size/extra fee", () => {
+  it("CONTROL (classic) vs REPRO (lean longtail): Lean home claims BTC/SOL/ETH-only and falsely claims creator can still change leverage limit/size/extra fee", async () => {
     // CONTROL: classic mode says any Solana token and does NOT make the false mutable-dials claim
     mocks.leanEngine = false;
     const { unmount } = render(<Home />);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Trade Solana tokens with leverage;");
+    // the older engine's page comes in a file of its own, a moment later
+    expect(await screen.findByRole("heading", { level: 1 }, { timeout: 10_000 })).toHaveTextContent("Trade Solana tokens with leverage;");
     fireEvent.click(screen.getByRole("button", { name: /Why it's different/i }));
     expect(document.body.textContent).toContain("Open a leveraged market for any Solana token");
     expect(document.body.textContent).not.toContain("Its creator can still change the leverage limit");

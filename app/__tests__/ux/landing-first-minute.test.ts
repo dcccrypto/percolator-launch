@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const src = readFileSync(resolve(process.cwd(), "app/page.tsx"), "utf8");
+const src = readFileSync(resolve(process.cwd(), "app/RustPage.tsx"), "utf8");
 const hero = src.slice(src.indexOf("─── Hero ───"), src.indexOf("─── Live market rail ───"));
 
 describe("landing hero (F11)", () => {
@@ -43,6 +43,6 @@ describe("RC9 (council r2 #8): the landing makes no promise that is false on dev
     const path = await import("node:path");
     const read = (f: string) => fs.readFileSync(path.join(process.cwd(), f), "utf8");
     expect(read("components/layout/TickerBanner.tsx")).not.toMatch(/deploy in 60 seconds/i);
-    expect(read("app/page.tsx")).not.toMatch(/Real oracle pricing|perpetual market for any/);
+    expect(read("app/RustPage.tsx")).not.toMatch(/Real oracle pricing|perpetual market for any/);
   });
 });

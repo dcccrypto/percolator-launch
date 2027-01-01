@@ -2,7 +2,6 @@
 import { useEffect, useState, type FC } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMaintenance } from "@/components/layout/MaintenanceBanner";
 import { useTheme } from "@/components/ui/ThemeToggle";
@@ -10,6 +9,7 @@ import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
 import { getNetwork } from "@/lib/config";
 import { Figure, Icon, IconButton, Menu, MenuItem, Sheet, menuItemCls, ring } from "../kit";
 import { useLeanAccount } from "../app/LeanAppProvider";
+import { AheadLink as Link } from "./Ahead";
 import { buildLine } from "./Notices";
 import { MAIN, MORE, OUTSIDE, isAt, open } from "./places";
 
