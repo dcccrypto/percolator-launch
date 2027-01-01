@@ -22,4 +22,6 @@ it("the wallet step says what the close can take from one at or near liquidation
   await act(async () => { await result.current.closeLeft(Keypair.generate().publicKey); });
   expect(m.said).toHaveLength(1);
   expect(m.said[0]).toContain("If yours is at or near liquidation, you can lose all that is left of it.");
+  expect(m.said[0]).toContain("A position over the margin line closes at up to 1 % worse than the market's price (up to 10 % if the vault is at its stop).");
+  expect(m.said[0]).not.toMatch(/closed at the market's price/);
 });

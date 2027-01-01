@@ -75,6 +75,18 @@ describe("the date", () => {
     const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
     expect([over(NOW), over(NOW + 30n), over(NOW - 25n), over(null), over(NOW - 20n)]).toEqual([true, true, true, true, true]);
   });
+  it("a node behind that answers every other read does not turn a closed market open again, once two good reads have said closed", () => {
+    const conn = {}, over = (read: bigint) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
+    expect([over(NOW + 10n), over(NOW - 40n), over(NOW + 30n), over(NOW - 20n), over(NOW + 50n), over(NOW - 5n), over(NOW + 70n)]).toEqual([true, false, true, true, true, true, true]);
+    const frozen = {}, o = (read: bigint) => closingOf({ lock: { end: NOW, now: clockKept(frozen, read) } })!.ended;
+    expect([o(NOW + 10n), o(NOW - 40n), o(NOW + 30n), o(NOW - 40n), o(NOW + 50n), o(NOW - 40n), o(NOW - 40n), o(NOW + 70n), o(NOW - 40n)].slice(2)).toEqual([true, true, true, true, true, true, true]);
+  });
+  it("a node ahead that answers every other read holds a market closed only for a few reads after it is gone", () => {
+    const conn = {}, over = (read: bigint) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
+    for (const read of [NOW - 500n, NOW + 4_000n, NOW - 499n, NOW + 4_001n, NOW - 498n]) over(read);
+    const after = [1n, 2n, 3n, 4n, 5n, 6n, 7n].map((i) => over(NOW - 498n + i));
+    expect(after.slice(-2)).toEqual([false, false]);
+  });
   it("a market on no list, as one whose vault its creator has emptied, is over all the same", () => {
     const it_ = (o: object) => ({ address: MKT, status: 0, creator: k(), trading: { stage: "no-liquidity" }, lock: { end: NOW, now: NOW }, ...o }) as never, k_ = MKT.toBase58(), shown = (o: object) => visibleItems([it_(o)], me);
     expect(shown({})).toEqual([]); expect([isOverAt(shown({}), k_), isOverAt(shown({ lock: { end: NOW, now: NOW - 1n } }), k_), isOverAt([it_({})], k_), isOverAt([], k_), isOverAt(undefined, k_)]).toEqual([true, false, true, false, false]);
@@ -168,7 +180,7 @@ describe("the close that anybody may send", () => {
   });
   it("a refusal names what can be the reason on any day, and no sentence here promises a time or that somebody else closes", async () => {
     for (const now of [NOW, NOW + 86_400n]) { seat(1, [100n, 100n]); world.now = now; await expect(plan()).rejects.toThrow(NONE_TAKEN); } expect(NONE_TAKEN).toMatch(/can be too old or too far from the token's, or what is left can be more than the vault takes over/);
-    const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/while there is one that it can close/); expect(LOCK_RULE).toMatch(/no time limit/); expect(CLOSES_YOURS).toMatch(/at the market's price, which can be behind the token's: a win can be smaller then.*can leave some open/); expect(ONLY_DUST).toMatch(/Anybody can clear it/);
+    const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/while there is one that it can close/); expect(LOCK_RULE).toMatch(/no time limit/); expect(CLOSES_YOURS).toMatch(/The market's price can be behind the token's: a win can be smaller then.*can leave some open/); expect(ONLY_DUST).toMatch(/Anybody can clear it/);
     for (const x of [NONE_TAKEN, NOT_ALL_TRIED, ONLY_DUST, WHO_CLOSES, LOCK_RULE, held, CLOSES_YOURS, ...RISK_SECTIONS.flatMap((r) => r.items).filter((i) => /notice/.test(i))]) expect(x).not.toMatch(/keeper|minutes|day after the date|no longer matters/i);
   });
   it("nothing before the date, without a notice, or by a clock that cannot be read: not even a test run", async () => {
@@ -195,6 +207,13 @@ describe("the pages", () => {
   it("beside each button that closes what is left: what it can take from one at or near liquidation", async () => {
     const SAID = "a win can be smaller then, or a loss larger. If yours is at or near liquidation, you can lose all that is left of it.";
     show(item(NOW)); expect(screen.getByTestId("lean-closing").textContent).toContain(SAID);
+    seat(2, []); cleanup(); render(<SWRConfig value={{ provider: () => new Map() }}><Holders ctx={ctx} cfgAddress={CFG} ended busy={false} pressCount={0} onClose={press} /></SWRConfig>);
+    expect((await screen.findByTestId(`lpw-holders-${CFG.toBase58().slice(0, 6)}`)).textContent).toContain(SAID);
+  });
+  // the program may fill a healthy position up to 1 % worse than the price it names, and up to 10 % with the vault at its stop (docs/lean-beta/risks.md)
+  it("beside each button that closes what is left: how much worse than the market's price it can fill", async () => {
+    const SAID = "A position over the margin line closes at up to 1 % worse than the market's price (up to 10 % if the vault is at its stop).";
+    show(item(NOW)); expect(screen.getByTestId("lean-closing").textContent).toContain(SAID); expect(screen.getByTestId("lean-closing").textContent).not.toMatch(/closes at the market's price/);
     seat(2, []); cleanup(); render(<SWRConfig value={{ provider: () => new Map() }}><Holders ctx={ctx} cfgAddress={CFG} ended busy={false} pressCount={0} onClose={press} /></SWRConfig>);
     expect((await screen.findByTestId(`lpw-holders-${CFG.toBase58().slice(0, 6)}`)).textContent).toContain(SAID);
   });
