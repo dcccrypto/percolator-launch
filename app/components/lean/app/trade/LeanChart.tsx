@@ -22,6 +22,7 @@ import { selectChartEngine, tvLibraryVersion } from "@/lib/tv/config";
 import { leanLines } from "@/lib/tv/lean/lines";
 import { PriceFeed, candleKind, createLeanProvider, type ChartMarket, type HistoryState } from "@/lib/tv/lean/provider";
 import { chartMarketOf, historyFetch, prefetchHistory } from "@/lib/tv/lean/early";
+import { fetchLibraryAhead } from "@/lib/tv/ahead";
 import { loadTradingView } from "@/lib/tv/loadLibrary";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
@@ -137,7 +138,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const [engine, setEngine] = useState(() => selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }));
   // the chart's code, the library and the first page of history are asked for side by side, at once: one after the other they took seconds (chart, not money: the bars only)
   useEffect(() => {
-    if (engine === "tv") { void tvPanel().catch(() => {}); void loadTradingView().catch(() => {}); prefetchHistory(market); }
+    if (engine === "tv") { void tvPanel().catch(() => {}); void loadTradingView().catch(() => {}); prefetchHistory(market); fetchLibraryAhead(); }
     else { void plainChart().catch(() => {}); prefetchHistory(market, "15"); }
   }, [engine, market]);
   // a page that is left has no chart to wait for

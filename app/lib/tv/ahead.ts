@@ -1,0 +1,20 @@
+/**
+ * The chart library's two large files (about 640 KB), asked for as soon as the trade page's own code is in, so that they come down while the page is being built and not after it. Into the browser's
+ * store only: the library asks for them itself and finds them there (their names carry a hash and may be kept for good). One that fails here is simply asked for again by the library.
+ */
+import { chartQueryParam } from "@/lib/chart-engine";
+import { selectChartEngine, tvLibraryVersion } from "./config";
+
+/** the files' addresses, from the library this build carries (next.config.ts); none in a build without it */
+export const libraryFiles = (): string[] => (process.env.NEXT_PUBLIC_TV_AHEAD ?? "").split(" ").filter(Boolean);
+
+let asked = false;
+export function fetchLibraryAhead(): void {
+  if (asked || typeof window === "undefined") return;
+  if (selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }) !== "tv") return;
+  asked = true;
+  // one after the other, the largest first, and behind everything the page itself asks for
+  void (async () => { for (const f of libraryFiles()) try { await (await fetch(f, { priority: "low" } as RequestInit)).blob(); } catch { return; } })();
+}
+/** a visit that opens on a market: the code of this page has just arrived. Not where it was only fetched ahead from another page */
+if (typeof window !== "undefined" && /^\/trade(\/|$)/.test(window.location.pathname)) fetchLibraryAhead();
