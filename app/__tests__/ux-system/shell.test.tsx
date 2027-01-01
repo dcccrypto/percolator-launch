@@ -20,6 +20,10 @@ afterEach(() => { cleanup(); act(() => { setRuntimeIncident(null); setShellStatu
 const page = () => render(<Shell><p data-testid="in">page</p></Shell>);
 
 describe("the frame", () => {
+  it("on a phone the foot of a page leads to the developers page too", () => {
+    h.path = "/markets"; page();
+    expect(screen.getByTestId("lean-beta-footnote").querySelector('a[href="/developers"]')?.textContent).toBe("Developers");
+  });
   it("the trade page is the window: nothing scrolls outside it and nothing stands under it but the status line", () => {
     h.path = "/trade/abc"; page(); expect(screen.getByTestId("shell").dataset.frame).toBe("terminal"); expect(screen.getByTestId("shell").className).toContain("h-dvh"); expect(screen.queryByTestId("lean-beta-footnote")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).toBe("Test money only, no real money. Not audited: you can lose all of it.");
   });
