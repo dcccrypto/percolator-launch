@@ -17,7 +17,8 @@ export const maxDuration = 30;
 
 /**
  * the outside services allow few questions, and the price servers read from the same ones: a whole look is kept for ten minutes, one that could not check everything is made again
- * after a minute. A look that went past the first tokens (up to 50 of them) is not followed by another for ten minutes. Each server keeps its own, shared by everybody it answers
+ * after a minute. A look that went past the first tokens (up to 50 of them) is not followed by another for ten minutes, except while the list is empty because a look failed or could not
+ * check everything. Each server keeps its own, shared by everybody it answers
  */
 const KEEP_MS = 10 * 60_000, RETRY_MS = 60_000;
 /** how long the look waits for the list of price feeds */
@@ -43,7 +44,8 @@ async function fed(): Promise<Set<string> | undefined> {
 
 async function handleGet(): Promise<NextResponse> {
   if (!readIds() || !readAdmin() || !clusterAllowsFaucet()) return NextResponse.json({ error: NOT_HERE, off: true }, { status: 503 });
-  if (!kept || (Date.now() - kept.at > (kept.whole && kept.rows.length ? KEEP_MS : RETRY_MS) && Date.now() - farAt > KEEP_MS)) {
+  const bare = !!kept && !kept.whole && !still().length;
+  if (!kept || (Date.now() - kept.at > (kept.whole && kept.rows.length ? KEEP_MS : RETRY_MS) && (bare || Date.now() - farAt > KEEP_MS))) {
     looking ??= (async () => {
       let feeds: Set<string> | undefined;
       // a row carried over is judged by this try's reading, not by the one it came with

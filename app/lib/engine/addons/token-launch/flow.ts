@@ -23,7 +23,7 @@ import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
 import { rentFor, balanceAt } from "../../rent";
 import { slotsToText } from "../../slot-time";
-import { ENDED_FILLED, MARKET_CLOSED, MARKET_ENDED_SIGNED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
+import { endedFilled, MARKET_CLOSED, MARKET_CLOSED_FILLED, MARKET_ENDED_SIGNED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type EnableChain, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planLockAgain, planMarket, planPrice, planRehearsal, planStake, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import type { Transaction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
@@ -53,7 +53,7 @@ export class TokenRefused extends Error { override name = "TokenRefused"; constr
 
 export const UNKNOWN_FIRST = "Your last launch may still arrive. Wait a minute, then press again.";
 export const UNKNOWN_MARKET = "Your market may still arrive. Wait a minute, press Finish launch. Nothing is paid twice.";
-export const endedLine = (): string => `This market ended before it opened: without a price it can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}. None of your USDC is in it. You can launch a new one.`;
+export const endedLine = (/** its vault was looked at */ looked = true): string => `This market ended before it opened: without a price it can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}.${looked ? " None of your USDC is in it." : ""} You can launch a new one.`;
 /** started before the terms of a new market changed (its funding would never fade): finished, it would be in no list and take no order */
 export const OLD_TERMS = "Older terms: this launch cannot be finished. No USDC went in. You can launch a new one.";
 export const OLD_TERMS_BUFFERED = "Older terms: this launch cannot be finished. Withdraw your insurance stake in your portfolio. You can launch a new one.";
@@ -101,7 +101,7 @@ export const inLock = (text: string): string => text
   .replace(/, or withdraw (your|its) stake in your portfolio/, ": $1 stake is locked in it").replace(", or launch again here and withdraw your insurance stake in your portfolio", ", or launch again here: your insurance stake can be withdrawn once that market has ended and is settled")
   .replace(/((?:W|w)ithdraw (?:your insurance stake|it) in your portfolio)\./, "$1 once that market has ended and is settled.");
 const stakeIn = (st: Pick<TokenLaunchState, "locked"> | null | undefined, text: string): string => (st?.locked ? inLock(text) : text);
-/** said after ENDED_FILLED of the insurance stake: one in a lock stays until the market has ended and is settled */
+/** said after endedFilled of the insurance stake: one in a lock stays until the market has ended and is settled */
 const stakeAfter = (locked?: boolean): string => (locked ? " Your insurance stake can be withdrawn once this market has ended and is settled." : " Withdraw your insurance stake in your portfolio too.");
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
@@ -436,14 +436,21 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   let plainStake: true | undefined = st.buffered && !st.locked && (st.lockReady || !!note?.saidLocked) ? true : undefined;
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
-  const finish = (state: TradingState & { closed?: boolean }): TokenLaunchResult => { forget(); if (state.closed) throw new Error(ENDED_FILLED + (st.buffered ? stakeAfter(st.locked) : "")); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
-  if (st.stage === "closed") { forget(); throw new Error(st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine()); }
+  const filled = (how: "opening" | "found", notice?: EnableChain["notice"] | null) => endedFilled(how, notice) + (st.buffered ? stakeAfter(st.locked) : "");
+  /** a launch whose market is over. Money in its vault, from another tab or an earlier press, is named with the way to it (#4255). The look has 2 seconds; where it fails, nothing is said of the vault */
+  const overSays = async (): Promise<string> => {
+    const now = await orUndefined(readEnableChain(ctx, st.market!, creator).catch(() => undefined), 2_000);
+    if (now && now.lpEquity > 0n) return filled("found", now.notice);
+    return st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine(!!now);
+  };
+  const finish = (state: TradingState & Pick<EnableChain, "closed" | "notice">, how: "opening" | "found" = "opening"): TokenLaunchResult => { forget(); if (state.closed) throw new Error(filled(how, state.notice)); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
+  if (st.stage === "closed") { forget(); throw new Error(await overSays()); }
   if (record && st.stage === "none") {
     if (note && (await settle(d, note)) === "gone") { forget(); throw new Error("Your last launch did not reach the network and no market was made. You can launch again."); }
     throw new LaunchPaused(UNKNOWN_FIRST);
   }
   // opened meanwhile in another tab or on another device: nothing left to pay for
-  if (st.stage === "priced") { const now = await readAgain(d, () => readEnableChain(ctx, st.market!, creator)); if (now.stage === "ready") return finish(now); }
+  if (st.stage === "priced") { const now = await readAgain(d, () => readEnableChain(ctx, st.market!, creator)); if (now.stage === "ready") return finish(now, "found"); }
   // the stake that was withdrawn can have been put in again since, by an earlier Finish: under another receipt than the note's
   if ((st.taken || (st.stage === "priced" && !note)) && !(await readAgain(d, () => hasBuffer(ctx, creator, st.market!)))) { if (st.taken) forget(); throw new Error(TAKEN); }
   if (st.oldTerms) { forget(); throw new Error(st.buffered ? stakeIn(st, OLD_TERMS_BUFFERED) : OLD_TERMS); }
@@ -484,7 +491,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     const receipt = launchKeys(relay).receipt.publicKey;
     if (batch && made.sure) st = { stage: "market", market: made.market, relay: relay.publicKey, buffered: true, ...(made.locked ? { locked: true } : {}) };
     else for (let i = 0; (st = await readAgain(d, () => readTokenLaunch(ctx, creator, record!, receipt))).stage === "none" || st.stage === "made" || /* its stake is in, by a later transaction than the market */ (made.sure && !st.buffered && st.stage !== "closed"); i++) { if (i > 20) throw new LaunchPaused(UNKNOWN_MARKET); await sleepOf(d)(500); }
-    if (st.stage === "closed") { forget(); throw new Error(st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine()); }
+    if (st.stage === "closed") { forget(); throw new Error(await overSays()); }
     if (saidLocked && !st.locked) plainStake = true;
     if (!st.buffered) batch = undefined; // it was signed for a market that has its stake
   }
@@ -515,7 +522,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     st = { ...st, buffered: true }; // before the price or with it, the stake is in now
     if (batch) {
       // the market may have ended since the price step: the opening that was signed with it is not sent then (#4255)
-      if (await endedNow(d, market)) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED)); }
+      if (await endedNow(d, market)) { forget(); throw new Error(await overSays()); }
       on("open");
       try { signatures.push(await sendStep(d, batch, openAt, "Opening the market…")); } catch (e) {
         if ((await readEnableChain(ctx, market, creator).catch(() => null))?.stage !== "ready") return noPrice(e) ? whyNoPrice(d, feedAt!, env.pushFeed, e, true) : plainSetupRefusal("init-risk")(e);
@@ -532,11 +539,15 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, saidUnlocked: a.saidUnlocked, ...chosen }, { before: [priceNow(env, st.relay!, market, feedAt!)] }).catch(async (e) => {
     // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here. Also where it is over by now: what that tab put in is in its vault.
     // Where this press knows already that it ended, the look has 2 seconds: a node that does not answer does not hold that back
-    const ended = e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED), look = readEnableChain(ctx, market, creator).catch(() => null);
+    const held = e instanceof Error && e.message === MARKET_CLOSED_FILLED, ended = held || (e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED)), look = readEnableChain(ctx, market, creator).catch(() => null);
     const now = await (ended ? orUndefined(look, 2_000) : look);
-    if (now?.stage === "ready") return { signatures: [], state: now };
+    if (now?.stage === "ready") {
+      // closed before this press sent anything: it did not open it
+      if (now.closed && (held || (e instanceof Error && e.message === MARKET_CLOSED))) { forget(); throw new Error(filled("found", now.notice), { cause: e }); }
+      return { signatures: [], state: now };
+    }
     // it ended before the money went in: the stake is in its insurance fund since an earlier step, so "nothing was sent" is not the whole truth here (#4255)
-    if (ended) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED), { cause: e }); }
+    if (ended) { forget(); throw new Error(held ? filled("found", now ? now.notice : null) : stakeIn(st, ENDED_BUFFERED), { cause: e }); }
     // the price that goes in with the money stopped in the last moment
     return noPrice(e) ? whyNoPrice(d, feedAt!, env.pushFeed, e, true) : Promise.reject(e);
   });

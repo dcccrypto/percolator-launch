@@ -75,7 +75,7 @@ Each market has an insurance fund. The vault is the other side of every trade an
 
 **What it can lose:** all of it. A crash can take the whole fund. How much survives depends on a service that closes broke accounts within seconds. We run one; nothing on chain makes sure of it. If losses use up the fund, the market closes.
 
-**Adding more:** press **Deposit** on your stake and type how much. Once a market has passed its closing date, this site takes no new stake for it; what is in comes out as described here.
+**Adding more:** press **Deposit** on your stake and type how much. Once a market has passed its closing date, this site takes no new stake for it; what is in comes out as described here. Until it is out, the fund still pays losses of positions left open, up to all of it.
 
 **Waiting time:** press **Withdraw** on your stake, type how much (or **Max**) and press **Ask for …**. You can take that out 4,500 slots (roughly 18 to 30 minutes) later, by pressing **Withdraw** again. The rest stays in. Until then you cannot add to that stake or ask for more.
 

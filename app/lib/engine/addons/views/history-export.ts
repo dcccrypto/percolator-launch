@@ -20,7 +20,7 @@ export function tradesCsv(rows: readonly TradeLike[], named: (market: string) =>
     const tokens = size === null || n.per === null ? "" : formatUnits(size * n.per, 6, 6).replace(/,/g, "");
     const price = t.price === null || n.per === null ? "" : dec(t.price / Number(n.per));
     const value = size === null || t.price === null ? "" : ((Number(size) / 1e6) * t.price).toFixed(2);
-    return [t.created_at ?? "", cell(n.name), t.side ?? "", kindOf(t) ?? "trade", tokens, price, value, t.tx_signature ?? "", t.slab_address];
+    return [t.created_at ?? "", cell(n.name), /* the side on a market's end is the closing trade's, not the person's */ t.kind === "wind_down_close" ? "closed" : t.side ?? "", kindOf(t) ?? "trade", tokens, price, value, t.tx_signature ?? "", t.slab_address];
   };
   return [head, ...rows.map(line)].map((r) => r.join(",")).join("\r\n");
 }

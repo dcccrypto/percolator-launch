@@ -25,7 +25,7 @@ export const MintChip: FC<{ mint: string }> = ({ mint }) => {
   );
 };
 
-const money = (v: number | null) => (v === null ? "unknown" : `$${Math.round(v).toLocaleString("en-US")}`);
+const money = (v: number | null) => (v === null ? "could not be read" : `$${Math.round(v).toLocaleString("en-US")}`);
 const age = (h: number | null) => (h === null ? "unknown" : h < 48 ? `${Math.floor(h)} hours` : h < 24 * 730 ? `${Math.floor(h / 24)} days` : `${Math.floor(h / 8_760)} years`);
 
 /** the token's picture, from our own server: the address of the picture is whatever its maker wrote, and a visitor's browser must not ask there */

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ gate: true, asked: 0, chain: { stage: "none" } as Record<string, unknown>, env: null as unknown, sent: [] as string[], price: [] as unknown[], signed: [] as string[][], again: null as unknown, batchFails: null as null | ((label: string) => void),
   /** what the market reads as before the opening, and after it */ enable: { stage: "no-risk" } as Record<string, unknown>, opened: { stage: "ready" } as Record<string, unknown>,
-  /** the market has ended once this step has been sent (null: it has not) */ endedAfter: null as string | null, /** what the opening by itself is refused with */ openSays: null as string | null, /** the node does not answer the look at the market */ silent: false }));
+  /** the market has ended once this step has been sent (null: it has not) */ endedAfter: null as string | null, /** what the opening by itself is refused with */ openSays: null as string | null, /** the node does not answer the look at the market */ silent: false, /** the launch reads as over once this step has been sent (null: it does not) */ overAfter: null as string | null }));
 const lands = (label: string) => {
   if (label.startsWith("accounts")) h.chain = { stage: "made", lockReady: label === "accounts lock" }; if (label.startsWith("market")) h.chain = { ...h.chain, stage: "market", market: Keypair.generate().publicKey, relay: Keypair.generate().publicKey, maxOi: 1n, buffered: label !== "market apart", ...(label === "market lock" ? { locked: true, lockReady: false } : {}) };
   if (label === "stake lock") h.chain = { ...h.chain, buffered: true, locked: true, lockReady: false }; if (label.startsWith("price")) h.chain = { ...h.chain, stage: "priced", buffered: true };
@@ -15,7 +15,7 @@ vi.mock("@/lib/engine/addons/views/programs-now", async (o) => ({ ...(await o<ob
 vi.mock("@/lib/engine/addons/token-launch/plans", async (o) => ({ ...(await o<object>()), rentsAhead: () => {}, tokenLaunchEnv: async (_c: unknown, _of: unknown, locked = false) => ({ ...(h.env as object), ...(locked ? { lock: {} } : {}) }),
   planRehearsal: async () => plan("rehearsal"), planAccounts: async (_c: unknown, env: { lock?: object }) => plan(env.lock ? "accounts lock" : "accounts"), planLockAgain: async () => { const r = h.again; h.again = null; return r; }, readBuffer: async () => null,
   planMarket: async (_c: unknown, env: { lock?: object }, a: { apart?: boolean }) => plan(a.apart ? "market apart" : env.lock ? "market lock" : "market"), planStake: () => plan("stake lock"), planPrice: async (_c: unknown, _e: unknown, a: { stake?: object }) => { return plan(a.stake === undefined ? "price" : "price with stake"); } }));
-vi.mock("@/lib/engine/addons/token-launch/state", async (o) => ({ ...(await o<object>()), readTokenLaunch: async () => ({ ...h.chain }), stoppedOnChain: async () => [] }));
+vi.mock("@/lib/engine/addons/token-launch/state", async (o) => ({ ...(await o<object>()), readTokenLaunch: async () => (h.overAfter !== null && h.sent.includes(h.overAfter) ? { ...h.chain, stage: "closed" } : { ...h.chain }), stoppedOnChain: async () => [] }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readWalletQuote: async () => 10_000_000_000n, planOpen: async () => plan("open"), readEnableChain: async () => (h.silent ? new Promise<never>(() => {}) : { ...h.enable }), waitOpen: async () => ({ ...h.opened }), endedNow: async () => h.endedAfter !== null && h.sent.includes(h.endedAfter), openTradingFlow: async () => { if (h.openSays) throw new Error(h.openSays); h.sent.push("open"); return { signatures: ["o"], state: { ...h.opened } }; } }));
 vi.mock("@/lib/engine/addons/launcher/open", async (o) => { const real = await o<typeof import("@/lib/engine/addons/launcher/open")>(); return { ...real,
   // one approval for all, sent one after the other: the first by the sender, the others by sendStep
@@ -41,7 +41,7 @@ function browser() {
     { mint: k().toBase58(), symbol: "X", choices: { spreadBps: 150n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER }, ...(o.said === false ? {} : { stakeLocked: true }), ...(note ? { resume: new PublicKey(note.record) } : {}) }).then((r) => ({ said: r.state.stage as string, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, plain: false })); };
   return { press, store: m };
 }
-beforeEach(() => { Object.assign(h, { gate: true, asked: 0, chain: { stage: "none" }, sent: [], signed: [], again: null, batchFails: null, enable: { stage: "no-risk" }, opened: { stage: "ready" }, endedAfter: null, openSays: null, silent: false }); });
+beforeEach(() => { Object.assign(h, { gate: true, asked: 0, chain: { stage: "none" }, sent: [], signed: [], again: null, batchFails: null, enable: { stage: "no-risk" }, opened: { stage: "ready" }, endedAfter: null, openSays: null, silent: false, overAfter: null }); });
 /** what is said of the insurance stake after the money went into a market that is over: a locked one cannot be withdrawn yet */
 const LOCKED_LATER = "Your insurance stake can be withdrawn once this market has ended and is settled.", PLAIN_NOW = "Withdraw your insurance stake in your portfolio too.";
 /** the launch notes this browser keeps */
@@ -136,7 +136,7 @@ describe("a launch and the lock", () => {
     }
   });
   it("(g) ... and another tab filled it meanwhile and it is over: the press names the USDC in the vault, and the stake", async () => {
-    for (const says of [MARKET_ENDED_SIGNED, MARKET_CLOSED]) {
+    for (const says of [MARKET_ENDED_SIGNED]) {
       Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], openSays: says, enable: { stage: "ready", closed: true } });
       const b = browser(), r = await b.press({ said: false });
       expect(r.said).toBe(`${ENDED_FILLED} ${PLAIN_NOW}`);
@@ -162,5 +162,60 @@ describe("a launch and the lock", () => {
       expect((await b.press({ resume: true, said: false, together })).said).toBe(`${ENDED_FILLED} ${PLAIN_NOW}`);
       expect(h.sent.filter((x) => x.startsWith("price"))).toEqual(["price with stake"]);
     }
+  });
+});
+
+// a market that is over and has money in its vault: every press that says it ended names that money and the way to it
+const FOUND_OVER = "This market has ended. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there and once nobody has a position.";
+const IN_VAULT = { stage: "ready", closed: true, lpEquity: 1_000_000_000n };
+describe("what a press says of a market that is over, with money in its vault", () => {
+  /** a launch that a first press left at its price step, so that a second one can finish it */
+  const left = async (said = true) => { const b = browser(); await b.press({ said, fails: once("price", new Error("User rejected the request.")) }); h.sent = []; return b; };
+  it("signed together, another tab filled it and it ended before the opening goes out", async () => {
+    Object.assign(h, { endedAfter: "price", enable: IN_VAULT });
+    const b = browser();
+    expect((await b.press({ together: true })).said).toBe(`${FOUND_OVER} ${LOCKED_LATER}`);
+    expect(h.sent).not.toContain("open"); expect(notesOf(b.store)).toEqual([]);
+  });
+  it("Finish launch on a market that reads over from the start", async () => {
+    for (const [said, after] of [[true, LOCKED_LATER], [false, PLAIN_NOW]] as const) {
+      Object.assign(h, { chain: { stage: "none" }, enable: { stage: "no-risk" } }); const b = await left(said);
+      h.chain = { ...h.chain, stage: "closed", buffered: true }; h.enable = IN_VAULT;
+      expect((await b.press({ resume: true, said })).said).toBe(`${FOUND_OVER} ${after}`);
+      expect(h.sent).toEqual([]); expect(notesOf(b.store)).toEqual([]);
+    }
+  });
+  it("the market reads over right after it was made", async () => {
+    Object.assign(h, { overAfter: "market lock", enable: IN_VAULT });
+    expect((await browser().press()).said).toBe(`${FOUND_OVER} ${LOCKED_LATER}`);
+    expect(h.sent).toEqual(["accounts lock", "market lock"]);
+  });
+  it("opened in another tab and over since: it is not said to have ended while this press opened it", async () => {
+    const b = await left(false); h.chain = { ...h.chain, stage: "priced", buffered: true }; h.enable = IN_VAULT;
+    expect((await b.press({ resume: true, said: false })).said).toBe(`${FOUND_OVER} ${PLAIN_NOW}`);
+    expect(h.sent).toEqual([]);
+  });
+  it("the opening finds it closed with the vault filled, and a node does not answer the second look: the vault and the stake are both named", async () => {
+    Object.assign(h, { openSays: "This market has closed, so nothing was sent. The USDC in your vault on it is under My markets.", silent: true });
+    const b = browser();
+    expect((await b.press({ said: false })).said).toBe(`This market has ended. Your USDC is in its vault. Press Manage on it under My markets to see what you can take out. ${PLAIN_NOW}`);
+    expect(notesOf(b.store)).toEqual([]);
+  });
+  it("a press that found it closed before it sent anything is not told it ended while it was opening it", async () => {
+    for (const says of [MARKET_CLOSED, "This market has closed, so nothing was sent. The USDC in your vault on it is under My markets."]) {
+      Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], openSays: says, enable: IN_VAULT });
+      const b = browser();
+      expect((await b.press({ said: false })).said).toBe(`${FOUND_OVER} ${PLAIN_NOW}`);
+      expect(notesOf(b.store)).toEqual([]);
+    }
+  });
+  it("with nothing in the vault the press says what it said before", async () => {
+    const b = await left(); h.chain = { ...h.chain, stage: "closed", buffered: true }; h.enable = { stage: "no-risk", closed: true, lpEquity: 0n };
+    expect((await b.press({ resume: true })).said).toBe(inLock(ENDED_BUFFERED));
+  });
+  it("... and where the vault can not be read, nothing is said of what is in it", async () => {
+    const b = await left(); h.chain = { ...h.chain, stage: "closed", buffered: false }; h.silent = true;
+    const { said } = await b.press({ resume: true });
+    expect(said).toMatch(/^This market ended before it opened/); expect(said).not.toMatch(/None of your USDC/);
   });
 });
