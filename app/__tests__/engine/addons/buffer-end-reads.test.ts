@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** A market that has ended under a config that keeps the stakers' part: the Launcher holds that part, and a request's limit counts. Running markets and configs from before are as they were. */
 import { beforeEach, expect, it, vi } from "vitest";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 
 const h = vi.hoisted(() => ({ market: null as unknown, rows: [] as unknown[], creatorTok: null as unknown }));
 const key = () => Keypair.generate().publicKey, U = 1_000_000n;
@@ -27,7 +27,8 @@ const conn = () => ({
 const ctx = () => ({ conn: conn(), dep: { launcher: { program, cfg: cfgKey } }, lean: { deployment: { programs: { percolator: core, insuranceModule: insurance }, dex, quoteMint: mint }, client: { vaultAccounts: async () => ({ mint, vault: key() }) } } }) as never;
 /** the market's loss buffer pool, as `isOurBufferPool` reads it */
 const pool = () => { const b = Buffer.alloc(168); b.writeUInt32LE(0x50534e49, 0); b[5] = 1; core.toBuffer().copy(b, 24); dex.toBuffer().copy(b, 56); marketKey.toBuffer().copy(b, 88); mint.toBuffer().copy(b, 120); return { owner: insurance, data: b }; };
-const market = (status: number, accrued: bigint, bufferAuth: PublicKey | null = null) => { h.market = { status, rewardAccrued: accrued, marketId: 1n, bufferAuth }; };
+/** `rentTo`: the Clock sysvar, as the launcher names it for a market of a config that keeps, or the creator */
+const market = (status: number, accrued: bigint, bufferAuth: PublicKey | null = null, rentTo: PublicKey = SYSVAR_CLOCK_PUBKEY) => { h.market = { status, rewardAccrued: accrued, marketId: 1n, bufferAuth, rentTo }; };
 const set = (keeps: boolean, kept: bigint) => {
   accounts = { [cfgKey.toBase58()]: { owner: program, data: cfg(keeps) }, [marketKey.toBase58()]: { owner: core, data: Buffer.alloc(424) }, [recordKey.toBase58()]: { owner: program, data: record(kept) } };
   h.rows = [{ pubkey: recordKey, account: { data: record(kept) } }];
@@ -60,13 +61,28 @@ it("what is held is read now: a list of records from before the last payout is n
   expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toMatchObject({ fees: 10n * U, atEnd: { kept: 40n * U } });
 });
 it("ended under a config from before: as before", async () => {
-  set(false, 0n); market(2, 50n * U);
+  set(false, 0n); market(2, 50n * U, null, creator);
   expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: true, settled: true, fees: 50n * U, toBuffer: null, atMost: null });
 });
 it("a running market reads no config and is as before", async () => {
-  set(true, 0n); market(0, 50n * U);
+  set(true, 0n); market(0, 50n * U, null, creator);
   expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: false, fees: 50n * U, toBuffer: null, atMost: null });
   expect(cfgReads).toBe(0);
+});
+it("before the end, a market that will keep says so, and no config is read for it", async () => {
+  for (const status of [0, 1]) {
+    set(true, 0n); market(status, 50n * U);
+    expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toMatchObject({ settled: false, keeps: true });
+    market(status, 0n);
+    expect(await waitingIn(ctx(), marketKey, 1n, account, true)).toMatchObject({ settled: false, keeps: true });
+  }
+  expect(cfgReads).toBe(0);
+});
+it("a market that can still be closed has nothing kept for it, whatever its config says", async () => {
+  set(true, 0n); market(2, 10n * U, null, creator);
+  const w = await waitingIn(ctx(), marketKey, 1n, account, false);
+  expect(w!.atEnd).toBeUndefined();
+  expect(w).toMatchObject({ settled: true, resolved: true });
 });
 it("the creator's part is of the fees that wait", async () => {
   set(true, 40n * U); market(2, 10n * U);
