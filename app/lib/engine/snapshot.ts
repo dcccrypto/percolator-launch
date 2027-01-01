@@ -284,7 +284,7 @@ const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").rep
  */
 const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
   // /create (components/lean/app/CreateFrame): the trending list's first rows, text only. 0 = the frame or the answer is not there yet
-  + `if(/^\\/create\\/?$/.test(location.pathname)){var c=document.querySelector("[data-early-tokens]");if(c&&/[?&]mint=/.test(location.search)){c.style.display="none";return 1}var t=b.trending&&b.trending.early;e=document.querySelectorAll("[data-early-token]");if(!t||!t.length||!e.length)return 0;`
+  + `if(/^\\/create\\/?$/.test(location.pathname)){var c=document.querySelector("[data-early-tokens]");if(c&&/[?&]mint=/.test(location.search)){c.style.display="none";return 1}var t=Date.now()-b.trendAt<30000&&b.trending&&b.trending.early;e=document.querySelectorAll("[data-early-token]");if(!t||!t.length||!e.length)return 0;`
   + `for(i=0;i<e.length;i++){a=e[i];h=t[i];if(!h||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h.m)){a.style.display="none";continue}a.style.display="";f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){m=f[j].getAttribute("data-early");if(m==="i"){f[j].setAttribute("data-letter",(/[A-Za-z0-9]/.exec(h.s)||["?"])[0].toUpperCase());if(!f[j].firstChild){v=document.createElement("img");v.alt="";v.width=v.height=32;v.className="absolute inset-0 h-full w-full rounded-full object-cover";v.onerror=function(){this.remove()};v.src="/api/lean/token-icon/"+h.m;f[j].appendChild(v)}continue}f[j].textContent=h[m]||"";if(m==="c"&&h.d)f[j].setAttribute("data-dir",h.d)}`
   + `v=a.querySelector("[data-early-pick]");v.setAttribute("data-mint",h.m);v.setAttribute("aria-label","Pick "+h.s);v.setAttribute("aria-pressed",String(b.picked===h.m))}return e.length}`
   + `var r=b.list&&b.list.rows?b.list:s;if(r&&r.rows&&/^\\/(markets\\/?)?$/.test(location.pathname)){if(!(Date.now()-(r.seenAt||r.at)<${MAX_TOTAL_AGE_MS}))return 1;e=document.querySelectorAll("[data-early-row]");`
@@ -299,7 +299,7 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
   + `b.mark=function(){var e=document.querySelectorAll("[data-early-side]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(b.sideAt===location.pathname&&e[i].getAttribute("data-early-side")===b.side))};`
   + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-side]");if(!t)return;b.side=t.getAttribute("data-early-side");b.sideAt=location.pathname;b.open=1;b.mark()});`
   // a token pressed in the /create frame is kept, and the page takes it over (early-create.ts)
-  + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-pick]"),m=t&&t.getAttribute("data-mint");if(!m)return;b.pick=b.picked=m;t.setAttribute("aria-pressed","true")});`
+  + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-pick]"),m=t&&t.getAttribute("data-mint");if(!m)return;b.pick=b.picked=m;var e=document.querySelectorAll("[data-early-pick]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(e[i]===t))});`
   + `b.go=function(){var n=0;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()};b.snap.then(function(j){b.file=j;b.go()});`
   + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});if(b.trend)b.trend.then(function(j){b.trending=j;b.trendAt=Date.now();b.go()});`;
 

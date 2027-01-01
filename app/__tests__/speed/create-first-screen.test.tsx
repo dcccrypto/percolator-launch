@@ -75,6 +75,18 @@ describe("/create before the app is there", () => {
     fireEvent.click(press);
     expect(press.getAttribute("aria-pressed")).toBe("true");
     expect(win.__LEAN_BOOT__!.pick).toBe(mint("B"));
+    // the last press counts, and it alone is shown as pressed
+    const first = a!.querySelector<HTMLButtonElement>("[data-early-pick]")!;
+    fireEvent.click(first);
+    expect([first.getAttribute("aria-pressed"), press.getAttribute("aria-pressed"), win.__LEAN_BOOT__!.pick]).toEqual(["true", "false", mint("A")]);
+  });
+  it("a frame drawn long after the answer is not filled with it", async () => {
+    at("/create");
+    boot();
+    await waitFor(() => expect(win.__LEAN_BOOT__!.trending).toBeTruthy());
+    win.__LEAN_BOOT__!.trendAt = Date.now() - 31_000;
+    const { container } = render(<CreateFrame />);
+    expect(frameRows(container).every((r) => slot(r, "s").textContent === "")).toBe(true);
   });
   it("a token in the address: no list is shown over it", async () => {
     at(`/create?mint=${mint("A")}`);
@@ -108,6 +120,16 @@ describe("the page takes the frame over", () => {
     const r = render(card());
     await waitFor(() => expect(r.getByTestId(`trending-${mint("A")}`)).toBeTruthy());
     expect(get.mock.calls.filter((c) => c[0] === QUALIFYING_PATH)).toHaveLength(1);
+  });
+  it("no answer to the <head> script: the page asks itself", async () => {
+    at("/create");
+    let n = 0;
+    const get = vi.fn(async (u: string) => (u === QUALIFYING_PATH && ++n === 1 ? new Response("nonsense", { status: 200 }) : new Response(JSON.stringify(u === QUALIFYING_PATH ? list : { v: 1, at: Date.now(), entries: {} }), { status: 200 })));
+    vi.stubGlobal("fetch", get);
+    new Function(bootScript(undefined))();
+    const r = render(card());
+    await waitFor(() => expect(r.getByTestId(`trending-${mint("A")}`)).toBeTruthy());
+    expect(n).toBe(2);
   });
   it("an old answer is not taken: the page asks", async () => {
     at("/create");
