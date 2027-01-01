@@ -184,7 +184,7 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     const r = await s.press({ resume: record }); expect(r).toMatchObject({ said: "ready", plain: false }); expect(s.sent).toEqual([ACCOUNTS, MARKET, STAKE, PRICE, OPEN]); expect(s.sizes[STAKE]).toBeLessThanOrEqual(MAX_TX_BYTES); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(paid);
   }, 60_000);
   it("... and without the lock it goes in with the price, into the receipt that was made for it, and the creator is told: the two cannot both land", async () => {
-    const { s, record, receipt, lands, noLock } = await onItsWay(); noLock(); const asked = await s.press({ resume: record }); expect(asked.said).toBe(askNoLock(true)); expect(s.sent).toEqual([ACCOUNTS, MARKET]); expect(s.usdc()).toBe(HAS);
+    const { s, record, receipt, lands, noLock } = await onItsWay(); noLock(); const asked = await s.press({ resume: record }); expect(asked.said).toBe(askNoLock(true, true)); expect(s.sent).toEqual([ACCOUNTS, MARKET]); expect(s.usdc()).toBe(HAS);
     const r = await s.press({ resume: record, plainOk: asked.ask.answer }); expect(r).toMatchObject({ said: "ready", plain: true }); expect(s.sent).toEqual([ACCOUNTS, MARKET, BOTH, OPEN]); expect(s.usdc()).toBe(paid);
     const [stake] = await s.stakes(r.market!); expect(stake!.lock).toBeUndefined(); expect(stake!.address.equals(receipt)).toBe(true); expect(lands()).toMatch(/^refused/); expect(s.usdc()).toBe(paid);
   }, 60_000);

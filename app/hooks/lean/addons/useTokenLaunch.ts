@@ -32,7 +32,8 @@ export interface TokenLaunch {
   busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null;
   /** what stopped the last press; `paused` = nothing is lost and the same button goes on */ error: string | null; paused: boolean;
   /** this press is the yes to the question, for a launch that is on the chain already */ goingOn: boolean;
-  /** the last press stopped to ask whether the stake goes in without the lock (`error` is the question). `yes` presses again with that; `no` leaves the launch where it is. `made`: there is one to finish */ ask: { symbol: string; made: boolean; yes: () => void; no: () => void } | null;
+  /** the press that runs is the yes to the question: its stake goes in without the lock */ plain: boolean;
+  /** the last press stopped to ask whether the stake goes in without the lock (`error` is the question). `yes` presses again with that; `no` leaves the launch where it is. `made`: there is one to finish */ ask: { symbol: string; made: boolean; record: string | null; yes: () => void; no: () => void } | null;
   /** the market that the last press opened */ opened: string | null; /** ... with its stake outside the lock that the page had said */ plainStake: boolean; reset: () => void;
   unfinished: Unfinished[];
   launch: (choices: TokenChoices, of: Press) => Promise<void>;
@@ -62,7 +63,7 @@ function useOffer(token: TokenResult | null): { offer: Offer | null; askAgain: (
 export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | null, onOpened?: () => void, store: PendingStore = defaultStore()): TokenLaunch {
   const wallet = useWalletCompat(), me = wallet.publicKey?.toBase58() ?? null;
   const { offer, askAgain } = useOffer(token);
-  const [run, setRun] = useOfWallet<{ busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null; plainStake?: boolean; goingOn?: boolean; ask?: { choices: TokenChoices; of: Press; made: boolean } } | null>(me, null);
+  const [run, setRun] = useOfWallet<{ busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null; plainStake?: boolean; goingOn?: boolean; plain?: boolean; ask?: { choices: TokenChoices; of: Press; made: boolean } } | null>(me, null);
   const [unfinished, setUnfinished] = useState<{ who: string; list: Unfinished[] } | null>(null);
   const inflight = useOnePress(me), here = useRef(me);
   here.current = me;
@@ -86,7 +87,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
     const bound = press();
     let now: NonNullable<typeof run> = { busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null };
     const put = (p: Partial<typeof now>) => { now = { ...now, ...p }; setRun(now); };
-    put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null, ask: undefined, goingOn: !!of.plainOk && !!of.resume });
+    put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null, ask: undefined, goingOn: !!of.plainOk && !!of.resume, plain: !!of.plainOk });
     if (!of.plainOk) countStep("launch_begun"); // the yes to the question is the same launch
     try {
       const r = await launchTokenFlow({
@@ -112,7 +113,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
 
   const mine = run;
   return {
-    offer, askAgain, goingOn: !!mine?.goingOn, ask: mine?.ask && !mine.busy ? { symbol: mine.ask.of.symbol, made: mine.ask.made, yes: () => void launch(mine.ask!.choices, mine.ask!.of), no: () => { if (!inflight.out()) setRun(null); } } : null, busy: !!mine?.busy, stage: mine?.stage ?? null, feed: mine?.feed ?? null, status: mine?.status ?? null, error: mine?.error ?? null, paused: !!mine?.paused, opened: mine?.opened ?? null, plainStake: !!mine?.plainStake,
+    offer, askAgain, goingOn: !!mine?.goingOn, plain: !!mine?.busy && !!mine.plain, ask: mine?.ask && !mine.busy ? { symbol: mine.ask.of.symbol, made: mine.ask.made, record: mine.ask.of.resume ?? null, yes: () => void launch(mine.ask!.choices, mine.ask!.of), no: () => { if (!inflight.out()) setRun(null); } } : null, busy: !!mine?.busy, stage: mine?.stage ?? null, feed: mine?.feed ?? null, status: mine?.status ?? null, error: mine?.error ?? null, paused: !!mine?.paused, opened: mine?.opened ?? null, plainStake: !!mine?.plainStake,
     reset: useCallback(() => { if (!inflight.out()) setRun(null); }, [inflight, setRun]), unfinished: unfinished?.who === me ? unfinished.list : [], launch, forget,
   };
 }

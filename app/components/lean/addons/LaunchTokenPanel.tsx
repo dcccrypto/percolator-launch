@@ -21,7 +21,7 @@ import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, MIN_LAUNCH_LIQUIDITY, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
-import { FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD, inLock } from "@/lib/engine/addons/token-launch/flow";
+import { LOCK_UNSEEN, FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD, inLock } from "@/lib/engine/addons/token-launch/flow";
 import { namedPools } from "@/lib/feeds/by-name";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplit } from "@/lib/engine/addons/launcher/earnings";
@@ -103,7 +103,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   };
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null, rules = useProgramRules(ctx);
   // a press that was refused for words that are old: the words are read again at once
-  useEffect(() => { if (T.error?.includes(RULE_CHANGED) || T.error?.includes(RULE_UNREAD)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (T.error?.includes(RULE_CHANGED) || T.error?.includes(RULE_UNREAD) || T.error?.includes(LOCK_UNSEEN)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
   running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
   // what was launched belongs to the wallet that pressed, like its run in useTokenLaunch: another wallet on this page must not give its market another token's name
@@ -133,6 +133,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); setLp(null); setBuf(amount(DEFAULT_BUFFER)); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
+  // The yes sends what the press that asked had sent. So the numbers are locked while the question stands (`held`), and should the page show others all the same (they are not per wallet), the question is gone
+  const held = !!T.ask, shown = [token?.mint, ticked, choices.lpAmount, choices.bufAmount, choices.spreadBps, choices.maxLevX100].join(" "), [askedAt, setAskedAt] = useOfWallet(me, "");
+  useEffect(() => { if (held && askedAt !== shown) T.reset(); }, [held, askedAt, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [];
   const powers = [flags.includes("mintable") ? "can mint more of it" : "", flags.includes("freezable") ? "can freeze it" : ""].filter(Boolean);
@@ -142,7 +145,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
     const picked = token?.mint === of.mint ? token : null;
     setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null, testOnly: !!picked && !!terms?.testOnly });
-    setFinishing(!!of.resume); setLast(of.resume ?? of.mint);
+    setFinishing(!!of.resume); setLast(of.resume ?? of.mint); setAskedAt(shown);
     // "another": the page says beside the button that there is one that is not open, and what a second one costs
     void T.launch(c, { ...of, another: of.resume ? last === of.resume && !!T.error && FINISH_AGAIN().some((x) => T.error!.startsWith(x)) : openAlready || told, saidUnlocked: !rules.lock, stakeLocked: lock && !(of.resume && T.unfinished.some((x) => x.record === of.resume && x.lockable === false)) });
   };
@@ -166,7 +169,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const alone = !token || other || T.offer?.phase === "refused";
 
   // devnet SOL, only to offer the free test money where it is missing: it blocks nothing. Not known = nothing is said
-  const perByte = useSWR("launch-rent", () => rentPerByte(ctx.conn), { revalidateOnFocus: false }).data, lock = !!rules.stakeLock, takes = launchSol(perByte, "none", lock);
+  const perByte = useSWR("launch-rent", () => rentPerByte(ctx.conn), { revalidateOnFocus: false }).data, lock = !!rules.stakeLock && !T.plain /* the yes puts it in without */, takes = launchSol(perByte, "none", lock);
   const needLamports = takes.needs + (terms?.status === "unfunded" ? terms.lamports : 0), owner = wallet.publicKey;
   const lamports = useSWR(owner && typeof ctx.conn?.getBalance === "function" ? ["launch-sol", owner.toBase58()] : null, () => ctx.conn.getBalance(owner!), { refreshInterval: (d) => (d !== undefined && d < needLamports ? 5_000 : 0) }).data;
   const lowSol = !!owner && lamports !== undefined && lamports < needLamports;
@@ -199,7 +202,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     <div className="flex flex-col gap-2">
       <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.ask ? `${T.ask.symbol}: ` : ""}{T.error}</p>
       {T.ask && <div data-testid="launch-ask" className="flex flex-wrap gap-2">
-        <Button data-testid="launch-ask-unlocked" onClick={T.ask.yes}>Stake without the lock</Button>
+        {/* what stops the yes is told of that launch: its next Finish launch is the yes to it */}
+        <Button data-testid="launch-ask-unlocked" onClick={() => { if (T.ask!.record) setLast(T.ask!.record); T.ask!.yes(); }}>Stake without the lock</Button>
         <Button data-testid="launch-ask-stop" kind="quiet" onClick={T.ask.no}>Stop here, {T.ask.made ? "finish" : "launch"} later</Button>
       </div>}
     </div>
@@ -242,7 +246,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           {needsMintCheck(flags) && !asked && <p data-testid="launch-flags" className="mt-2 text-warn">Token is {flagWords(flags).join(", ")}: <span className="break-all text-ink">{token.mint}</span></p>}
           {!!powers.length && (!needsMintCheck(flags) || asked) && <p data-testid="launch-powers" className="mt-2 text-warn">Whoever controls this token {powers.join(" and ")}.</p>}
           {asked && (
-            <label className="mt-2 flex min-h-10 items-start gap-2"><input data-testid="launch-mint-tick" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-act" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
+            <label className="mt-2 flex min-h-10 items-start gap-2"><input data-testid="launch-mint-tick" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-act" checked={ticked} disabled={held} onChange={(e) => setTicked(e.target.checked)} />
               <span>This name copies a known token. This is the one I mean: <span className="break-all">{token.mint}</span></span></label>
           )}
         </Card>
@@ -252,7 +256,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!token && !T.busy && <CreateStart onPick={pick} hasMarket={marketsOn && ((x) => !!marketsOn(x).length)} latest={latest} />}
 
       {token && !other && T.offer?.phase !== "refused" && (
-        <LaunchSettings locks={rules.lock} stakeLocked={lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
+        <LaunchSettings locks={rules.lock} stakeLocked={lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} held={held}
           more={<div className="flex flex-col gap-3 border-t border-line pt-3">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}
             {!T.busy && <div data-testid="launch-prompts"><p data-testid="launch-approvals" className="mb-1 text-ink">{approvals} wallet approval{approvals === 1 ? "" : "s"}</p><Approvals lock={lock} newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} /></div>}

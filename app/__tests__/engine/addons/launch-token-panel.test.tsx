@@ -4,8 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[], chain: null as object | null, split: null as object | null }));
-const up = vi.hoisted(() => ({ live: true, stake: false }));
-vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: up.live, newShares: up.live, stakeLock: up.stake, again: () => {} }) }));
+const up = vi.hoisted(() => ({ live: true, stake: false, again: vi.fn() }));
+vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: up.live, newShares: up.live, stakeLock: up.stake, again: up.again }) }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => { if (!h.chain) throw new Error("not read"); return h.chain; } }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
@@ -16,7 +16,7 @@ import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
 import { askNoLock, LaunchPaused, LockAsk, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
-import { OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
+import { JUST_OPENED, LOCK_UNSEEN, OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { resetFeedCache } from "@/lib/feeds/client";
 import { NOT_CHECKED } from "@/lib/feeds/rules";
 
@@ -437,6 +437,45 @@ describe("the lock of the insurance stake", () => {
     for (const [state, can] of [[{ stage: "made" }, true], [{ stage: "market", lockReady: true }, true], [{ stage: "market" }, false]] as const) {
       h.unfinished = [of(state)]; h.flow.mockClear(); h.flow.mockReturnValue(new Promise(() => {})); await open(); await tick(20); expect(text("launch-finish-costs").includes("The program holds what you start with")).toBe(can); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect("stakeLocked" in (h.flow.mock.calls[0]![1] as object)).toBe(can); cleanup();
     }
+  });
+  /** a press whose answer is the question, on a page that has the lock */
+  const questioned = async (of: string | null = key().toBase58()) => {
+    up.stake = true; h.flow.mockRejectedValueOnce(Object.assign(new LockAsk(of), { answer: { finish: false } })); const r = await picked(); fireEvent.click(submit()); await tick(10); expect(screen.getByTestId("launch-ask")).toBeTruthy(); return r;
+  };
+  const put = (id: string, value: string) => { const box = screen.getByTestId(id); fireEvent.change(box, { target: { value } }); fireEvent.blur(box); };
+  const BOXES = ["launch-lp", "launch-buffer", "launch-spread", "launch-maxlev"], DIALS = ["dial-liquidity", "dial-buffer", "dial-spread", "dial-lev"];
+  const locked = () => [...BOXES.map((id) => (screen.getByTestId(id) as HTMLInputElement).disabled), ...DIALS.map((d) => screen.getByTestId(`${d}-knob`).getAttribute("aria-disabled") === "true")];
+  it("while the question stands the numbers are locked; with its answer to stop they are free again", async () => {
+    await questioned(); expect(locked()).toEqual(Array(8).fill(true));
+    fireEvent.click(screen.getByTestId("launch-ask-stop")); await tick(10); expect(locked()).toEqual(Array(8).fill(false));
+  });
+  it("the tick of a copied name is locked with them", async () => {
+    flags = ["copycat", "unverified"]; up.stake = true; h.flow.mockRejectedValueOnce(Object.assign(new LockAsk(null), { answer: { finish: false } })); await picked();
+    fireEvent.click(screen.getByTestId("launch-mint-tick")); fireEvent.click(submit()); await tick(10); expect(screen.getByTestId("launch-ask")).toBeTruthy(); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).disabled).toBe(true);
+  });
+  it("numbers that were changed under another wallet take the question with them", async () => {
+    const r = await questioned(), mine = h.wallet, again = async () => { r.rerender(<SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} /></SWRConfig>); await tick(10); };
+    h.wallet = { ...mine, publicKey: key() }; await again(); expect(screen.queryByTestId("launch-ask")).toBeNull();
+    h.wallet = mine; await again(); expect(screen.getByTestId("launch-ask")).toBeTruthy(); // nothing changed: it still stands
+    h.wallet = { ...mine, publicKey: key() }; await again(); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "900" } });
+    h.wallet = mine; await again(); expect(screen.queryByTestId("launch-ask")).toBeNull(); expect(screen.queryByTestId("launch-error")).toBeNull(); expect(h.flow).toHaveBeenCalledTimes(1);
+  });
+  it("while the yes runs, the page does not say that the program holds the stake", async () => {
+    for (const of of [key().toBase58(), null]) {
+      await questioned(of); expect(text("launch-pay")).toContain("the program holds it");
+      h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(10);
+      expect(text("launch-pay")).toContain("stays in while the market runs, a rule of this site for now"); expect(text("launch-pay")).not.toContain("the program holds it"); cleanup();
+    }
+  });
+  it("after the yes, the next Finish launch is the yes to what stopped it", async () => {
+    const record = key().toBase58(); up.stake = true; h.flow.mockRejectedValueOnce(Object.assign(new LockAsk(record), { answer: { finish: false } })); await picked();
+    h.flow.mockRejectedValueOnce(new LaunchPaused(byFinish(JUST_OPENED))); fireEvent.click(submit()); await tick(10);
+    h.unfinished = [{ launch: { record, market: key().toBase58(), mint: good, symbol: "BONK", chose: { spreadBps: "100", lpAmount: "70000000", bufAmount: "50000000" } }, state: { stage: "made" }, unsure: false }];
+    fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); expect(text("launch-error")).toBe(byFinish(JUST_OPENED));
+    h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(h.flow.mock.calls[2]![1]).toMatchObject({ another: true });
+  });
+  it("a Finish that stopped because the page had not read the lock has the rules read again", async () => {
+    up.again.mockClear(); h.flow.mockRejectedValueOnce(new LaunchPaused(LOCK_UNSEEN)); await picked(); fireEvent.click(submit()); await tick(10); expect(up.again).toHaveBeenCalledTimes(1);
   });
   it("not there, or not known: the words and the press of before", async () => { await picked(); expect(text("launch-pay")).toContain("stays in while the market runs, a rule of this site for now"); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); fireEvent.click(submit()); await tick(10); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("stakeLocked"); });
 });

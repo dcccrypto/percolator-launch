@@ -53,9 +53,16 @@ export const FEED_START_MS = 90_000, FIRST_PRICE_MS = 180_000, FEED_LOOK_MS = 75
 export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 /** this token cannot have a market (any more): the reasons are sentences for the user */
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
-export const askNoLock = (made: boolean): string => `Your insurance stake cannot go into the program's lock this time. This press sent no USDC. Without the lock the program does not hold your stake; only this site's rule keeps it in. Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
+/** what a creator reads of a market that is made and has no price, where they are offered to go on later */
+const UNPRICED_END = `A market without a price can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}, and then it cannot be finished.`;
+/** `unpriced`: this launch has its market, and that has no price yet */
+export const askNoLock = (made: boolean, unpriced = false): string => `Your insurance stake cannot go into the program's lock this time. This press sent no USDC. Without the lock the program does not hold your stake; only this site's rule keeps it in.${unpriced ? ` ${UNPRICED_END}` : ""} Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
 /** the page had said the lock and the stake cannot go into it: no plain deposit of it is signed for before the creator has answered */
-export class LockAsk extends LaunchPaused { override name = "LockAsk"; answer: PlainOk = { finish: false }; constructor(/** the launch to go on with; null = no market was made */ readonly record: string | null) { super(askNoLock(record !== null)); } }
+export class LockAsk extends LaunchPaused { override name = "LockAsk"; answer: PlainOk = { finish: false }; constructor(/** the launch to go on with; null = no market was made */ readonly record: string | null, unpriced = false, options?: ErrorOptions) { super(askNoLock(record !== null, unpriced), options); } }
+/** an earlier press of this launch was made under the words of the lock, this one was not, and the lock is there */
+export const LOCK_UNSEEN = "This page had not read that your insurance stake can go into the lock, so nothing was sent. Press Finish launch again in a moment.";
+/** the stake's own step was refused and the wallet does not hold the stake: nothing that is asked about the lock helps there */
+export const STAKE_SHORT = `This wallet no longer holds the USDC of your insurance stake, so it did not go in. Your market is there: add the USDC, then press Finish launch. ${UNPRICED_END}`;
 export const WALLET_TOO_LONG = "Your wallet makes this transaction too large to send, so it was not sent.";
 
 export const UNKNOWN_FIRST = "Your last launch may still arrive. Wait a minute, then press again.";
@@ -172,7 +179,7 @@ async function noneStopped(d: TokenLaunchDeps, a: TokenLaunchArgs, /** this pres
 /** the same from the chain, for what the notes of this browser do not know. `finish`: the press goes on with a launch whose accounts are there. A market without a price does not say its token: with this wallet's money in it, it stops that press once, and the next one is the yes. `feed`: this token's. `paid`: this press has sent the feed's rent. Returns this wallet's open markets on the token; `before`: those at the press, and one that is new since then came from another tab, whose press was the same wish */
 async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: PublicKey, paid: boolean, finish: boolean, before?: ReadonlySet<string>): Promise<Set<string>> {
   const open = new Set<string>(); if (a.another) return open;
-  const say = finish ? byFinish : (text: string) => text;
+  const made = finish || !!a.resume, say = made ? byFinish : (text: string) => text; // a yes to `LockAsk` has a launch to finish, whatever the press that asked was
   const creator = d.wallet.publicKey, rent = paid ? RENT_IN : "";
   let untold = false, inLocks = true;
   try {
@@ -190,7 +197,7 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
     if (e instanceof LaunchPaused) throw e;
     throw new LaunchPaused(say(UNCHECKED) + rent, { cause: e });
   }
-  if (untold) throw new LaunchPaused((finish ? UNTOLD_BY_FINISH : stakeIn({ locked: inLocks }, OPEN_UNTOLD)) + rent);
+  if (untold) throw new LaunchPaused((made ? UNTOLD_BY_FINISH : stakeIn({ locked: inLocks }, OPEN_UNTOLD)) + rent);
   return open;
 }
 
@@ -208,6 +215,8 @@ export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> &
 
 const STAKING = "Putting your stake into the insurance fund…", READYING = "Getting your stake ready…";
 interface Made { record: PublicKey; market: PublicKey; relay: Keypair; signatures: string[]; /** the steps after it, signed in the same approval */ batch?: SignedBatch; /** the transaction that made the market is known to be in */ sure: boolean; /** the stake went into the lock with it */ locked: boolean }
+/** the wallet holds less USDC than the stake (a read that fails does not say so) */
+const noStake = (d: TokenLaunchDeps, amount: bigint): Promise<boolean> => readWalletQuote(d.ctx, d.wallet.publicKey).then((usdc) => usdc < amount, () => false);
 const lockRefused = (e: unknown): boolean => e instanceof EngineRefusal && e.code !== null && e.code in LOCK_ERRORS, tooLong = (e: unknown): boolean => TOO_LONG.test(e instanceof Error ? e.message : "");
 /**
  * The market with its loss buffer: its empty accounts first, then everything that makes it a market in one transaction. `from`: a launch whose accounts are there already. `apart`: the stake has a transaction of its own after it. `again`: the lock was made ready once more already.
@@ -266,7 +275,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
           // a wallet that signs all at once can refuse for one that comes later in the batch, and then nothing has left: the launch starts again as the market step goes on below, with the stake after the market. Where only leaving out the lock can help, that is asked
           const how = shorter(e, 0, !together);
           if (how === "apart") return createMarket(d, env, a, feed, maxOi, openPlan, null, { apart: true, again });
-          if (how) throw new LockAsk(null);
+          if (how) throw new LockAsk(null, false, { cause: e });
           throw e;
         }
       }
@@ -277,7 +286,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
     const how = e instanceof EngineRefusal ? "unlocked" : shorter(e, 0, !together);
     if (how === "apart") return once_({ apart: true });
-    if (how) throw new LockAsk(record.toBase58());
+    if (how) throw new LockAsk(record.toBase58(), false, { cause: e });
     throw e;
   }
   // From here on the launch can be finished whatever happens: its accounts are there, and only this browser has their keys. The market and the buffer go into them once: a second time they are not empty
@@ -288,10 +297,10 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
     if (now && now.stage !== "none" && now.stage !== "made") return done(false);
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
     // nothing of it went in. Some wallets add to what they sign, and the lock leaves 22 bytes: then the stake goes after the market. Where the lock itself says no, the creator is asked
-    if (lock && lockRefused(e)) throw new LockAsk(record.toBase58());
+    if (lock && lockRefused(e)) throw new LockAsk(record.toBase58(), false, { cause: e });
     const how = shorter(e, batch ? 1 : at, !together || !!batch);
     if (how === "apart") return once_({ apart: true, again });
-    if (how) throw new LockAsk(record.toBase58());
+    if (how) throw new LockAsk(record.toBase58(), false, { cause: e });
     // a token account has one permission: another page's approval since took the lock's place, and it is asked for once more
     if (lock && !again && e instanceof EngineRefusal && (await planLockAgain(d.ctx, { ...env, lock }, { creator, market, amount: a.choices.bufAmount }).catch(() => null))) return once_({ apart, again: true });
     return plain(e, false);
@@ -299,6 +308,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   if (apart) try { signatures.push(batch ? await sendStep(d, batch, at + 1, STAKING) : (await runPlan(d, STAKING, async () => plans[at + 1]!)).signature); } catch (e) {
     batch = undefined; // what was signed for after the stake is not sent without it
     const now = await readTokenLaunch(d.ctx, creator, record, keys.receipt.publicKey).catch(() => null);
+    if (!now?.buffered && e instanceof EngineRefusal && (await noStake(d, a.choices.bufAmount))) throw new LaunchPaused(STAKE_SHORT, { cause: e });
     if (now?.buffered || e instanceof EngineRefusal || tooLong(e)) return done(false); // in already, refused or too long: the chain then shows a market without its stake, and the creator is asked before that goes in with the price
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
     throw e;
@@ -320,6 +330,7 @@ async function stakeLate(d: TokenLaunchDeps, env: TokenLaunchEnv & { lock: NonNu
     const now = await readTokenLaunch(d.ctx, creator, of.record, keys.receipt.publicKey).catch(() => null);
     if (now?.buffered) return now;
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
+    if (e instanceof EngineRefusal && (await noStake(d, bufAmount))) throw new LaunchPaused(STAKE_SHORT, { cause: e });
     if (e instanceof EngineRefusal || tooLong(e)) return st;
     throw e;
   }
@@ -471,6 +482,8 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
   // what the page said at this press or an earlier one of this launch, which its note keeps: a stake that is in without the lock is then said to be, whichever press opens the market
   const saidLocked = !!a.stakeLocked || !!note?.saidLocked; if (note && a.stakeLocked && !note.saidLocked) keepPending(d.store, bookOf(d), creator, { ...note, saidLocked: true });
   let plainStake: true | undefined = st.buffered && !st.locked && (st.lockReady || !!note?.saidLocked) ? true : undefined;
+  // nothing is said of the lock that was not looked at: a page that has not read it did not say it at this press, though an earlier one of this launch did
+  if (!a.stakeLocked && !a.plainOk && note?.saidLocked && (st.stage === "made" || (late && !!st.lockReady)) && (await readAgain(d, () => stakeLockThere(ctx)))) throw new LaunchPaused(LOCK_UNSEEN);
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
   const filled = (how: "opening" | "found", notice?: EnableChain["notice"] | null) => endedFilled(how, notice) + (st.buffered ? stakeAfter(st.locked) : "");
@@ -493,7 +506,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
   if (st.oldTerms) { forget(); throw new Error(st.buffered ? stakeIn(st, OLD_TERMS_BUFFERED) : OLD_TERMS); }
   let relay = note ? relayOf(note) : null, batch: SignedBatch | undefined;
   /** before a stake that the page had said is locked goes in, or is signed for, as a plain deposit */
-  const askFirst = (): void => { if (saidLocked && !a.plainOk) throw new LockAsk(record?.toBase58() ?? null); };
+  const askFirst = (): void => { if (saidLocked && !a.plainOk) throw new LockAsk(record?.toBase58() ?? null, st.stage === "market"); };
   if ((st.stage === "market" && !relay?.publicKey.equals(st.relay!)) || (st.stage === "made" && !(note && keysOf(note)))) throw new Error(st.buffered ? stakeIn(st, ELSEWHERE_BUFFERED) : ELSEWHERE);
 
   // the money check comes before the first approval: a market nobody can open is worse than none
