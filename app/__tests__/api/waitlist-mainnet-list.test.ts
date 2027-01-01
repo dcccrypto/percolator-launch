@@ -247,6 +247,10 @@ describe("limits on the mail to strangers", () => {
     await Promise.all([1, 2, 3, 4, 5].map(one));
     await Promise.all(h.later.splice(0).map((f) => f()));
     expect(h.sent.length).toBeLessThanOrEqual(2);
+    // Whoever got none has given the claim back: the next try sends it.
+    vi.stubEnv("WAITLIST_EMAIL_HOURLY_CAP", "500");
+    for (const i of [1, 2, 3, 4, 5]) await press({ email: `a${i}@example.com` });
+    expect(h.sent.map((m) => m.to).sort()).toEqual([1, 2, 3, 4, 5].map((i) => `a${i}@example.com`));
   });
 
   it("over the daily cap: no mail", async () => {

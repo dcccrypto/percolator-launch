@@ -86,7 +86,7 @@ function getIpLimiter(): Ratelimit | null {
   if (!url || !token) return null;
 
   try {
-    // One try: when it does not answer, the count in this instance takes over at once.
+    // No waiting between tries: when it does not answer, the count in this instance takes over at once.
     const redis = new Redis({ url, token, retry: false });
     _ipLimiter = new Ratelimit({
       redis,

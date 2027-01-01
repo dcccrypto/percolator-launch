@@ -89,6 +89,16 @@ describe("somebody on the mainnet list who did not press the link yet", () => {
     expect((await call()).body).toMatchObject({ found: true, position: null });
   });
 
+  it("does not tie the login to this row, so an earlier wallet row is still found with it", async () => {
+    const rows: FakeRow[] = [...pending(), { id: "row-w", pubkey: "OLDWALLET", referral_code: "OLDWCODE" }];
+    use(rows);
+    h.auth = auth({ email: "p@x.io", emails: ["p@x.io"] });
+    await call();
+    expect(rows[0].privy_did ?? null).toBeNull();
+    h.auth = auth({ email: "p@x.io", emails: ["p@x.io"], solanaWallets: ["OLDWALLET"] });
+    expect((await call()).body).toMatchObject({ referral_code: "OLDWCODE", position: 2 });
+  });
+
   it("not through a login that does not prove the address", async () => {
     const rows = pending();
     rows[0].privy_did = "did:privy:me";

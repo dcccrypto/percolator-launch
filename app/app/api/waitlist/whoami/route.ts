@@ -86,7 +86,7 @@ export async function POST(req: Request) {
       if (error) throw new Error("whoami lookup by pubkey failed");
       if (data) {
         // Opportunistic backfill — if this row has no DID yet, claim it.
-        if (!data.privy_did) {
+        if (!data.privy_did && !onMainnetList(data.source)) {
           await backfillPrivyDid(supabase, data.id, auth.userId);
         }
         await confirmAddress(supabase, data, auth);
@@ -116,7 +116,8 @@ export async function POST(req: Request) {
         .maybeSingle();
       if (error) throw new Error("whoami lookup by email failed");
       if (data) {
-        if (!data.privy_did) {
+        // Not for the mainnet list: the login may belong to an earlier wallet row.
+        if (!data.privy_did && !onMainnetList(data.source)) {
           await backfillPrivyDid(supabase, data.id, auth.userId);
         }
         await confirmAddress(supabase, data, auth);

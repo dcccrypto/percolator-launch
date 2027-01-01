@@ -80,7 +80,7 @@ describe("MainnetSignup", () => {
     await enter("a@example.com");
     await human();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "You're on the list.If this address is new, we mail it once, with a button to press (once a month for all spellings of a mailbox). Until you press it we can't write to you about mainnet. No mail? Look in spam, or write to contact@percolator.trade. Pressed it already, or signed up with this address before 2027? Nothing more to do.",
+      "You're on the list.If this address is new, we mail it once, with a button to press (once a month for all spellings of a mailbox). Until you press it we can't write to you about mainnet. No mail after some minutes? Look in spam, then reload this page and enter it again, or write to contact@percolator.trade. Pressed it already, or signed up with this address before 2027? Nothing more to do.",
     );
   });
 

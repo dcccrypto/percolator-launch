@@ -25,7 +25,7 @@ export const ONLY_EARLIER = `source.is.null,source.not.in.(${SOURCE_PENDING},${S
 export const onMainnetList = (source: string | null | undefined) =>
   source === SOURCE_PENDING || source === SOURCE_CONFIRMED;
 
-/** The characters the HTML standard allows in an email field, minus dots that no mailbox has (first, last, two in a row). */
+/** The characters the HTML standard allows in an email field, minus dots at the start, the end or two in a row (one Gmail mailbox would have many addresses). */
 const EMAIL_RE = /^(?!\.)(?!.*\.[.@])[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
 /** Trimmed and lower-cased address, or null when it is not one. */

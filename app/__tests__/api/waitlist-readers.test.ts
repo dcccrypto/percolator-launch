@@ -29,10 +29,10 @@ describe("readers of the list", () => {
     expect(h.filters).toEqual([pending]);
   });
 
-  it("a code's count leaves them out", async () => {
+  it("a code's count moves for nobody on the mainnet list, confirmed or not", async () => {
     const { GET } = await import("@/app/api/waitlist/my-referrals/route");
     await GET(new Request("https://x/?code=AB23XYZ9"));
-    expect(h.filters).toEqual([pending]);
+    expect(h.filters).toEqual([earlier]);
   });
 
   it("the referral-code mail goes to earlier sign-ups only: every query of it", async () => {

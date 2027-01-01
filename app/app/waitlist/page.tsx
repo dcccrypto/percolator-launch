@@ -213,6 +213,7 @@ function MemberCard() {
   // and surface their existing referral code. Returns "idle" / "checking"
   // / "not-found" / "found" — we only intercept the rendering on "found".
   const whoami = useWaitlistWhoami();
+  const { logout } = usePrivy();
 
   return (
     <div className="relative w-full max-w-[460px]">
@@ -257,6 +258,7 @@ function MemberCard() {
           <WelcomeBackPanel
             referralCode={whoami.referralCode}
             position={whoami.position}
+            onSignOut={() => void logout().catch(() => {})}
           />
         ) : (
           <>
@@ -325,9 +327,11 @@ function MemberCard() {
 function WelcomeBackPanel({
   referralCode,
   position,
+  onSignOut,
 }: {
   referralCode: string | null;
   position: number | null;
+  onSignOut?: () => void;
 }) {
   const shareUrl = `https://percolator.trade/r/${referralCode}`;
   return (
@@ -361,6 +365,15 @@ function WelcomeBackPanel({
       >
         → Share on X
       </a>}
+      {onSignOut && (
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]"
+        >
+          Signed up another way? Sign out
+        </button>
+      )}
     </div>
   );
 }
@@ -807,7 +820,7 @@ function ReferralCard({ code, shareUrl }: { code: string; shareUrl: string }) {
       {referralCount !== null && (
         <div className="mt-3 flex items-center justify-between border-t border-[var(--accent)]/15 pt-3">
           <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-dim)]">
-            joined with your code
+            joined with your code before 2027
           </span>
           <span
             className="font-mono text-[14px] font-bold text-[var(--accent)]"

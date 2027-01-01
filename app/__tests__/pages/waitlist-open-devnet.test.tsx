@@ -7,12 +7,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ whoami: { status: "idle" } as Record<string, unknown>, redirect: vi.fn() }));
+const h = vi.hoisted(() => ({ whoami: { status: "idle" } as Record<string, unknown>, redirect: vi.fn(), logout: vi.fn(async () => {}) }));
 
 vi.mock("next/navigation", () => ({ redirect: h.redirect }));
 
 vi.mock("@privy-io/react-auth", () => ({
-  usePrivy: () => ({ ready: true, authenticated: false, user: null, login: vi.fn(), logout: vi.fn() }),
+  usePrivy: () => ({ ready: true, authenticated: false, user: null, login: vi.fn(), logout: h.logout }),
   useLoginWithEmail: () => ({ sendCode: vi.fn(), loginWithCode: vi.fn() }),
 }));
 vi.mock("@privy-io/react-auth/solana", () => ({
@@ -97,6 +97,8 @@ describe("?member: what somebody who signed up before had", () => {
     render(<WaitlistPage />);
     expect(await screen.findByText("AB23XYZ9")).toBeInTheDocument();
     expect(screen.getByText("#12")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Signed up another way? Sign out" }));
+    expect(h.logout).toHaveBeenCalled();
   });
 });
 
