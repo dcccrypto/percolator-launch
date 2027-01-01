@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** A market that has ended under a config that keeps the stakers' part: the Launcher holds that part, also when the market is closed afterwards, and a request's limit counts. Running markets and configs from before are as they were. */
+/** A market that has ended under a config that keeps the stakers' part: the Launcher holds that part, and a request's limit counts. Running markets and configs from before are as they were. */
 import { beforeEach, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
@@ -89,22 +89,4 @@ it("a payout of a running market, or of an ended one that does not keep, asks fo
     const p = await planClaim(ctx(), { record: recordKey, payer: key() });
     expect([...p.instructions.find((x) => x.programId.equals(program))!.data]).toEqual([2]);
   }
-});
-it("the market was closed while a part is held: it is still there for the stakers", async () => {
-  set(true, 40n * U); delete accounts[marketKey.toBase58()];
-  const w = await waitingIn(ctx(), marketKey, 1n, null, false);
-  expect(w).toMatchObject({ resolved: false, fees: 0n, toBuffer: 0n, atEnd: { kept: 40n * U, unsplit: 0n } });
-  expect(w!.atEnd!.keptAt!.equals(heldAt)).toBe(true);
-});
-it("another market was made at the address since: what is held for the old one is still there", async () => {
-  set(true, 40n * U); market(0, 0n); h.market = { ...(h.market as object), marketId: 2n };
-  expect((await waitingIn(ctx(), marketKey, 1n, account, false))!.atEnd!.kept).toBe(40n * U);
-});
-it("the market is gone and nothing is held, or its config does not keep: nothing waits", async () => {
-  set(true, 40n * U);
-  expect(await waitingIn(ctx(), marketKey, 1n, undefined, false)).toBeNull(); // not read is not gone
-  set(true, 0n);
-  expect(await waitingIn(ctx(), marketKey, 1n, null, false)).toBeNull();
-  set(false, 0n); invalidateReads();
-  expect(await waitingIn(ctx(), marketKey, 1n, null, false)).toBeNull();
 });
