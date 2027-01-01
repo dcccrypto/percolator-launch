@@ -127,7 +127,7 @@ describe("durable faucet limits", () => {
     const tag = callerTag("198.51.100.88", key), mine = new Set(Array.from({ length: 5 }, (_, i) => seedAddress(key.publicKey, `fc:${tag}:${Math.floor(NOW / (24 * HOUR))}:${i}`).toBase58()));
     const c = { ...(conn() as object), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => (mine.has(k.toBase58()) ? { data: Buffer.alloc(1), owner: SystemProgram.programId, lamports: 1_000_000, executable: false } : null)) } as unknown as Connection;
     const m = capture(), r = await claim(c, key, wal(), mint.toBase58(), m.send, NOW, { durable: true, ip: "198.51.100.88" });
-    expect(r).toMatchObject({ ok: false, status: 429, error: expect.stringContaining("You can claim again in about 16 h,") });
+    expect(r).toMatchObject({ ok: false, status: 429, error: expect.stringContaining("You can claim again in about 16 h at the earliest,") });
     expect(m.send).not.toHaveBeenCalled();
   });
 

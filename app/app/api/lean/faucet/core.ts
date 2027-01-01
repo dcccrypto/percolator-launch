@@ -308,7 +308,7 @@ function ipCapBack(tag: string, at: number): void { const l = ipHits.get(tag), i
 const ALREADY = "Already claimed today. You can claim again after 00:00 UTC.";
 /** refused while nobody knows whether this day's claim was given: one is being made, or its send is unsure */
 const NOT_SETTLED = "An earlier claim of this wallet is not settled yet. Look at your balance in a minute. If nothing has come after 10 minutes, try again.";
-const ipRefused = (opensAt: number, now: number): string => { const h = Math.ceil((opensAt - now) / HOUR_MS); return `This network address has already received test funds several times in the last 24 hours. You can claim again ${h <= 1 ? "within an hour" : `in about ${h} h`}, or use the funds you already have.`; };
+const ipRefused = (opensAt: number, now: number, /** what counted the grants cannot tell a later time */ least = ""): string => { const h = Math.ceil((opensAt - now) / HOUR_MS); return `This network address has already received test funds several times in the last 24 hours. You can claim again ${h <= 1 ? "within an hour" : `in about ${h} h`}${least}, or use the funds you already have.`; };
 
 /** a wallet that already holds this much of the token (half a grant) is not granted again: it has not used what it got */
 export function alreadyHolds(balance: bigint, grant: bigint): boolean { return balance * 2n >= grant; }
@@ -390,7 +390,7 @@ export async function claim(
       if (opts.durable && !slot) { release(w); giveBack(); return { ok: false, status: 503, error: NO_ANSWER }; }
       if (slot === "wallet" || slot === "hour" || slot === "caller") {
         release(w); giveBack();
-        return { ok: false, status: 429, error: slot === "wallet" ? ALREADY : slot === "caller" ? ipRefused((dayOf(now) + 1) * FAUCET_WINDOW_MS, now) : "the faucet is busy; try again later" };
+        return { ok: false, status: 429, error: slot === "wallet" ? ALREADY : slot === "caller" ? ipRefused((dayOf(now) + 1) * FAUCET_WINDOW_MS, now, " at the earliest") : "the faucet is busy; try again later" };
       }
       const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
       if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));
