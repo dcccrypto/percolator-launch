@@ -1,0 +1,55 @@
+# Builds each commit of measure/targets as a Lean build and times them in turn on a throttled phone. Not for merging.
+name: Chart first timing
+on:
+  push:
+    branches: [measure/chart-first-0101]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      t: ${{ steps.t.outputs.t }}
+      parts: ${{ steps.t.outputs.parts }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - id: t
+        run: |
+          echo "t=$(grep = measure/targets | jq -R 'split("=")|{name:.[0],sha:.[1]}' | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "parts=$(jq -R . measure/parts | jq -sc .)" >> "$GITHUB_OUTPUT"
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        t: ${{ fromJson(needs.plan.outputs.t) }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { ref: "${{ matrix.t.sha }}", path: src }
+      - run: npm install -g pnpm@9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: src/pnpm-lock.yaml }
+      - run: bash measure/build.sh src
+      - uses: actions/upload-artifact@v4
+        with: { name: "next-${{ matrix.t.name }}", path: next.tgz, retention-days: 5 }
+  time:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJson(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - run: npm install -g pnpm@9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { path: art }
+      - run: bash measure/time.sh "${{ matrix.part }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "out-${{ strategy.job-index }}", path: "out/**" }
