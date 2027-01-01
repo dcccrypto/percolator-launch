@@ -17,6 +17,7 @@ vi.mock("@/components/lean/addons/ClosedSeats", () => ({ useLeft: () => ({ data:
 vi.mock("@/components/lean/addons/CreatorEarnings", () => ({ useEarnings: () => ({ data: new Map() }) }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { Summary } from "@/components/lean/app/pages/portfolio/Summary";
+import { SEEN_MS, stakeLeaves, stakesBeside } from "@/lib/engine/addons/taken";
 import { usePortfolio } from "@/hooks/lean/addons/usePortfolio";
 
 const key = () => Keypair.generate().publicKey, market = key(), U = 1_000_000n, all = 200n * U;
@@ -62,6 +63,10 @@ describe("a stake of $200 withdrawn into a wallet with $50", () => {
   it("a press whose answer never came: counted where it was read, and once when it landed after all", async () => {
     h.answer = async () => { throw new Error("The network has not shown it yet. It may still land."); }; const s = stake(); await take(s); expect(total()).toContain("$250.00"); expect(coming()).toBeNull();
     await reads(50n * U, []); expect(total()).toContain("$250.00"); await reads(250n * U, [s]); expect(total()).toContain("$250.00");
+  });
+  it("the wallet's read is the newer one, by when it was asked: the old row counts no more, whatever the figure is", () => {
+    const s = stake() as never, me = "w", t0 = Date.now(), takes = stakeLeaves(s, me, all, 50n * U); takes.done(); const at = (wallet: bigint, ms: number) => stakesBeside(me, { value: [s], at: t0 }, { value: wallet, at: t0 + ms });
+    expect(at(20n * U, 2_000)).toEqual({ sum: 0n, unsure: all, coming: 0n }); expect(at(20n * U, SEEN_MS)).toEqual({ sum: 0n, unsure: 0n, coming: 0n });
   });
   it("a press that was declined leaves nothing behind", async () => {
     h.answer = async () => { throw new Error("User rejected the request."); }; const s = stake(); await take(s); await reads(260n * U, [s]); expect(total()).toContain("$460.00"); expect(part()).toBeNull();
