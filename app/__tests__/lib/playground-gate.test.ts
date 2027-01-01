@@ -21,6 +21,12 @@ const auth = (over: Partial<PrivyAuthOk> = {}): PrivyAuthOk => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+it("somebody on the mainnet list is no member here, and is told no place number", async () => {
+  const { client } = fakeWaitlistSupabase([{ id: "row-n", email: "n@x.io", referral_code: "N", source: "mainnet-2027-confirmed" }]);
+  const v = await decidePlaygroundAccess(auth({ emails: ["n@x.io"] }), () => client, 1000);
+  expect(v).toEqual({ kind: "not_member" });
+});
+
 describe("resolution order mirrors whoami", () => {
   it("DID match inside the cutoff is granted, with the row id and RPC position", async () => {
     const { client } = fakeWaitlistSupabase([

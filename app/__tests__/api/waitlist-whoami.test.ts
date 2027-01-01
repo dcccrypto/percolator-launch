@@ -83,6 +83,12 @@ describe("somebody on the mainnet list who did not press the link yet", () => {
     expect(rows[0].source).toBe("mainnet-2027-confirmed");
   });
 
+  it.each(["mainnet-2027", "mainnet-2027-confirmed"])("is told no place number (%s): it would show whether others are new", async (source) => {
+    use([...fillerRows(2), { ...pending()[0], source }]);
+    h.auth = auth({ email: "p@x.io", emails: ["p@x.io"] });
+    expect((await call()).body).toMatchObject({ found: true, position: null });
+  });
+
   it("not through a login that does not prove the address", async () => {
     const rows = pending();
     rows[0].privy_did = "did:privy:me";

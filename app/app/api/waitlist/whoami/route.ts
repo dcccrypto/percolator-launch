@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
 import { verifyPrivyAuth } from "@/lib/privy-auth";
 import { ensureReferralCode } from "@/lib/waitlist/ensureReferralCode";
-import { SOURCE_CONFIRMED, SOURCE_PENDING } from "@/lib/waitlist/mainnet-list";
+import { SOURCE_CONFIRMED, SOURCE_PENDING, onMainnetList } from "@/lib/waitlist/mainnet-list";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
       if (data) {
         await confirmAddress(supabase, data, auth);
         const referral_code = data.referral_code ?? (await ensureReferralCode(supabase, data.id));
-        const position = await getPosition(supabase, data);
+        const position = onMainnetList(data.source) ? null : await getPosition(supabase, data);
         return NextResponse.json({
           found: true,
           referral_code,
@@ -91,7 +91,7 @@ export async function POST(req: Request) {
         }
         await confirmAddress(supabase, data, auth);
         const referral_code = data.referral_code ?? (await ensureReferralCode(supabase, data.id));
-        const position = await getPosition(supabase, data);
+        const position = onMainnetList(data.source) ? null : await getPosition(supabase, data);
         return NextResponse.json({
           found: true,
           referral_code,
@@ -121,7 +121,7 @@ export async function POST(req: Request) {
         }
         await confirmAddress(supabase, data, auth);
         const referral_code = data.referral_code ?? (await ensureReferralCode(supabase, data.id));
-        const position = await getPosition(supabase, data);
+        const position = onMainnetList(data.source) ? null : await getPosition(supabase, data);
         return NextResponse.json({
           found: true,
           referral_code,

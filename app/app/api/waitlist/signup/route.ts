@@ -31,11 +31,14 @@ const REPLY_TO = "contact@percolator.trade";
 //   • one mail per address: a row is claimed before its mail goes out;
 //   • one mail per mailbox in 30 days, "+tags" and Gmail dots ignored;
 //   • WAITLIST_EMAIL_HOURLY_CAP (500) and WAITLIST_EMAIL_DAILY_CAP (2000) over
-//     all addresses. Presses at the same moment can pass it by a few.
+//     all addresses, asked before the answer and again once the row is claimed.
 // They are counted in the list itself (`referral_code_emailed_at`), so they need no
 // other service. While they can not be counted no mail goes out.
 const HOUR_MS = 60 * 60 * 1000;
 const cap = (raw: string | undefined, fallback: number) => Math.max(1, Number(raw) || fallback);
+
+const hourlyCap = () => cap(process.env.WAITLIST_EMAIL_HOURLY_CAP, 500);
+const dailyCap = () => cap(process.env.WAITLIST_EMAIL_DAILY_CAP, 2000);
 
 /** Confirm mails sent in the last `ms`, to one mailbox or to all. */
 async function mailsSent(ms: number, to?: { mailbox: string; exceptRow: string }): Promise<number> {
@@ -56,9 +59,7 @@ async function mailsSent(ms: number, to?: { mailbox: string; exceptRow: string }
 async function mailIsOpen(): Promise<boolean> {
   try {
     const [hour, day] = await Promise.all([mailsSent(HOUR_MS), mailsSent(24 * HOUR_MS)]);
-    const open =
-      hour < cap(process.env.WAITLIST_EMAIL_HOURLY_CAP, 500) &&
-      day < cap(process.env.WAITLIST_EMAIL_DAILY_CAP, 2000);
+    const open = hour < hourlyCap() && day < dailyCap();
     if (!open) console.warn("[waitlist] mail cap reached");
     return open;
   } catch (err) {
@@ -85,7 +86,8 @@ function getIpLimiter(): Ratelimit | null {
   if (!url || !token) return null;
 
   try {
-    const redis = new Redis({ url, token });
+    // One try: when it does not answer, the count in this instance takes over at once.
+    const redis = new Redis({ url, token, retry: false });
     _ipLimiter = new Ratelimit({
       redis,
       limiter: Ratelimit.slidingWindow(perIpCap(), "24 h"),
@@ -515,9 +517,15 @@ async function mailConfirmLink(email: string): Promise<void> {
     let failure: string | null = null;
     try {
       const mailbox = { mailbox: mailboxPattern(email), exceptRow: row.id as string };
-      failure = (await mailsSent(30 * 24 * HOUR_MS, mailbox))
-        ? "mailbox had a mail"
-        : await sendConfirmLink(email, row.id as string);
+      // This row's claim is in the counts now, so many presses at once see each other.
+      const [hour, day, toMailbox] = await Promise.all([
+        mailsSent(HOUR_MS),
+        mailsSent(24 * HOUR_MS),
+        mailsSent(30 * 24 * HOUR_MS, mailbox),
+      ]);
+      if (hour > hourlyCap() || day > dailyCap()) failure = "mail cap reached";
+      else if (toMailbox) failure = "mailbox had a mail";
+      else failure = await sendConfirmLink(email, row.id as string);
     } catch (err) {
       failure = err instanceof Error ? err.message : "unknown";
     }

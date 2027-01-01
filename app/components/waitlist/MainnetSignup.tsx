@@ -145,8 +145,8 @@ export function MainnetSignup() {
           <p className="font-semibold text-[var(--text)]">You&apos;re on the list.</p>
           <p className="mt-1">
             {state === "done"
-              ? "If this address is new, we mail it once, with a button to press. Until you press it we can't write to you about mainnet. No mail? Look in spam, or write to contact@percolator.trade. Pressed it already, or signed up before 2027? Nothing more to do."
-              : "If this address is new, we still have to confirm it by mail, and can't send that right now. Enter it here again tomorrow. Confirmed it already, or signed up before 2027? Nothing more to do."}
+              ? "If this address is new, we mail it once, with a button to press (once a month for all spellings of a mailbox). Until you press it we can't write to you about mainnet. No mail? Look in spam, or write to contact@percolator.trade. Pressed it already, or signed up with this address before 2027? Nothing more to do."
+              : "If this address is new, we still have to confirm it by mail, and can't send that right now. Enter it here again tomorrow. Confirmed it already, or signed up with this address before 2027? Nothing more to do."}
           </p>
         </div>
       ) : (

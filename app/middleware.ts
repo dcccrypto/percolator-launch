@@ -34,7 +34,8 @@ function getUpstashLimiters(): { general: Ratelimit | null; rpc: Ratelimit | nul
   if (!url || !token) return { general: null, rpc: null };
 
   try {
-    const redis = new Redis({ url, token });
+    // One try: when it does not answer, the count in this instance takes over at once.
+    const redis = new Redis({ url, token, retry: false });
     _generalLimiter = new Ratelimit({
       redis,
       limiter: Ratelimit.slidingWindow(RATE_LIMIT_MAX, "60 s"),

@@ -174,7 +174,7 @@ describe("leaving an address", () => {
     expect(row("b@example.com").referred_by_code).toBeUndefined();
   });
 
-  it.each(["", "nobody", "a@b", "a@b.c d", "x<a@b.com>", "a,b@c.com", '"a"@b.com', "a@b.com>"])(
+  it.each(["", "nobody", "a@b", "a@b.c d", "x<a@b.com>", "a,b@c.com", '"a"@b.com', "a@b.com>", "v..ictim@gmail.com", ".victim@gmail.com", "victim.@gmail.com"])(
     "refuses %j, stores and mails nothing",
     async (email) => {
       const r = await press({ email });
@@ -237,6 +237,16 @@ describe("limits on the mail to strangers", () => {
     expect(await press({ email: "a@example.com" })).toEqual(fresh);
     expect(row("b@example.com").source).toBe("mainnet-2027");
     expect(h.sent).toHaveLength(1);
+  });
+
+  it("many presses at the same moment do not pass the cap", async () => {
+    vi.stubEnv("WAITLIST_EMAIL_HOURLY_CAP", "2");
+    const { POST } = await import("@/app/api/waitlist/signup/route");
+    const one = (i: number) =>
+      POST(new Request("https://x/", { method: "POST", headers: { "user-agent": UA }, body: JSON.stringify({ email: `a${i}@example.com`, dwell_ms: 5000 }) }));
+    await Promise.all([1, 2, 3, 4, 5].map(one));
+    await Promise.all(h.later.splice(0).map((f) => f()));
+    expect(h.sent.length).toBeLessThanOrEqual(2);
   });
 
   it("over the daily cap: no mail", async () => {
