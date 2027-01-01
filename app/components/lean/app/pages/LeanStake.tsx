@@ -7,6 +7,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
+import { PublicKey } from "@solana/web3.js";
 import { STATUS } from "@percolator/lean";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { indexerUrl } from "@/lib/engine/indexer-url";
@@ -52,10 +53,11 @@ function useFundHistory(funds: readonly Fund[] | undefined) {
   return { data: r.data, unknown: !base || (!r.data && !!r.error) };
 }
 
-const CENT = 10_000n;
+const CENT = 10_000n, NO_FUND = "No insurance fund is found at the address in this link.";
 type Item = Parameters<typeof StatusBadge>[0]["it"];
 interface Row { v: Fund; id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item; it: MarketItem; /** undefined = on its way */ mine: bigint | null | undefined; week: Week | undefined; yearly: number | null }
 interface VaultRow { id: string; name: string; mint: string | null; asset?: string | null; size: bigint | null; ended: boolean; who: "you" | "creator" | "other"; owner: string; item: Item }
+const keyOf = (s: string): PublicKey | null => { try { return new PublicKey(s); } catch { return null; } };
 const ask = (undef: unknown) => (undef === undefined ? "…" : "–");
 
 export default function LeanStake() {
@@ -66,9 +68,11 @@ export default function LeanStake() {
   const ids = useMemo(() => items?.map((it) => it.address.toBase58()) ?? [], [items]);
   const read = useSWR(ctx && items ? ["insurance-funds", ids.join()] : null, () => readFunds(ctx!, items!.map((i) => i.address)), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false, keepPreviousData: true });
   const stakes = useBuffers(ctx, wallet), history = useFundHistory(read.data?.funds), staked = stakes.data?.rows;
+  // /stake?market=<address> opens that fund: the link after a launch and "Stake" on the market page
+  const [open, setOpen] = useState<string | null>(null), [linked, setLinked] = useState<string | null>(null);
+  useEffect(() => { const m = new URLSearchParams(window.location.search).get("market"); if (m) { setLinked(m); setOpen(m); } }, []);
   // a stake can be in a market that is on no list any more: its name is asked for too
-  const named = useNamed(ctx, items, useMemo(() => [...ids, ...(staked ?? []).map((x) => x.pool.market.toBase58())], [ids, staked]));
-  const [open, setOpen] = useState<string | null>(null);
+  const named = useNamed(ctx, items, useMemo(() => [...ids, ...(staked ?? []).map((x) => x.pool.market.toBase58()), ...(linked && keyOf(linked) ? [linked] : [])], [ids, staked, linked]));
 
   const rows: Row[] | undefined = read.data && items ? read.data.funds.flatMap((v): Row[] => {
     const id = v.market.toBase58(), it = items.find((x) => x.address.toBase58() === id);
@@ -90,16 +94,18 @@ export default function LeanStake() {
     { id: "wait", label: "Withdraw takes", from: "lg", title: "The least time that money staked now stays: it counts from when you ask, and from your last stake", sort: (r) => waitOf(r.v), cell: (r) => <span data-testid="fund-wait">{slotsToText(waitOf(r.v))}</span> },
     { id: "go", label: "", phone: "end", cell: (r) => <Button size="s" kind={r.v.shut || r.ended ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut || r.ended ? "Open" : "Stake"}</Button> },
   ];
-  const chosen = rows?.find((r) => r.id === open);
-  // /stake?market=<address> opens that fund: the link after a launch and "Stake" on the market page
-  const [linked, setLinked] = useState<string | null>(null);
-  useEffect(() => { const m = new URLSearchParams(window.location.search).get("market"); if (m) { setLinked(m); setOpen(m); } }, []);
+  // the list can be short of the fund in the link: a market made a moment ago, or a read that was refused. Its address is then read by itself, and nothing is said of it before that answer
+  const missing = !!linked && !!rows && !rows.some((r) => r.id === linked), at = missing ? keyOf(linked) : null;
+  const direct = useSWR(ctx && at ? ["insurance-funds", "linked", linked] : null, () => readFunds(ctx!, [at!]), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false }), alone = direct.data?.funds.find((f) => f.market.toBase58() === linked);
+  // only one that a launch record of ours names is opened from a link alone
+  const row = rows?.find((r) => r.id === open), known = missing ? m.at(linked) : undefined, v = row?.v ?? (missing && open === linked && alone && alone.shareBps !== null ? alone : undefined);
+  const chosen = v && { v, id: v.market.toBase58(), name: row?.name ?? named(v.market.toBase58()).name, ended: row?.ended ?? (v.shut === "ending" || (!!known && isOver(known))), feeBps: (row?.it ?? known)?.margins?.tradeFeeBps };
+  const noFund = !missing ? null : !at ? NO_FUND : direct.data?.unread || (direct.error && !direct.data) ? "The fund in this link could not be read. Trying again." : !direct.data ? "Looking for the fund in this link…" : !alone ? NO_FUND : alone.shareBps === null ? "The market in this link is not on this site's list yet. Looking again." : null;
   const close = () => { setOpen(null); if (linked) { setLinked(null); const u = new URL(window.location.href); u.searchParams.delete("market"); window.history.replaceState(null, "", u.pathname + u.search); } };
-  const missing = !!linked && !!rows && !rows.some((r) => r.id === linked);
   const [q, setQ] = useState(""), sought = q.trim().toLowerCase();
   const found = sought ? rows?.filter((r) => [r.name, r.id, r.mint ?? ""].some((x) => x.toLowerCase().includes(sought))) : undefined;
   // what a stake is paid from: the fund's share of the fees of an opening. Nothing on a close; on an opening the fee is taken twice, from the trader and from the vault on the other side (explain.ts openMoney)
-  const feeBps = chosen?.it.margins?.tradeFeeBps, shareBps = chosen?.v.shareBps, perThousand = feeBps && shareBps && !chosen?.ended ? ((2n * ((1_000_000_000n * feeBps) / 10_000n)) * shareBps) / 10_000n : null;
+  const feeBps = chosen?.feeBps, shareBps = chosen?.v.shareBps, perThousand = feeBps && shareBps && !chosen?.ended && !chosen?.v.shut ? ((2n * ((1_000_000_000n * feeBps) / 10_000n)) * shareBps) / 10_000n : null;
   const others = (k: string) => { const it = items?.find((x) => x.address.toBase58() === k); return !!it && othersMarket(wallet, it.creator, it.lpAuth ?? it.trading?.lpAuth); };
   // a fund with less than a cent in it, and nothing of this wallet's, waits behind a press under the list. Where all of them are like that there is nothing to put aside
   const [small, setSmall] = useState(false), full = rows?.filter((r) => r.v.money >= CENT || (r.mine ?? 0n) > 0n), away = rows && full!.length ? rows.length - full!.length : 0;
@@ -127,7 +133,7 @@ export default function LeanStake() {
         <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
           {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
             : <>
-            {missing ? <p data-testid="stake-no-fund" role="status" className="px-3 pb-3 text-warn">{read.data?.unread ? "The fund in this link could not be read. Trying again." : "No insurance fund is found at the address in this link."}</p> : null}
+            {noFund ? <p data-testid="stake-no-fund" role="status" className="px-3 pb-3 text-warn">{noFund}</p> : null}
             <div className="px-3 pb-2"><SearchField testid="fund-search" label="Search funds by token or market address" placeholder="Token or market address" value={q} onChange={setQ} className="max-w-sm" /></div>
             <DataTable label="Insurance funds" rows={found ?? (away && !small ? full : rows)} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={LOADING_ROWS}
                 foot={away && !sought ? <Button size="s" kind="quiet" className="-ml-2.5" data-testid="fund-small" aria-expanded={small} onClick={() => setSmall((v) => !v)}>{small ? "Hide" : "Show"} {away} {away === 1 ? "fund" : "funds"} with less than $0.01</Button> : undefined}
