@@ -34,7 +34,7 @@ function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
   const v = judge(t, cfg, now);
   return {
     mint: t.mint, symbol: t.symbol, name: t.name, icon: t.icon, decimals: t.spl?.decimals ?? null, priceUsd: t.jupPriceUsd,
-    liquidityUsd: t.busy ? null : Math.floor(v.liquidityUsd), volume24hUsd: typeof t.organicVolume24hUsd === "number" ? Math.floor(t.organicVolume24hUsd) : null, holders: t.holders, topHoldersPct: t.topHoldersPct ?? null, pools: (v.pools ?? []).map((p) => `${POOL_NAMES[p.dex]} ${p.quote}`), ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
+    liquidityUsd: t.busy || (t.unchecked && !v.liquidityUsd) ? null : Math.floor(v.liquidityUsd) /* a sum of nothing that was not read is no $0 */, volume24hUsd: typeof t.organicVolume24hUsd === "number" ? Math.floor(t.organicVolume24hUsd) : null, holders: t.holders, topHoldersPct: t.topHoldersPct ?? null, pools: (v.pools ?? []).map((p) => `${POOL_NAMES[p.dex]} ${p.quote}`), ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
     check: { status: v.status, tier: v.tier, oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), flags: v.flags, reasons: v.reasons, ...(t.busy ? { later: true } : {}) },
   };
 }

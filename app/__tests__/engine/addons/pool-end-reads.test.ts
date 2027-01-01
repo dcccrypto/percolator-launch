@@ -80,6 +80,11 @@ describe("the read before money goes into a vault", () => {
     chain.cfg = bytes(NEVER); chain.now = null; expect((await enable()).closed).toBe(false);
     chain.cfg = bytes(NOW); chain.now = NOW; chain.space = OLD_SPACE; expect((await enable()).closed).toBe(false);
   });
+  it("says of a notice when it ends and whether that has come", async () => {
+    chain.cfg = bytes(NOW); expect((await enable()).notice).toEqual({ end: NOW, ran: true });
+    chain.cfg = bytes(NOW + 1n); expect((await enable()).notice).toEqual({ end: NOW + 1n, ran: false });
+    chain.cfg = bytes(NEVER); expect((await enable()).notice).toBeUndefined();
+  });
   it("a node that says it is asked too often is asked again, the date with the vault in one answer", async () => {
     chain.busy = 1;
     await expect(readAgain(deps, enable)).resolves.toMatchObject({ closed: false, stage: "no-liquidity" });

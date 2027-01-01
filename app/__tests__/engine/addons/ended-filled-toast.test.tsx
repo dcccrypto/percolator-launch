@@ -18,7 +18,7 @@ const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ prov
 const k = () => Keypair.generate().publicKey;
 afterEach(() => cleanup());
 describe("the toast of an opening whose market has ended", () => {
-  it.each([[ENDED_FILLED, false, /Money moved/, /No money moved/], [ENDED_FILLED, true, /Money moved/, /No money moved/], [MARKET_ENDED_SIGNED, false, /No money moved/, /Money moved\. Look/]] as const)("%s (refill: %s)", async (says, refill, yes, no) => {
+  it.each([[ENDED_FILLED, false, /Money moved/, /No money moved/], [ENDED_FILLED, true, /Money moved/, /No money moved/], [MARKET_ENDED_SIGNED, false, /No money moved/, /Money moved\. Look/], ["This market ended while you were adding to it. Your USDC is in its vault. Press Manage on it under My markets to see what you can take out.", true, /Money moved/, /No money moved/]] as const)("%s (refill: %s)", async (says, refill, yes, no) => {
     const me = k(); h.wallet = { publicKey: me, signTransaction: async (t) => t }; h.says = says; render(<Toaster />);
     const { result } = renderHook(() => useMarketLimits({ conn: {}, lean: {}, dep: {} } as never, me), { wrapper: wrap });
     await act(async () => { await result.current.enableTrading({ market: k(), creator: me, lpAmount: 1n, spreadBps: 100n, refill } as never).catch(() => {}); });
