@@ -8,6 +8,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ env: null as unknown, live: false, byData: new Map<string, unknown>() }));
 vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getConfig: () => ({ network: "devnet", rpcUrl: "https://api.devnet.solana.com" }), getNetwork: () => "devnet" }));
 vi.mock("@percolator/lean", async (o) => { const m = await o<{ companions: Record<string, object> }>(), of = (b: Uint8Array) => h.byData.get(Buffer.from(b).toString()); return { ...m, parseMarket: of, companions: { ...m.companions, launcher: { ...m.companions.launcher, parseMarketRecord: of }, feedRelay: { ...m.companions.feedRelay, parseRelayCfg: of } } }; });
+vi.mock("@/lib/engine/addons/launcher/token-costs", async (o) => ({ ...(await o<object>()), marketCostsMore: () => false }));
 vi.mock("@/lib/engine/addons/token-launch/plans", async (o) => ({ ...(await o<object>()), tokenLaunchEnv: async () => h.env }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readWalletQuote: async () => 10_000_000_000n, readEnableChain: async () => ({ stage: "ready" }) }));
 vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: () => h.live, startsTooLow: () => false }));
@@ -36,18 +37,18 @@ function records(creator: PublicKey, cfg: PublicKey, feedRelay: PublicKey, feed:
 
 function world() {
   const me = k(), cfg = k(), pushFeed = k(), feed = k(), feedRelay = k(), m = new Map<string, string>(), recs = records(me, cfg, feedRelay, feed);
-  const calls: { what: string; from: number; to: number }[] = [], said: string[] = [], seen = { price: 0, wallet: 0 }, fail = new Map<string, () => unknown>();
+  const calls: string[] = [], said: string[] = [], seen = { price: 0, wallet: 0 }, atEnd = { said: 0, calls: 0 }, fail = new Map<string, () => unknown>();
   let inFlight = 0, most = 0;
   const call = async <T>(what: string, answer: () => T): Promise<T> => {
-    const from = Date.now(); most = Math.max(most, ++inFlight);
-    await new Promise((r) => setTimeout(r, R)); inFlight--; calls.push({ what, from, to: Date.now() });
+    calls.push(what); most = Math.max(most, ++inFlight);
+    await new Promise((r) => setTimeout(r, R)); inFlight--;
     const no = fail.get(what); if (no) throw no(); return answer();
   };
   const account = (a: PublicKey) => (a.equals(feed) ? { owner: pushFeed, data: Buffer.alloc(8), lamports: 1 } : recs.accounts.get(a.toBase58()) ?? null);
   const conn = {
     rpcEndpoint: "https://api.devnet.solana.com",
     getGenesisHash: () => call("genesis", () => "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"), getRecentPrioritizationFees: () => call("fee", () => []), getSlot: () => call("slot", () => 1), getBlockTime: () => call("blockTime", () => Math.floor(Date.now() / 1000)),
-    getBlockHeight: () => call("height", () => 1), getBalance: () => call("balance", () => 5e9), getMinimumBalanceForRentExemption: (n: number) => call("rent", () => n * 7000), getLatestBlockhash: () => call("blockhash", () => ({ blockhash: k().toBase58(), lastValidBlockHeight: 151 })),
+    getBlockHeight: () => call("height", () => 1), getBalance: () => call("balance", () => 5e9), getMinimumBalanceForRentExemption: (n: number) => call("rent", () => (n + 128) * 3_000), getLatestBlockhash: () => call("blockhash", () => ({ blockhash: k().toBase58(), lastValidBlockHeight: 151 })),
     getAccountInfo: (a: PublicKey) => call("account", () => { if (a.equals(feed) && h.live && !seen.price) seen.price = Date.now(); return account(a); }), getMultipleAccountsInfo: (as: PublicKey[]) => call("accounts", () => as.map(account)),
     getProgramAccounts: (program: PublicKey) => call(program.equals(recs.launcher) ? "scan" : "receipts", () => (program.equals(recs.launcher) ? recs.rows : [])), simulateTransaction: () => call("simulate", () => ({ value: { err: null, logs: [] } })),
   };
@@ -58,11 +59,13 @@ function world() {
   const press = () => launchTokenFlow({ ctx, store, onStatus: (s: string) => said.push(s),
     wallet: { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async () => { seen.wallet = Date.now(); throw new Error("User rejected the request."); } },
     feed: async () => ({ status: "ready", feed: feed.toBase58(), oiCapUsd: 5000, lamports: 0, spreadBps: 100, flags: [] }) } as never,
-    { mint: k().toBase58(), symbol: "X", choices: { spreadBps: 100n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER } }).then(() => "ok", (e: Error) => e.message);
+    { mint: k().toBase58(), symbol: "X", choices: { spreadBps: 100n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER } }).then(() => "ok", (e: Error) => e.message).finally(() => Object.assign(atEnd, { said: said.length, calls: calls.length }));
   const run = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
   /** the press, with the price coming while the page looks for it; `atPrice`: what else changes then */
   const launch = async (atPrice: () => void = () => {}) => { const out = press(); await run(8 * R); atPrice(); h.live = true; await run(60 * R); return out; };
-  return { me, ctx, recs, calls, said, seen, fail, store: m, launch, most: () => most };
+  /** from now on a read of an account that is not there fails: once the price is seen, that is the relay's, which one of the transactions is made from */
+  const failNothing = (why: string) => { const was = conn.getAccountInfo; conn.getAccountInfo = async (a: PublicKey) => { const got = await was(a); if (!got) throw new Error(why); return got; }; };
+  return { me, ctx, recs, calls, said, seen, atEnd, fail, failNothing, store: m, launch, most: () => most };
 }
 
 describe("from the price to the wallet's window", () => {
@@ -79,16 +82,14 @@ describe("from the price to the wallet's window", () => {
   });
   it("... also when a read for the transactions has failed by then: its no is the one that is said", async () => {
     const w = world();
-    expect(await w.launch(() => { w.recs.add("priced"); w.fail.set("simulate", () => new Error("boom")); })).toBe(JUST_OPENED);
+    expect(await w.launch(() => { w.recs.add("priced"); w.failNothing("boom"); })).toBe(JUST_OPENED);
     expect(w.seen.wallet).toBe(0);
   });
   it("... and what was being read for the transactions is not asked again, and nothing more is said, after that no", async () => {
     const w = world();
-    // the relay's account is the only read of one account once the price is seen that answers nothing
-    expect(await w.launch(() => { w.recs.add("priced"); const was = w.ctx.conn.getAccountInfo; w.ctx.conn.getAccountInfo = async (a: PublicKey) => { const got = await was(a); if (!got) throw new Error("429 Too Many Requests"); return got; }; })).toBe(JUST_OPENED);
-    const said = w.said.length, calls = w.calls.length;
-    await vi.advanceTimersByTimeAsync(60 * R);
-    expect([w.said.length, w.calls.length]).toEqual([said, calls]);
+    expect(await w.launch(() => { w.recs.add("priced"); w.failNothing("429 Too Many Requests"); })).toBe(JUST_OPENED);
+    expect(w.said).toContain("The network is busy. Trying again…"); // it was being asked again when the look said no
+    expect({ said: w.said.length, calls: w.calls.length }).toEqual(w.atEnd); // the run above went on long past every one of its pauses
   });
 });
 
@@ -105,7 +106,7 @@ describe("the launches of this wallet that stopped", () => {
     const w = world(); w.recs.add("ended"); const live = w.recs.add("priced"); w.recs.add("ended");
     const { got, took } = await look(w);
     expect((got as { record: PublicKey }[]).map((x) => x.record.toBase58())).toEqual([live.record.toBase58()]);
-    expect(w.calls.filter((c) => c.what === "receipts")).toEqual([]);
+    expect(w.calls.filter((c) => c === "receipts")).toEqual([]);
     expect(took).toBe(3 * R);
   });
   it("one that cannot be read is no 'none'", async () => {
