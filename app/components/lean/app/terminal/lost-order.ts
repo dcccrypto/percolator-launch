@@ -22,7 +22,10 @@ export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "kno
     let gone = false, t: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined;
     const look = (ms: number) => { t = setTimeout(() => setTick((x) => x + 1), ms); };
     /* true: the chain has it and nothing has gone through on the seat since; "since": it has, and something has; false: no confirmed, error-free transaction, or no signature to ask about; null: it could not be asked */
-    const question = n.sigs?.length ? Promise.race([d.confirmed(n.sigs).catch(() => null), new Promise<null>((r) => { late = setTimeout(() => r(null), ANSWER_MS); })]) : Promise.resolve(false); // a node can take a question and never answer it
+    const question = n.sigs?.length ? new Promise<boolean | "since" | null>((res) => { // a node can take a question and never answer it: each one it is asked has its own time
+      const wait = () => { if (gone) return; clearTimeout(late); late = setTimeout(() => res(null), ANSWER_MS); };
+      wait(); d.confirmed(n.sigs!, wait).then(res, () => res(null));
+    }) : Promise.resolve(false);
     void question.then((own) => {
       clearTimeout(late);
       // a press made while this was asked has dropped the note, or put its own there: nothing is said of the old one, and the new one stays

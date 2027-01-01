@@ -41,7 +41,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 
 Adding or removing a device cancels an order of yours that has not filled yet, and can cancel a close you asked for with your wallet. Look at your position afterwards. Orders that another allowed device has signed ahead, for later, stay good. Orders signed by a device you have removed are refused.
 
-If the page is loaded again while a **Deposit and long** is on its way, it may tell you that the order was not sent. That notice belongs to the browser tab you pressed in: it does not name the market, and it does not know what a copy of the tab is doing. It says nothing once money has been paid out, or an order has filled, on your account in that market since. A liquidation since then does not silence it. Look at your position there before you press again.
+If the page is loaded again while a **Deposit and long** is on its way, it may tell you that the order was not sent. That notice belongs to the browser tab you pressed in: it does not name the market, and it does not know what a copy of the tab is doing. It says nothing once money has been paid out, or an order has filled, on your account in that market since. Some liquidations since then do not silence it. Look at your position there before you press again.
 
 ## Gains are not promised
 

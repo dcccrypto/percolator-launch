@@ -184,6 +184,11 @@ describe("the page is loaded again between the deposit and its order", () => {
     expect(await again({ capital: 600n, asked: () => new Promise((r) => setTimeout(() => r(undefined), 3_000)) })).toBe("read");
     await waitFor(() => expect(document.body.textContent).toContain(SAID), { timeout: 8_000 });
   }, 15_000);
+  it("a node that takes 3 s for each of its two answers is waited for", async () => {
+    const slow = <T,>(v: T) => () => new Promise<T>((r) => setTimeout(() => r(v), 3_000));
+    expect(await again({ capital: 600n, asked: slow(undefined), history: slow([]) })).toBe("read");
+    await waitFor(() => expect(document.body.textContent).toContain(SAID), { timeout: 10_000 });
+  }, 20_000);
   it("an answer that arrives after the page is gone changes nothing: the note stays", async () => {
     let answer!: () => void; const held = new Promise<undefined>((r) => { answer = () => r(undefined); });
     expect(await again({ capital: 600n, asked: () => held })).toBe("read");
