@@ -3,7 +3,7 @@
  * The price servers (orders) and the price robots (chain) read the pools a market was launched with and are not touched by this.
  *
  * The rule (PAGE_RULE), so that a thin pool that anybody can move is never the page's price:
- *   1. a pool is what the chain says it is: owned by a supported program, holding both mints, swaps on and begun (lib/feeds/collect poolDex, pool-clock.ts); no Meteora DLMM (its bins are not read);
+ *   1. a pool is what the chain says it is: owned by a supported program, holding both mints, swaps on (lib/feeds/collect poolDex); no Meteora DLMM (its bins are not read);
  *   2. depth: at least $25,000 counted (at most twice its SOL/USDC/USDT side, in a concentrated pool what lies at the price) and at least 10 % of the deepest such pool;
  *   3. on the price: within 2 % of the deepest pool;
  *   4. of those, the most trades in the last hour.
@@ -11,7 +11,6 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { MAX_BYTES, poolDex, quoteAtPrice, type Fetch } from "./collect";
-import { CLOCK_KEY, oracleOf, swapsBegun } from "./pool-clock";
 import { counted } from "./rules";
 import { dexFetch } from "./dex-quota";
 import { QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
@@ -60,13 +59,11 @@ export async function seenPairs(mint: string, f: Fetch = fetch): Promise<PairSee
 /** PumpSwap is priced by its first mint (lib/priceStore/dexPoolReader): a pool that holds the token second would be priced as the other one */
 const PUMPSWAP_BASE_AT = 43;
 
-/** the seen pairs that the chain agrees are working pools of `mint`; `read` = the accounts' first bytes, null where there is none, with the chain's clock and the oracles of the pools that have one */
+/** the seen pairs that the chain agrees are working pools of `mint`; `read` = the accounts' first bytes, null where there is none */
 export function verified(mint: string, pairs: readonly PairSeen[], read: ReadonlyMap<string, Account | null>): PageCandidate[] {
   return pairs.flatMap((c): PageCandidate[] => {
     const account = read.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
     if (!dex) return [];
-    const oracle = oracleOf(c.pool, account);
-    if (swapsBegun(c.pool, account!, read.get(CLOCK_KEY), oracle ? read.get(oracle) : undefined) !== true) return [];
     if (dex === "ps" && !account!.data.subarray(PUMPSWAP_BASE_AT, PUMPSWAP_BASE_AT + 32).equals(Buffer.from(new PublicKey(mint).toBytes()))) return [];
     const near = quoteAtPrice(account!, c.quote), { quoteUsd, ...rest } = c;
     return [{ ...rest, dex, quoteSideUsd: near === null ? c.quoteSideUsd : Math.min(c.quoteSideUsd, near * quoteUsd) }];
