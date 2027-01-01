@@ -444,12 +444,12 @@ export const daySwing = (pool: string, mint: string, f: Fetch = fetch, now = Dat
  */
 export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false, /** whose question it is, and which part of the token service's allowance it uses */ by: { who?: string; share?: DexShare; /** its feed runs: the chain has a newer word on it than a kept answer */ now?: boolean; /** the pools' prices may be this old at most (ms) */ ttl?: number } = {}): Promise<TokenFacts[]> {
   // `partial` (search only): one token whose own lookups fail is reported "could not be checked" instead of failing the whole list
-  const unchecked = new Set<string>(), busy = new Set<string>();
+  const unchecked = new Set<string>(), busy = new Set<string>(), /** its list of pools was not read: no sum is told */ short = new Set<string>();
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); if (e.busy) busy.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
     // the pools first: what that service's allowance turns away takes no place in the line for the names
-    pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now, by.ttl), []),
+    pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now, by.ttl).catch((e: unknown) => { short.add(mint); throw e; }), []),
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f, { share: by.now || by.share === "launch" || !by.who ? "first" : "rest", who: by.who }), [])).find((t) => t.id === mint),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);
@@ -468,7 +468,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
       verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, organicVolume24hUsd: jup?.organicVolume24hUsd ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
-      busy: busy.has(mint), unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
+      busy: busy.has(mint), unchecked: unchecked.has(mint), sumShort: short.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));
 }

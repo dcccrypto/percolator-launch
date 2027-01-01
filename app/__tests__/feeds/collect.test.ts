@@ -148,6 +148,17 @@ describe("token search", () => {
     expect(res.find((r) => r.mint === bad.mint)!.check).toMatchObject({ status: "refused", reasons: [expect.stringContaining("could not be checked")] });
     await expect(collectFacts([bad.mint], f)).rejects.toBeInstanceOf(UpstreamError); // the registrar never judges on half the facts
   });
+  it("gives no pool sum, not $0, for a token whose list of pools could not be read", async () => {
+    const t = w.add({});
+    const f = (async (u: string, i?: RequestInit) => (String(u).includes("dexscreener") ? new Response("no", { status: 500 }) : w.fetch(u, i))) as typeof fetch;
+    expect((await searchTokens(t.mint, RULES.devnet, f, NOW))[0]).toMatchObject({ liquidityUsd: null, check: { status: "refused" } });
+    resetCollectCache();
+    expect((await searchTokens(key(), RULES.devnet, w.fetch, NOW))[0]!.liquidityUsd).toBe(0); // no pool at all is read as none
+    resetCollectCache();
+    const bare = w.add({ symbol: "BARE", verified: false, pools: [] }); // its name cannot be checked, its pools were read: there are none
+    const g = (async (u: string, i?: RequestInit) => (String(u).includes("query=verified") ? new Response("no", { status: 500 }) : w.fetch(u, i))) as typeof fetch;
+    expect((await searchTokens(bare.mint, RULES.devnet, g, NOW))[0]).toMatchObject({ liquidityUsd: 0, check: { status: "refused" } });
+  });
   it("returns verified first, flags a copycat, and explains a refusal", async () => {
     const fake = w.add({ symbol: "$WIF", verified: false, pools: [{ liq: 8_200 }] });
     const real = w.add({ symbol: "WIF" });

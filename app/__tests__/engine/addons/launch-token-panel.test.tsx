@@ -102,6 +102,23 @@ describe("what the server offers for it", () => {
   });
 });
 
+describe("a pool sum the search could not read", () => {
+  /** a search that was too busy for this token's pools, as the server says it: no sum, to be judged later; the quote that follows passes */
+  const unread = async () => {
+    const t = token(good, "BONK", "ok");
+    searches.push(async () => json({ results: [{ ...t, liquidityUsd: null, check: { ...t.check, status: "refused", later: true, reasons: [NOT_CHECKED] } }] }));
+    await open({ mint: good }); await tick(400);
+  };
+  const lp = () => (screen.getByTestId("launch-lp") as HTMLInputElement).value, put = (v: string) => fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: v } });
+  it("the smallest vault is offered and the page says why, whatever is typed", async () => {
+    await unread(); expect(lp()).toBe("100");
+    const words = "What this token's pools hold could not be read, so 100 USDC is offered. With more than they can carry, a stranger can push the price and take from your vault.";
+    expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false);
+    put("2000"); expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false); // typing more stays the creator's choice
+  });
+  it("the search read it: nothing changes", async () => { await picked(); expect(lp()).toBe("680"); expect(text("launch-depth-unread")).toBeNull(); });
+});
+
 describe("before the press", () => {
   // F35 (David, 26 Dec: "need to check off that it's unverified, however nothing tells you to do that")
   it("an unverified token needs no tick: the word and the whole address stand in view, and the button is on", async () => {

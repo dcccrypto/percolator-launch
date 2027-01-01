@@ -82,6 +82,7 @@ export interface TokenFacts {
   /** what was traded today that Jupiter counts as organic, in USD (wash trading left out); null or absent = not known */ organicVolume24hUsd?: number | null;
   /** a lookup about this token failed: nothing can be said about it yet */
   unchecked?: boolean;
+  sumShort?: boolean;
   /** ... and only because the server has asked enough for this minute */
   busy?: boolean;
 }
