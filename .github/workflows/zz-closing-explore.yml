@@ -12,10 +12,10 @@ jobs:
   rows:
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 10
       matrix:
         elf: [elf, elf-next]
-        what: [none]
+        what: [repeat-1, repeat-2, repeat-3, repeat-4, date, presser, nobody, front, sides, few, mixed, later, early]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
