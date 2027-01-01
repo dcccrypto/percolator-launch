@@ -46,3 +46,40 @@ describe("trending tokens", () => {
     expect(await search()).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/^One owner has most of the pool/)] });
   });
 });
+
+/** the list goes further down today's tokens until enough without a price feed pass: the rules are the same for every one of them */
+describe("trending tokens further down the list", () => {
+  const good = (symbol: string) => w.add({ symbol, pools: [{ liq: 900_000 }] }).mint, thin = (symbol: string) => w.add({ symbol, pools: [{ liq: 4_000 }] }).mint;
+  const askedOf = () => new Set(w.requests.filter((r) => r.url.includes("dexscreener")).map((r) => r.url.split("/").pop()!));
+
+  it("looks past the first 16 until 6 without a feed pass, and asks for no more than that part", async () => {
+    const withFeed = [good("F1"), good("F2"), good("F3")], first = good("A"); for (let i = 0; i < 12; i++) thin(`T${i}`);
+    const later = Array.from({ length: 8 }, (_, i) => good(`L${i}`)), lateThin = thin("LATETHIN"); for (let i = 0; i < 3; i++) thin(`U${i}`); for (let i = 0; i < 30; i++) good(`X${i}`);
+    const r = await qualifyingTokens(RULES.devnet, w.fetch, NOW, undefined, new Set(withFeed)), got = r.map((t) => t.mint);
+    expect(got.filter((m) => !withFeed.includes(m)).sort()).toEqual([first, ...later].sort());
+    expect(got).not.toContain(lateThin); // further down is judged by the same rule
+    expect(askedOf().size).toBe(28); expect(r.partial ?? false).toBe(false);
+  });
+  it("stops in the first part when that has enough", async () => {
+    for (let i = 0; i < 40; i++) good(`G${i}`);
+    expect((await qualifyingTokens(RULES.devnet, w.fetch, NOW, undefined, new Set())).length).toBe(12); expect(askedOf().size).toBe(16);
+  });
+  it("with more passing than the list holds, those with a feed make room", async () => {
+    const withFeed = Array.from({ length: 10 }, (_, i) => good(`F${i}`)), without = Array.from({ length: 6 }, (_, i) => good(`N${i}`));
+    const got = (await qualifyingTokens(RULES.devnet, w.fetch, NOW, undefined, new Set(withFeed))).map((t) => t.mint);
+    expect(got.length).toBe(12); for (const m of without) expect(got).toContain(m);
+  });
+  it("a later part that fails leaves the first standing, and what was not looked at is named", async () => {
+    const first = good("A"); for (let i = 0; i < 15; i++) thin(`T${i}`); const rest = Array.from({ length: 5 }, (_, i) => good(`L${i}`));
+    let accounts = 0;
+    const f = (async (url: string, init?: RequestInit) => (String(url).includes("solana") && !String(url).includes("jup") && !String(url).includes("dexscreener") && ++accounts > 1 ? new Response("no", { status: 503 }) : w.fetch(url as never, init as never))) as typeof w.fetch;
+    const r = await qualifyingTokens(RULES.devnet, f, NOW, undefined, new Set());
+    expect(r.map((t) => t.mint)).toEqual([first]); expect(r.partial).toBe(true); expect([...r.unchecked!].sort()).toEqual([...rest].sort());
+  });
+  it("asks no further when the node answers none of the questions about who owns the pools", async () => {
+    for (let i = 0; i < 40; i++) good(`G${i}`);
+    let asked = 0;
+    const r = await qualifyingTokens(RULES.devnet, w.fetch, NOW, async () => { asked++; throw new Error("no node"); }, new Set());
+    expect(r).toEqual([]); expect(r.partial).toBe(true); expect(asked).toBeLessThanOrEqual(32); expect(askedOf().size).toBe(16); expect(r.unchecked!.length).toBe(40);
+  });
+});

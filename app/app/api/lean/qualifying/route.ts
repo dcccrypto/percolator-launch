@@ -5,6 +5,8 @@ import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
 import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { checkOwners, OWNERS_MS } from "@/lib/feeds/owners";
 import { RULES } from "@/lib/feeds/rules";
+import { feedListJson } from "@/lib/feeds/list-json";
+import { mintsOfFeedList } from "@/lib/feeds/market-mints";
 import { QUALIFY_KEPT, qualifyingTokens } from "@/lib/feeds/tokens";
 import { failedName } from "@/lib/feeds/collect";
 import { observed } from "@/lib/obs/report/server";
@@ -14,6 +16,8 @@ export const maxDuration = 30;
 
 /** the outside services allow few questions, and the price servers read from the same ones: one look in ten minutes, shared by everybody */
 const KEEP_MS = 10 * 60_000, RETRY_MS = 60_000;
+/** how long the look waits for the list of price feeds */
+const FEEDS_MS = 3_000;
 /** a token that later looks could not check stays on the list this long after it was last checked: its price and its "yes" are from then */
 const OLD_MS = 3_600_000;
 type Row = Awaited<ReturnType<typeof qualifyingTokens>>[number];
@@ -22,13 +26,22 @@ let kept: { at: number; told: number; rows: { row: Row; checked: number }[]; who
 const still = () => (kept?.rows ?? []).filter((x) => Date.now() - x.checked <= OLD_MS);
 let looking: Promise<void> | null = null;
 
+/** the tokens that have a price feed; undefined = the list can not be read now */
+async function fed(): Promise<Set<string> | undefined> {
+  let late: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const mints = mintsOfFeedList(await Promise.race([feedListJson(getServerConnection(), readIds()!), new Promise<null>((ok) => { late = setTimeout(() => ok(null), FEEDS_MS); })]));
+    return mints ? new Set(mints) : undefined;
+  } catch { return undefined; } finally { clearTimeout(late); }
+}
+
 async function handleGet(): Promise<NextResponse> {
   if (!readIds() || !readAdmin() || !clusterAllowsFaucet()) return NextResponse.json({ error: NOT_HERE, off: true }, { status: 503 });
   if (!kept || Date.now() - kept.at > (kept.whole && kept.rows.length ? KEEP_MS : RETRY_MS)) {
     looking ??= (async () => {
       try {
         if (!(await isDevnet(getServerConnection()))) return;
-        const got = await qualifyingTokens(RULES.devnet, fetch, Date.now(), process.env.LEAN_MAINNET_READ_RPC?.trim() ? (pool, mark) => checkOwners(pool, fetch, Date.now(), OWNERS_MS, mark) : undefined);
+        const got = await qualifyingTokens(RULES.devnet, fetch, Date.now(), process.env.LEAN_MAINNET_READ_RPC?.trim() ? (pool, mark) => checkOwners(pool, fetch, Date.now(), OWNERS_MS, mark) : undefined, await fed());
         // what a look found out counts; only the tokens it could not check stay as they were
         const now = Date.now(), open = new Set(got.unchecked ?? []), old = still().filter((x) => open.has(x.row.mint));
         kept = { at: now, told: now, rows: [...got.map((row) => ({ row, checked: now })), ...old].slice(0, QUALIFY_KEPT), whole: !got.partial };
