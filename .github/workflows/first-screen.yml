@@ -1,0 +1,33 @@
+# Times the first screen of /create and /trade on a throttled phone: the base and the head, both built here as Lean builds, and the live devnet site. Not for merging.
+name: First screen timing
+on:
+  push:
+    branches: [measure/first-screen-0101]
+permissions:
+  contents: read
+jobs:
+  time:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 6ba1b096a84ac652d9e107df3ecec8d8a0bf1883
+          path: base
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 08265f7b40f1a2b051694c0ae9450b147c59b3d4
+          path: head
+      - run: npm install -g pnpm@9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: bash measure/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-screen
+          path: |
+            shot-*.png
+            *.log

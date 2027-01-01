@@ -1,0 +1,62 @@
+// node measure.mjs <appDir with playwright> name=origin ... : three loads each of /create and /trade/<market> as a phone (390x844, 1.6 Mbit/s, 150 ms, CPU 4x slower), taken in turn.
+// Marks are ms from the start of the load. tokens = a price stands in the trending list; app = the app's own page is there; price/box = a price and a Long button stand on /trade.
+import { createRequire } from "module";
+import fs from "fs";
+const [, , dir, ...targets] = process.argv;
+const { chromium } = createRequire(dir + "/")("@playwright/test");
+const TRADE = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC";
+const PAGES = { "/create": ["tokens", "app"], [TRADE]: ["price", "box", "app"] };
+const b = await chromium.launch();
+const out = [];
+for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAGES)) for (const t of targets) {
+  const [name, origin] = t.split("=");
+  const c = await b.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true });
+  const p = await c.newPage(), d = await c.newCDPSession(p);
+  await d.send("Network.enable");
+  await d.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: 1.6e6 / 8, uploadThroughput: 750e3 / 8 });
+  await d.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  const js = new Map(), asked = [];
+  d.on("Network.requestWillBeSent", (e) => { js.set(e.requestId, { u: e.request.url, at: e.timestamp }); asked.push(e.request.url); });
+  d.on("Network.loadingFinished", (e) => { const x = js.get(e.requestId); if (x) { x.bytes = e.encodedDataLength; x.end = e.timestamp; } });
+  await p.addInitScript(() => {
+    window.__m = {};
+    const seen = (el) => !!el && el.getClientRects().length > 0;
+    const look = () => {
+      const q = (s) => document.querySelector(s), m = window.__m, now = () => Math.round(performance.now());
+      const set = (k, v) => { if (v && m[k] === undefined) m[k] = now(); };
+      if (location.pathname === "/create") {
+        set("tokens", [...document.querySelectorAll("[data-testid=start-qualifying] li")].some((li) => seen(li) && li.innerText.includes("$")));
+        set("app", seen(q("[data-testid=launch-panel]")));
+      } else {
+        set("price", seen(q("main")) && /\$\d+\.\d{2,}/.test(q("main").innerText));
+        set("box", [...document.querySelectorAll("button")].some((x) => seen(x) && !x.disabled && /^Long/.test(x.innerText.trim())));
+        set("app", !!q("[data-testid=lean-trade-page]") && !q("[data-testid=lean-trade-loading]"));
+      }
+    };
+    new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    setInterval(look, 100);
+  });
+  let m = {};
+  try {
+    await p.goto(origin + path, { waitUntil: "commit", timeout: 60_000 });
+    await p.waitForFunction((k) => k.every((x) => window.__m[x] !== undefined), marks, { timeout: 60_000, polling: 100 });
+  } catch { /* what was not reached stays empty */ }
+  try { m = await p.evaluate(() => ({ ...window.__m, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
+  await p.waitForTimeout(500);
+  const done = [...js.values()].filter((x) => x.bytes !== undefined), t0 = Math.min(...[...js.values()].map((x) => x.at));
+  const script = done.filter((x) => /\.js(\?|$)/.test(x.u) && (x.end - t0) * 1000 <= (m.app ?? 60_000));
+  const twice = (part) => asked.filter((u) => u.includes(part)).length;
+  const row = { run, page: path === TRADE ? "/trade" : path, name, ...m, jsKB: Math.round(script.reduce((s, x) => s + x.bytes, 0) / 1024), qualifying: twice("/api/lean/qualifying"), head: twice("snapshot?head=") };
+  out.push(row); console.log(JSON.stringify(row));
+  if (run === 0) await p.screenshot({ path: `shot-${name}-${row.page.slice(1)}.png` });
+  await c.close();
+}
+await b.close();
+const med = (a) => { const s = a.filter((x) => x !== undefined).sort((x, y) => x - y); return s.length === a.length ? s[(s.length - 1) >> 1] : s.length ? `${s[(s.length - 1) >> 1]} (${s.length}/${a.length})` : "not reached"; };
+const lines = ["| page | what | " + targets.map((t) => t.split("=")[0]).join(" | ") + " |", "|---|---|" + targets.map(() => "---").join("|") + "|"];
+for (const [path, marks] of Object.entries(PAGES)) for (const k of ["fcp", ...marks, "jsKB"]) {
+  const page = path === TRADE ? "/trade" : path;
+  lines.push(`| ${page} | ${k} | ` + targets.map((t) => { const rs = out.filter((r) => r.page === page && r.name === t.split("=")[0]).map((r) => r[k]); return `${med(rs)} [${rs.join(" ")}]`; }).join(" | ") + " |");
+}
+console.log(lines.join("\n"));
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
