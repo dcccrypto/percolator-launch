@@ -61,6 +61,9 @@ it("not for ever: after twenty seconds without a live list it is the page to loo
   await show(saved(5_000)); await openSheet(); await show(saved(MAX_TOTAL_AGE_MS + 1_000)); await later(HOLD - 1_000); expect(screen.queryByTestId("lean-look-market")).toBeNull();
   await later(1_100); expect(screen.getByTestId("lean-look-market")).toBeTruthy(); expect(h.got.at(-1)).toBeNull();
 });
+it("reads that fail are no pause: the page to look at only comes at once, as before", async () => {
+  await show(saved(5_000)); await openSheet(); await show({ ...saved(6_000), failing: true }); expect(screen.getByTestId("lean-look-market")).toBeTruthy(); expect(h.got.at(-1)).toBeNull();
+});
 it("a page that never stood, and another market, are not held", async () => {
   await show(saved(MAX_TOTAL_AGE_MS + 1_000)); expect(screen.getByTestId("lean-look-market")).toBeTruthy();
   await show({ items: live }); h.path = `/trade/${B.toBase58()}`; window.history.replaceState(null, "", h.path); await show({ items: undefined }); expect(screen.getByTestId("lean-trade-loading")).toBeTruthy();

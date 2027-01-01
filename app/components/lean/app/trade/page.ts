@@ -101,10 +101,11 @@ export function useTradePage(marketProp?: string) {
   const there = useAt(app.addons.ctx, want && it === null ? want : null);
   // a saved copy in place of the live market, because a read was refused or not answered or the list is old: the market is shown, with no ticket (nothing is sized or signed from
   // it). A market the live list has keeps its ticket whatever else was refused. "not answered": the RPC client tries a refused read again for half a minute before there is an error
-  const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
+  const broken = !!app.error || !!m.failing || unanswered, lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (broken || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   // the market this page stands with, in place of none at all or of one to look at only. It says nothing about the wallet, and the desk below gets no market meanwhile: nothing can be ordered from it
   const stood = useRef<MarketItem | null>(null), gap = it === undefined || (lookOnly && !!it); if (!gap) stood.current = it ?? null;
-  const same = gap && !!stood.current && (want ?? stood.current.address.toBase58()) === stood.current.address.toBase58(), tooLong = useAfter(same, HOLD_MS);
+  // where reads fail or nothing answers, nothing is held: the page says so at once, as it always did
+  const same = gap && !broken && !!stood.current && (want ?? stood.current.address.toBase58()) === stood.current.address.toBase58(), tooLong = useAfter(same, HOLD_MS);
   const hold = useMemo(() => (same && !tooLong ? toLookAt([it ?? stood.current!])[0]! : null), [same, tooLong, it]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
