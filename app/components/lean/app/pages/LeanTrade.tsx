@@ -104,7 +104,7 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
   useEffect(() => { if (good) setClosing(false); }, [good]);
   // one position has one number on this page: the list, the table and the order box show the row's
   const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={!!wallet} busy={!!m.busy} onClose={m.closeLeft} />} />;
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={w.publicKey ?? null} busy={!!m.busy} onClose={m.closeLeft} />} />;
   const other = it.bySeat ? roomElsewhere(it, m.ordered, seat.lane, buys) : null;
   const ticket = wait ? <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1"><OpeningTicket it={it} buys={buys} line={wait} /></div> : (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">

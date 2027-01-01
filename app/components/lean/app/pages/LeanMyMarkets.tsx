@@ -19,7 +19,7 @@ import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { useUnfinishedLaunches, type UnfinishedMarket } from "@/hooks/lean/addons/useUnfinishedLaunches";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
-import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, useClaim, useEarnings } from "../../addons/CreatorEarnings";
+import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, claimWaits, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { AddressLine, Button, ButtonLink, Card, Help, Icon, buttonCls, MarketLabel, NextStep, Rows, StatTile, ring } from "../../kit";
@@ -129,7 +129,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const resultName = (cfg: string): string => { const it = (m.items ?? []).find((x) => x.riskCfg?.toBase58() === cfg); const gone = closedMine.find((c) => c.riskCfg?.toBase58() === cfg)?.market ?? it?.address; return gone ? called(gone.toBase58()).name : NAMELESS; };
   const onEnable = lm.enableTrading ? (...a: Parameters<NonNullable<typeof lm.enableTrading>>) => void lm.enableTrading!(...a) : undefined;
   const launch = (first?: boolean) => <ButtonLink href="/create" kind={first ? "act" : undefined} size={first ? undefined : "s"} data-testid="lean-my-markets-launch">Launch a market</ButtonLink>;
-  const card = (it: MarketItem, enable = false) => <MyMarketCard balance={account.tokenBalance} key={it.address.toBase58()} it={it} name={called(it.address.toBase58()).name} mint={called(it.address.toBase58()).mint} busy={busy} wallet={wallet!} onEnable={enable ? onEnable : undefined} w={wd} waits={earned.find((x) => x.market.equals(it.address))?.claimable} fees={feesOf(it.address, isCreator(it, wallet) && !!it.record)} />;
+  const card = (it: MarketItem, enable = false) => <MyMarketCard balance={account.tokenBalance} key={it.address.toBase58()} it={it} name={called(it.address.toBase58()).name} mint={called(it.address.toBase58()).mint} busy={busy} wallet={wallet!} onEnable={enable ? onEnable : undefined} w={wd} waits={claimWaits(earnings.data, it.address, wallet)} fees={feesOf(it.address, isCreator(it, wallet) && !!it.record)} />;
   const none = mine.length === 0 && closedMine.length === 0 && unfinished.length === 0, folded = ended.length + closedEmpty.length;
   if (!wallet) return null;
 

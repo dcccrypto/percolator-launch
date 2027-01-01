@@ -2,6 +2,7 @@
 
 /** A market with a closing date (views/lock.ts, views/closing.ts): what its traders read on the trade page, with the close that anybody may send after the date, and for its creator the list of who still holds. */
 import type { FC } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -18,16 +19,16 @@ import { Button, Notice, moneyText } from "@/components/lean/kit";
 /** beside each button that closes what is left (planCloseHolders): said before the press */
 export const CLOSES_YOURS = `The button closes up to 7 open positions at a time, yours with them if you have one here. ${CLOSE_PRICE} The market's price can be behind the token's: a win can be smaller then, or a loss larger. ${CAN_TAKE_ALL} The program can leave some open: then press again.`;
 /** the creator's order: "Claim" pays out everybody's part of the fees, the insurance fund's too (launcher/earnings.ts, planClaim) */
-export const CLAIM_FIRST = "Do fees wait in this market? Press Claim on My markets first, so that the insurance fund has its part of them before these positions are closed.";
+export const CLAIM_FIRST = "If fees wait in this market, press Claim under Your fees first, so that the insurance fund gets what it is due from them, and then close these positions.";
 /** the same where the page has read that some wait */
-export const CLAIM_NOW = "Fees wait in this market. Press Claim under Your fees first, so that the insurance fund has its part of them, and then close these positions.";
+export const CLAIM_NOW = "Fees wait in this market. Press Claim under Your fees first, so that the insurance fund gets what it is due from them, and then close these positions.";
 type Close = ((cfgAddress: PublicKey) => Promise<void>) | undefined;
 
-export const ClosingNotice: FC<{ it: MarketItem; /** a wallet is connected: without one there is nobody to sign */ wallet: boolean; busy: boolean; onClose: Close }> = ({ it, wallet, busy, onClose }) => {
+export const ClosingNotice: FC<{ it: MarketItem; /** without one there is nobody to sign; only the creator has a Claim button, on the market's own page */ wallet: PublicKey | null; busy: boolean; onClose: Close }> = ({ it, wallet, busy, onClose }) => {
   const c = marketGroup(it) === "ended" ? null : closingOf(it); if (!c) return null; // (a market that has ended by its status says so itself, and op 22 closes nobody there)
   const left = c.ended && !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? STATUS_ACTIVE), cfg = it.riskCfg; // (a status that is not known counts as active, as in MarketItem)
   return (
-    <Notice tone="warn" testid="lean-closing" action={left && wallet && cfg && onClose ? <Button size="s" data-testid="lean-close-left" disabled={busy} onClick={() => void onClose(cfg)}>Close what is left</Button> : undefined}>{closingLine(c)}{left && wallet && cfg && onClose ? ` ${CLOSES_YOURS}` : ""}</Notice>
+    <Notice tone="warn" testid="lean-closing" action={left && wallet && cfg && onClose ? <Button size="s" data-testid="lean-close-left" disabled={busy} onClick={() => void onClose(cfg)}>Close what is left</Button> : undefined}>{closingLine(c)}{left && wallet && cfg && onClose ? <>{it.creator?.equals(wallet) ? <span data-testid="lean-claim-first"> If fees wait in this market, press Claim on <Link className="underline" href={`/my-markets/${it.address.toBase58()}`}>your market&apos;s page</Link> first, so that the insurance fund gets what it is due from them.</span> : null} {CLOSES_YOURS}</> : null}</Notice>
   );
 };
 
