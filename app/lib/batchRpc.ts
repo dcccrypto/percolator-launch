@@ -210,10 +210,10 @@ export function createBatchRpc(config: BatchRpcConfig) {
     let attempt = 0;
     let currentBackoff = initialBackoffMs;
     const step = (ms: number | null = null): number => { const wait = ms ?? currentBackoff; currentBackoff = Math.min(currentBackoff * 2, maxBackoffMs); return wait; };
-    /** the wait before the next request; where a try through the cooldown was one of this chunk's requests already, its wait is stood too, without asking */
+    /** the wait before the next request; where a try through the cooldown was one of this chunk's requests already, its wait is stood too, without asking: before the last request, so that no earlier one leaves later than the node asked for */
     const pause = async (ms: number | null, most: number) => {
       let wait = step(ms);
-      if (tried > 0 && attempt < most) { tried--; attempt++; wait += step(ms); }
+      if (tried > 0 && attempt < most && attempt + tried >= most) { tried--; attempt++; wait += step(ms); }
       await new Promise((r) => setTimeout(r, wait + Math.random() * 0.3 * wait));
     };
 
