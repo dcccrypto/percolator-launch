@@ -1,9 +1,9 @@
 // node walk.mjs <appDir> <runs> name=origin ... : a visitor with a stand-in wallet (an address, it signs nothing; the front sends nothing) on the same slow phone. On /trade/<market>: presses Connect as soon as it can be
 // pressed, picks the wallet, presses Long, types 20, presses the order button. ms from the start of the load: canConnect, connected, sheet, ready (the order button can be pressed), asked (the wallet is asked to sign).
-// Then the change of page before the chart stands: a second load, Launch pressed in the bar at 9 s -> its own page (early).
+// Then the change of page before the chart stands: a second load, Launch pressed in the bar at 9 s -> its own page (early); the same at 14 s (later). order = from the press to the wallet's question.
 import { createRequire } from "module"; import fs from "fs";
 const [, , dir, runs, ...targets] = process.argv, rq = createRequire(dir + "/"), { chromium } = rq("@playwright/test"), { PublicKey } = rq("@solana/web3.js");
-const WHO = process.env.WHO ?? "FG2kBWPgqvmwG6kGuUYV5Butcr8FHMGtKrbUcutHvb42", PATH = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC", KEYS = ["canConnect", "connected", "sheet", "ready", "asked", "early"];
+const WHO = process.env.WHO ?? "FG2kBWPgqvmwG6kGuUYV5Butcr8FHMGtKrbUcutHvb42", PATH = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC", KEYS = ["canConnect", "connected", "sheet", "ready", "asked", "order", "early", "later"];
 // analytics are kept away by name (the live devnet site loads none); never by route(), which switches the browser's cache off. The front's key is trusted by its hash (SPKI): with ignoreHTTPSErrors nothing it answers is kept in the cache
 const b = await chromium.launch({ args: [`--ignore-certificate-errors-spki-list=${process.env.SPKI}`, "--host-resolver-rules=" + ["www.googletagmanager.com", "static.cloudflareinsights.com", "cloudflareinsights.com", "*.google-analytics.com", "cdn.vercel-insights.com"].map((h) => `MAP ${h} ~NOTFOUND`).join(",")], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) }), out = [];
 const open = async (origin, wallet) => {
@@ -31,12 +31,14 @@ for (let run = 0; run < +runs; run++) for (const t of run % 2 ? [...targets].rev
     await p.locator('[data-testid="ticket-sheet"] input').first().fill("20"); at = "order";
     const go = p.locator(`[data-testid="ticket-sheet"] [data-testid="seat-submit"]`).first(); await go.waitFor({ timeout: 20_000 });
     const end = Date.now() + 25_000; while (Date.now() < end && !(await go.isEnabled().catch(() => false))) await p.waitForTimeout(50); row.ready = await now(p); row.says = (await go.innerText()).replace(/\n+/g, " ").slice(0, 60);
-    await go.click({ timeout: 5_000 }); await p.waitForFunction(() => window.__asked.length > 0, null, { timeout: 20_000, polling: 50 }); [row.what, row.asked] = await p.evaluate(() => window.__asked[0]);
+    await go.click({ timeout: 5_000 }); await p.waitForFunction(() => window.__asked.length > 0, null, { timeout: 20_000, polling: 50 }); [row.what, row.asked] = await p.evaluate(() => window.__asked[0]); row.order = row.asked - row.ready;
   } catch (e) { row.stopped = at; row.error = String(e).split("\n")[0].slice(0, 160); row.text = (await p.evaluate(() => (document.querySelector('[data-testid="ticket-sheet"]') ?? document.body).innerText).catch(() => "")).replace(/\n+/g, " / ").slice(0, 400); }
   if (run === 0) { fs.mkdirSync("out", { recursive: true }); await p.screenshot({ path: `out/walk-${name}.png` }); } await c.close();
-  ({ c, p } = await open(origin, false));
-  try { while ((await now(p)) < 9_000) await p.waitForTimeout(50); const s = await now(p); await p.locator('nav[aria-label="Bottom tab bar"] a[href="/create"]').click(); await p.waitForFunction(() => { const x = document.querySelector('[data-testid="lean-create-page"]'); return x && x.getClientRects().length; }, null, { timeout: 30_000, polling: 50 }); row.early = (await now(p)) - s; } catch (e) { row.earlyError = String(e).split("\n")[0].slice(0, 120); }
-  await c.close(); out.push(row); console.log(JSON.stringify(row));
+  for (const [key, at2, href, id] of [["early", 9_000, "/create", "lean-create-page"], ["later", 14_000, "/create", "lean-create-page"]]) {
+    ({ c, p } = await open(origin, false));
+    try { while ((await now(p)) < at2) await p.waitForTimeout(50); const s = await now(p); await p.locator(`nav[aria-label="Bottom tab bar"] a[href="${href}"]`).click(); await p.waitForFunction((t) => { const x = document.querySelector(`[data-testid="${t}"]`); return x && x.getClientRects().length; }, id, { timeout: 30_000, polling: 50 }); row[key] = (await now(p)) - s; } catch (e) { row[key + "Error"] = String(e).split("\n")[0].slice(0, 120); }
+    await c.close(); }
+  out.push(row); console.log(JSON.stringify(row));
 }
 await b.close();
 const med = (a) => { const s = a.filter((x) => x != null).sort((x, y) => x - y); return s.length ? s[(s.length - 1) >> 1] : "-"; }, names = targets.map((t) => t.split("=")[0]);
