@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** A market that has ended under a config that keeps the stakers' part: the Launcher holds that part and one unit stays in the market, which is not fees to pay out, and a request's limit counts. Running markets and configs from before are as they were. */
+/** A market that has ended under a config that keeps the stakers' part: the Launcher holds that part, also when the market is closed afterwards, and a request's limit counts. Running markets and configs from before are as they were. */
 import { beforeEach, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
@@ -35,19 +35,19 @@ const set = (keeps: boolean, kept: bigint) => {
 const account = { owner: core, data: Buffer.alloc(424) };
 beforeEach(() => { cfgReads = 0; invalidateReads(); });
 
-it("ended, and the config keeps: the one unit is no fee, nothing goes into the buffer, and the request's limit counts", async () => {
-  set(true, 40n * U); market(2, 10n * U + 1n);
+it("ended, and the config keeps: nothing goes into the buffer, and the request's limit counts", async () => {
+  set(true, 40n * U); market(2, 10n * U);
   const w = await waitingIn(ctx(), marketKey, 1n, account, false);
   expect(w).toMatchObject({ resolved: false, fees: 10n * U, toBuffer: 0n, atEnd: { unsplit: 10n * U, kept: 40n * U } }); // no buffer pool here: its part of the 10 goes elsewhere
   expect(w!.atEnd!.record.equals(recordKey)).toBe(true);
   expect(w!.atEnd!.keptAt!.equals(heldAt)).toBe(true);
 });
-it("the buffer's part of the fees that wait is the stakers' too; the first that is held leaves one unit of itself in the market", async () => {
-  set(true, 40n * U); accounts[poolAt.toBase58()] = pool(); market(2, 10n * U + 1n, poolAt);
+it("the buffer's part of the fees that wait is the stakers' too", async () => {
+  set(true, 40n * U); accounts[poolAt.toBase58()] = pool(); market(2, 10n * U, poolAt);
   expect((await waitingIn(ctx(), marketKey, 1n, account, false))!.atEnd!.kept).toBe(41_600_000n); // 40 and 16 % of 10
   set(true, 0n); accounts[poolAt.toBase58()] = pool(); market(2, 10n * U, poolAt);
   const first = await waitingIn(ctx(), marketKey, 1n, account, false);
-  expect(first!.atEnd!.kept).toBe(1_599_999n);
+  expect(first!.atEnd!.kept).toBe(1_600_000n);
   expect(first!.atEnd!.keptAt).toBeUndefined();
 });
 it("nothing waits and nothing is held: still the request's limit counts", async () => {
@@ -55,7 +55,7 @@ it("nothing waits and nothing is held: still the request's limit counts", async 
   expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toMatchObject({ resolved: false, fees: 0n, atEnd: { kept: 0n, unsplit: 0n } });
 });
 it("what is held is read now: a list of records from before the last payout is not used for it", async () => {
-  set(true, 40n * U); market(2, 10n * U + 1n);
+  set(true, 40n * U); market(2, 10n * U);
   h.rows = [{ pubkey: recordKey, account: { data: record(0n) } }];
   expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toMatchObject({ fees: 10n * U, atEnd: { kept: 40n * U } });
 });
@@ -68,17 +68,41 @@ it("a running market reads no config and is as before", async () => {
   expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, fees: 50n * U, toBuffer: null });
   expect(cfgReads).toBe(0);
 });
-it("the creator's part is of the fees that wait, without the one unit", async () => {
-  set(true, 40n * U); market(2, 10n * U + 1n);
+it("the creator's part is of the fees that wait", async () => {
+  set(true, 40n * U); market(2, 10n * U);
   expect((await readEarnings(ctx(), [recordKey])).get(marketKey.toBase58())!.claimable).toBe(8n * U); // of 10: no buffer, no pool, 20 % to the protocol and the buffer's 16 % stays with the creator's side
 });
-it("only the one unit is there: there is nothing to pay out in front", async () => {
-  set(true, 50n * U); market(2, 1n);
+it("something is held and no fee waits: there is nothing to pay out in front", async () => {
+  set(true, 50n * U); market(2, 0n);
   await expect(planPayoutFirst(ctx(), { market: marketKey, payer: key() })).resolves.toBeNull();
 });
 it("a payout claims into the account that holds the stakers' part, and into no other", async () => {
-  set(true, 40n * U); market(2, 10n * U + 1n); h.creatorTok = key();
+  set(true, 40n * U); market(2, 10n * U); h.creatorTok = key();
   const p = await planClaim(ctx(), { record: recordKey, payer: key() });
   const payout = p.instructions.find((x) => x.programId.equals(program))!;
   expect(payout.keys[11]!.pubkey.equals(heldAt)).toBe(true);
+  expect([...payout.data]).toEqual([2, 1]); // an ended market that keeps: the program keeps only when asked to
+});
+it("a payout of a running market, or of an ended one that does not keep, asks for nothing new", async () => {
+  for (const [keeps, status] of [[true, 0], [false, 2]] as const) {
+    set(keeps, 0n); market(status, 10n * U); h.creatorTok = key(); invalidateReads();
+    const p = await planClaim(ctx(), { record: recordKey, payer: key() });
+    expect([...p.instructions.find((x) => x.programId.equals(program))!.data]).toEqual([2]);
+  }
+});
+it("the market was closed while a part is held: it is still there for the stakers", async () => {
+  set(true, 40n * U); delete accounts[marketKey.toBase58()];
+  const w = await waitingIn(ctx(), marketKey, 1n, null, false);
+  expect(w).toMatchObject({ resolved: false, fees: 0n, toBuffer: 0n, atEnd: { kept: 40n * U, unsplit: 0n } });
+  expect(w!.atEnd!.keptAt!.equals(heldAt)).toBe(true);
+});
+it("another market was made at the address since: what is held for the old one is still there", async () => {
+  set(true, 40n * U); market(0, 0n); h.market = { ...(h.market as object), marketId: 2n };
+  expect((await waitingIn(ctx(), marketKey, 1n, account, false))!.atEnd!.kept).toBe(40n * U);
+});
+it("the market is gone and nothing is held, or its config does not keep: nothing waits", async () => {
+  set(true, 0n);
+  expect(await waitingIn(ctx(), marketKey, 1n, null, false)).toBeNull();
+  set(false, 0n); invalidateReads();
+  expect(await waitingIn(ctx(), marketKey, 1n, null, false)).toBeNull();
 });

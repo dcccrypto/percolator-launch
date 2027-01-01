@@ -1,15 +1,13 @@
 /**
  * A market that has ended under a launcher config that keeps the stakers' part of the fees (percolator-lean companions/docs/market-end.md).
  * That part is not in the loss buffer: the Launcher holds it, and a staker takes their share of it with Launcher op 10 `Leave`, in the same call
- * as their shares of the buffer. While something is held, one base unit stays in the market's fee account. The vendored SDK does not know it yet.
+ * as their shares of the buffer. Anybody may close an ended market that holds no money and no fees, also while something is held: Leave still
+ * pays then. The vendored SDK does not know it yet.
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 
 /** `kept`: what is held for the stakers once the fees that wait are split. `unsplit`: those fees; they are split first, then a share can be taken. `keptAt`: the account that holds it; none while nothing is held */
 export interface AtEnd { record: PublicKey; cfg: PublicKey; keptAt?: PublicKey; kept: bigint; unsplit: bigint }
-
-/** what stays in the market's fee account while `kept` is held: no fees to split */
-export const keptMark = (kept: bigint): bigint => (kept === 0n ? 0n : 1n);
 
 /** the part of the kept fees that `shares` of `total` take with them, rounded down, as the program does it */
 export const feeShare = (at: AtEnd | undefined, shares: bigint, total: bigint): bigint => (at && total > 0n ? (at.kept * shares) / total : 0n);
