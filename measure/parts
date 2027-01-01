@@ -1,4 +1,4 @@
-trade.mjs 5 @base,s10
-views.mjs 5 @base,s10
-walk.mjs 5 @base,s9,s10
-pages.mjs @base,s10
+trade.mjs 5
+views.mjs 5
+walk.mjs 5
+pages.mjs
