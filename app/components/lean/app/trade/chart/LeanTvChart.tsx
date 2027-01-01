@@ -20,7 +20,7 @@ import { INTERVAL_KEY } from "./sizes";
 import { keep } from "../../terminal/kept";
 import { DEFAULT_INTERVAL, buildWidgetOptions, chartTimezone, type TvLayoutMode } from "@/lib/tv/widgetOptions";
 
-export interface LeanTvHandle { setResolution(resolution: TvResolution): void; /** the library's own list of indicators */ indicators(): void }
+export interface LeanTvHandle { setResolution(resolution: TvResolution): void }
 
 const siteTheme = (): SiteThemeName => (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
 const browserStorage = (): KeyValueStorage => { try { return safeStorage(window.localStorage); } catch { return safeStorage(null); } };
@@ -107,7 +107,7 @@ export const LeanTvChart: FC<{
       if (chosen && chart.resolution() !== chosen) chart.setResolution(chosen).catch(() => { /* not offered */ });
       latest.current.props.onInterval?.(chosen ?? chart.resolution());
       if (handleRef) {
-        handleRef.current = { setResolution: (res) => { chart.setResolution(res).catch(() => { /* not offered */ }); }, indicators: () => { try { chart.executeActionById?.("insertIndicator"); } catch { /* not offered */ } } };
+        handleRef.current = { setResolution: (res) => { chart.setResolution(res).catch(() => { /* not offered */ }); } };
         undo.push(() => { handleRef.current = null; });
       }
       drawn.current = new PositionLines(() => { try { return widgetRef.current?.activeChart() ?? null; } catch { return null; } });
