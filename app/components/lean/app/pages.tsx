@@ -9,6 +9,7 @@ import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
 import { chartStands, codeOf, whenChartStands } from "@/lib/chart-first";
 import { prefetchOnIdle } from "@/lib/prefetch-on-idle";
+import { libraryForThisVisit } from "@/lib/tv/ahead";
 import { PageLoading } from "./PageLoading";
 import { TradeFramePage } from "./trade/TradeFrame";
 import { EarlyHomeList, EarlyMarketsPage } from "./markets/EarlyRows";
@@ -48,6 +49,7 @@ if (isLeanEngine() && typeof window !== "undefined" && window.location.pathname 
 export const LeanHomeMarkets = dynamic(first(homeMarkets), { ssr: false, loading: () => <EarlyHomeList /> });
 export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"), () => <EarlyMarketsPage />);
 export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"), () => <TradeFramePage />);
+if (isLeanEngine()) libraryForThisVisit();
 export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"), words("Your portfolio is loading."));
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
 export const LeanWallet = page("wallet", () => import("./pages/LeanToWallet")); // a part of the portfolio

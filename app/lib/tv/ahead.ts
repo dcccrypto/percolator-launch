@@ -1,5 +1,5 @@
 /**
- * The chart library's two large files (about 640 KB), asked for as soon as the trade page's own code is in, so that they come down while the page is being built and not after it. Into the browser's
+ * The chart library's two large files (about 640 KB), asked for beside the trade page's own code, so that they come down while the page is being built and not after it. Into the browser's
  * store only: the library asks for them itself and finds them there (their names carry a hash and may be kept for good). One that fails here is simply asked for again by the library.
  */
 import { chartQueryParam } from "@/lib/chart-engine";
@@ -19,5 +19,5 @@ export function fetchLibraryAhead(): void {
   whenLeaving(() => stop.abort());
   void (async () => { for (const f of libraryFiles()) try { await (await fetch(f, { priority: "low", signal: stop.signal } as RequestInit)).blob(); } catch { return; } })();
 }
-/** a visit that opens on a market: the code of this page has just arrived. Not where it was only fetched ahead from another page */
-if (typeof window !== "undefined" && /^\/trade(\/|$)/.test(window.location.pathname)) fetchLibraryAhead();
+/** a visit that opens on a market (components/lean/app/pages.tsx, right behind the page's own code). Not where that code is only fetched ahead from another page */
+export const libraryForThisVisit = (): void => { if (typeof window !== "undefined" && /^\/trade(\/|$)/.test(window.location.pathname)) fetchLibraryAhead(); };

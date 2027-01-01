@@ -1,4 +1,4 @@
-/** The chart library's large files are asked for when the trade page's code arrives, one after the other; nowhere else, and never where another chart is shown. */
+/** The chart library's large files are asked for beside the trade page's code, one after the other; nowhere else, and never where another chart is shown. */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { tvAheadFiles } from "@/lib/tv/files";
 const A = "/charting_library/bundles/library.0a1b.js", B = "/charting_library/bundles/chartapi-local-transport-direct.2c3d.js";
 const asked: string[] = [];
 let answer: () => Promise<Response>;
-const arrive = async (at: string) => { window.history.replaceState(null, "", at); const m = await import("@/lib/tv/ahead"); await new Promise((r) => setTimeout(r, 0)); return m; };
+const arrive = async (at: string) => { window.history.replaceState(null, "", at); const m = await import("@/lib/tv/ahead"); m.libraryForThisVisit(); await new Promise((r) => setTimeout(r, 0)); return m; };
 
 beforeEach(() => {
   vi.resetModules(); asked.length = 0; answer = async () => new Response("x");

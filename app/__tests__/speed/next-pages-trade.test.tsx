@@ -41,3 +41,13 @@ it("left before the chart stands: the others wait for the page that was pressed"
   await screen.findByText("second page");
   expect(first.mayFetchAhead()).toBe(true);
 });
+
+it("the chart's library is asked for behind the page's own code, and only on the trade page", async () => {
+  for (const [at, want] of [["/trade/abc", 1], ["/markets", 0]] as const) {
+    vi.resetModules(); window.history.replaceState(null, "", at);
+    const asked = vi.fn(); vi.stubEnv("NEXT_PUBLIC_TV_LIBRARY_VERSION", "v1.0.0"); vi.stubEnv("NEXT_PUBLIC_TV_AHEAD", "/charting_library/bundles/library.0a.js"); vi.stubGlobal("fetch", async (u: string) => { asked(u); return new Response("x"); });
+    await import("@/components/lean/app/pages");
+    expect(asked).toHaveBeenCalledTimes(want);
+  }
+  vi.unstubAllEnvs(); vi.unstubAllGlobals();
+});
