@@ -14,13 +14,15 @@ http2.createSecureServer({ allowHTTP1: true, key: readFileSync("/tmp/front.key")
     if (!(req.method === "GET" || (req.method === "POST" && path.startsWith("/api/rpc")))) { res.writeHead(204); res.end(); return; }
     const text = req.method === "POST" ? body.toString() : "", ID = /"id":("[^"]*"|\d+)/, one = text && !text.trimStart().startsWith("["), asked = one ? ID.exec(text)?.[0] : null;
     const key = `${req.method} ${path} ${one ? text.replace(ID, "") : text}`; let a = held.get(key);
-    if (!a || (!lib && Date.now() - a.at > 20_000)) {
+    const file = path.startsWith("/api/lean/snapshot"); // the page's file: one for the whole run, always 15 s old (its age decides which of two ways the page starts, and the turns of the targets fell in step with it)
+    if (!a || (!lib && !file && Date.now() - a.at > 20_000)) {
       const r = await fetch(LIVE + path, { method: req.method, body: req.method === "POST" ? body : undefined, headers: { "content-type": headers["content-type"] ?? "application/json", origin: LIVE, referer: `${LIVE}/` }, signal: AbortSignal.timeout(25_000) });
       const raw = Buffer.from(await r.arrayBuffer());
       a = { at: Date.now(), status: r.status, h: { "content-type": r.headers.get("content-type") ?? "application/json", "cache-control": r.headers.get("cache-control") ?? "no-store", ...(lib && r.headers.get("content-security-policy") ? { "content-security-policy": r.headers.get("content-security-policy") } : {}) }, raw, zip: raw.length > 1000 ? gzipSync(raw) : null };
       if (r.ok) held.set(key, a);
     }
     if (asked) { const own = Buffer.from(a.raw.toString().replace(ID, () => asked)); a = { ...a, raw: own, zip: a.zip && gzipSync(own) }; } // the answer carries the id of this request
+    if (file && a.status === 200) { const own = Buffer.from(a.raw.toString().replace(/"at":\d+/, `"at":${Date.now() - 15_000}`)); a = { ...a, raw: own, zip: a.zip && gzipSync(own) }; }
     const zip = a.zip && /gzip/.test(headers["accept-encoding"] ?? "");
     res.writeHead(a.status, { ...a.h, ...(zip ? { "content-encoding": "gzip" } : {}) }); res.end(zip ? a.zip : a.raw);
   } catch { if (!res.headersSent) res.writeHead(502); res.end(); }
