@@ -216,6 +216,9 @@ const ConnectButtonAdapterInner: FC = () => {
   const missingWallets = SUPPORTED_WALLETS.filter(
     (s) => !readyWallets.some((w) => w.adapter.name === s.name),
   );
+  // a phone browser with no wallet: said first what to do. The bare Solflare row did nothing there that "Open in Solflare" does not
+  const noWallet = phone && readyWallets.every((w) => w.readyState !== WalletReadyState.Installed);
+  const offered = noWallet ? readyWallets.filter((w) => w.adapter.name !== "Solflare") : readyWallets;
   return (
     <div className="relative" ref={menuRef}>
       <button
@@ -230,7 +233,13 @@ const ConnectButtonAdapterInner: FC = () => {
       </button>
       {menuOpen && (
         <div className={WALLET_MENU}>
-          {readyWallets.map((w) => (
+          {noWallet ? (
+            <p data-testid="wallet-none" className="px-2.5 py-2 text-soft">
+              No wallet yet? Install Phantom, then come back and press Open in Phantom.{" "}
+              {getNetwork() === "mainnet" ? null : <Link href="/try" onClick={() => setMenuOpen(false)} className="-my-2 inline-block py-2 text-act hover:underline">How to try it</Link>}
+            </p>
+          ) : null}
+          {offered.map((w) => (
             <button
               data-k="item"
               type="button"
@@ -245,10 +254,10 @@ const ConnectButtonAdapterInner: FC = () => {
               {w.adapter.name}
             </button>
           ))}
-          {readyWallets.length > 0 && missingWallets.length > 0 ? (
+          {offered.length > 0 && missingWallets.length > 0 ? (
             <div className="my-1 h-px bg-line" />
           ) : null}
-          {phone && readyWallets.every((w) => w.readyState !== WalletReadyState.Installed) ? (
+          {noWallet ? (
             <>
               {/* a phone browser holds no wallet: the page is opened inside the wallet's own browser instead */}
               {OPEN_IN.map((o) => <a key={o.name} data-testid={`wallet-open-in-${o.name.toLowerCase()}`} href={o.url(window.location.href, window.location.origin)} className={menuItemCls}>Open in {o.name}</a>)}

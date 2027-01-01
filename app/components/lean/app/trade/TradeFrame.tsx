@@ -13,8 +13,8 @@ const Early: FC<{ what: "n" | "p" | "c" | "q" | "l"; testid?: string; className:
   <span ref={paintEarly} data-early={what} data-testid={testid} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "" }} className={className}  />
 );
 /** Long and Short, pressable at once: the <head> script keeps the choice and the page takes it over. Nothing is ordered from here */
-const Side: FC<{ side: "long" | "short" }> = ({ side }) => (
-  <Button kind={side} size="l" full data-early-side={side} data-testid={`lean-early-${side}`} aria-pressed="false" suppressHydrationWarning className="aria-pressed:ring-2 aria-pressed:ring-ink">{side === "long" ? "Long" : "Short"}</Button>
+const Side: FC<{ side: "long" | "short"; /** on a phone the button also says which way the price has to go */ way?: boolean }> = ({ side, way }) => (
+  <Button kind={side} size="l" full data-early-side={side} data-testid={`lean-early-${side}`} aria-pressed="false" suppressHydrationWarning className="aria-pressed:ring-2 aria-pressed:ring-ink">{side === "long" ? (way ? "Long · up" : "Long") : way ? "Short · down" : "Short"}</Button>
 );
 /** our own 24 h price line: points from the page's small file */
 const Line: FC = () => (
@@ -41,7 +41,7 @@ export const TradeFrame: FC = () => (
       </div>
       <div className={`${box} relative min-h-0 flex-1`}><Line /><span className="absolute bottom-2 left-3 text-label text-soft"><span className="hidden [svg[data-painted]~span_&]:inline">24 h, our own record. </span>The chart is loading.</span></div>
       <div data-testid="lean-early-positions" className={`${box} h-[208px] shrink-0 max-md:hidden`}><div className="flex h-[35px] items-center border-b border-line px-3 text-ink">Positions</div><p className="px-3 py-3 text-soft">Your positions are loading.</p></div>
-      <div className="grid h-[60px] shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2 md:hidden"><Side side="long" /><Side side="short" /></div>
+      <div className="grid h-[60px] shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2 md:hidden"><Side side="long" way /><Side side="short" way /></div>
     </div>
     <div className={`${box} hidden flex-col gap-2.5 p-3 md:flex`}>
       <div className="grid h-10 shrink-0 grid-cols-2 gap-1"><Side side="long" /><Side side="short" /></div>

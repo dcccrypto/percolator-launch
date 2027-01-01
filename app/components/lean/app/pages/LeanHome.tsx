@@ -48,7 +48,7 @@ export function LeanHome() {
           </div>
           {devnet ? (
             <p data-testid="landing-devnet-line" className="mt-3 max-w-[60ch] text-soft">
-              Test USDC and SOL are free. Nothing here is real money. <Link href="/try" data-testid="landing-try-link" className="text-act hover:underline">How to try it</Link>
+              Test USDC and SOL are free. Nothing here is real money. <Link href="/try" data-testid="landing-try-link" className="-my-2.5 inline-block py-2.5 text-act hover:underline">How to try it</Link>
             </p>
           ) : null}
         </div>

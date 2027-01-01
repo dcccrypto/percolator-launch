@@ -44,6 +44,6 @@ export const Chip: FC<{ children: ReactNode; tone?: Tone; /** without a frame, o
   <span data-testid={testid} title={title} className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap ${soft ? `rounded-[3px] px-1.5 py-px text-label font-semibold ${tone === "act" || !tone ? "bg-act-soft text-act" : tone === "long" ? "bg-long/10 text-long" : tone === "short" ? "bg-short/12 text-short" : tone === "warn" ? "bg-warn/12 text-warn" : "bg-raised text-soft"}` : `h-7 rounded-panel border px-2.5 ${tone === "warn" ? "border-warn/35 text-warn" : `border-line ${toneCls(tone)}`}`} ${className}`}>{children}</span>
 );
 /** long and short with their colour, and the leverage beside it */
-export const Side: FC<{ side: "long" | "short"; lever?: string | null; testid?: string }> = ({ side, lever, testid }) => (
-  <span data-testid={testid} data-side={side} className={`inline-flex shrink-0 items-center gap-1 rounded-[3px] px-1.5 py-px text-label font-semibold capitalize ${side === "long" ? "bg-long/10 text-long" : "bg-short/12 text-short"}`}>{side}{lever ? <span className="tabular-nums">{lever}</span> : null}</span>
+export const Side: FC<{ side: "long" | "short"; lever?: string | null; testid?: string; /** said instead of the side: a fill is called by its direction */ word?: string }> = ({ side, lever, testid, word }) => (
+  <span data-testid={testid} data-side={side} className={`inline-flex shrink-0 items-center gap-1 rounded-[3px] px-1.5 py-px text-label font-semibold capitalize ${side === "long" ? "bg-long/10 text-long" : "bg-short/12 text-short"}`}>{word ?? side}{lever ? <span className="tabular-nums">{lever}</span> : null}</span>
 );
