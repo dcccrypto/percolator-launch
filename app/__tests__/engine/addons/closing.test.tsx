@@ -79,13 +79,12 @@ describe("the date", () => {
     const conn = {}, over = (read: bigint) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
     expect([over(NOW + 10n), over(NOW - 40n), over(NOW + 30n), over(NOW - 20n), over(NOW + 50n), over(NOW - 5n), over(NOW + 70n)]).toEqual([true, false, true, true, true, true, true]);
     const frozen = {}, o = (read: bigint) => closingOf({ lock: { end: NOW, now: clockKept(frozen, read) } })!.ended;
-    expect([o(NOW + 10n), o(NOW - 40n), o(NOW + 30n), o(NOW - 40n), o(NOW + 50n), o(NOW - 40n), o(NOW - 40n), o(NOW + 70n), o(NOW - 40n)].slice(2)).toEqual([true, true, true, true, true, true, true]);
+    expect([o(NOW + 10n), o(NOW - 40n), o(NOW + 30n), o(NOW - 40n), o(NOW + 50n), o(NOW - 40n), o(NOW + 70n), o(NOW - 40n)].slice(2)).toEqual([true, true, true, true, true, true]);
   });
-  it("a node ahead that answers every other read holds a market closed only for a few reads after it is gone", () => {
+  it("a node ahead that answers every other read holds a market closed only while it answers: the next good reads say open again", () => {
     const conn = {}, over = (read: bigint) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
     for (const read of [NOW - 500n, NOW + 4_000n, NOW - 499n, NOW + 4_001n, NOW - 498n]) over(read);
-    const after = [1n, 2n, 3n, 4n, 5n, 6n, 7n].map((i) => over(NOW - 498n + i));
-    expect(after.slice(-2)).toEqual([false, false]);
+    expect([over(NOW - 497n), over(NOW - 496n)]).toEqual([false, false]);
   });
   it("a market on no list, as one whose vault its creator has emptied, is over all the same", () => {
     const it_ = (o: object) => ({ address: MKT, status: 0, creator: k(), trading: { stage: "no-liquidity" }, lock: { end: NOW, now: NOW }, ...o }) as never, k_ = MKT.toBase58(), shown = (o: object) => visibleItems([it_(o)], me);
