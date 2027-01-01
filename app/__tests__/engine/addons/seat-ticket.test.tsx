@@ -15,7 +15,7 @@ import { __forgetTypedForTest, type Outcome, type Settle } from "@/hooks/lean/us
 import { SeatClose, SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { APART, CONSENT, FORCED, FORCED_ALL, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { APART, ASKED, CONSENT, FORCED, FORCED_ALL, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 import { openQty } from "@/lib/engine/addons/seat/cost";
 import { fixtureLimits } from "./limits-fixture";
 
@@ -54,6 +54,14 @@ describe("one press", () => {
   it("beside a pay-out after a close: an order may be pressed only while the desk says that the pay-out gives way", () => {
     show(desk({ busy: "withdraw", outWaits: true, status: { tone: "busy", text: "Closed. The network is still confirming what went to your wallet before…" } })); type("seat-money", "100"); expect(btn("seat-submit").disabled).toBe(true); fireEvent.click(btn("seat-submit")); expect(sent).toHaveLength(0); cleanup(); __forgetTypedForTest();
     show(desk({ busy: "withdraw", yields: true })); type("seat-money", "100"); expect(btn("seat-submit").disabled).toBe(false); fireEvent.click(btn("seat-submit")); expect(sent).toHaveLength(1);
+  });
+});
+
+describe("Close while an order waits for the answer about its market", () => {
+  it("is grey, and why is written under it", () => {
+    const view = seat({ side: "long", size: 10n * U });
+    show(desk({ view, busy: "buy" })); expect(screen.queryByTestId("seat-dating")).toBeNull(); cleanup(); __forgetTypedForTest();
+    show(desk({ view, busy: "buy", dating: true })); expect(screen.getByTestId("seat-dating").textContent).toBe("Checking that this market is still open before your order goes. Close can be pressed after it.");
   });
 });
 
@@ -316,5 +324,12 @@ describe("without a wallet (first update, 30 Dec)", () => {
   it("an amount that makes no order says why, as it does with a wallet", () => {
     show(out()); type("seat-money", "0.01"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); expect(screen.queryByTestId("seat-submit")).toBeNull();
     type("seat-money", "3"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); type("seat-money", "100"); expect(screen.queryByTestId("seat-stop")).toBeNull();
+  });
+});
+
+describe("close with your wallet, sent and not yet read back", () => {
+  it("the busy button says the close is asked", () => {
+    render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U }), byWallet: true, busy: "ask", status: { tone: "good", text: ASKED, was: U } })} />);
+    expect(btn("seat-ask-close").textContent).toContain("Asked"); expect(btn("seat-ask-close").textContent).not.toContain("Preparing");
   });
 });

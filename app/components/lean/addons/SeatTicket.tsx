@@ -202,6 +202,9 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
   );
 };
 
+/** why Close is grey while an order with a deposit waits for the answer about its market */
+const Dating: FC = () => <p data-testid="seat-dating" role="status" className="text-right text-label text-soft">Checking that this market is still open before your order goes. Close can be pressed after it.</p>;
+
 /** opening and closing are two moods: in the order box a position is one line. Only where something has to be done about it (the servers are away, a close is asked for or did not come) does the whole of it stand here */
 const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?: ShownRow }> = ({ it, d, onClose, row }) => {
   const f = closeFacts(it, d);
@@ -209,12 +212,13 @@ const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?:
   if (f.steps.includes("clear") || f.s.asked || f.byWallet || f.winners || f.endIn !== undefined || d.stuck) return <SeatClose it={it} d={d} />;
   // the row of the positions table, where there is one: what a close would come to stands in its sheet
   const of = row && row.side === f.pos.side ? row : null, worth = of ? of.notional : f.worth(100), gain = of ? of.since?.pnl ?? of.pnl : f.comes;
-  return (
+  return (<>
     <div data-testid="seat-open-line" className="flex items-center justify-between gap-3 border-t border-line pt-2">
       <span className="min-w-0 truncate"><span className={`font-semibold ${f.pos.side === "long" ? "text-long" : "text-short"}`}>{f.pos.side === "long" ? "Long" : "Short"}</span> <span data-testid="seat-open-worth" className="fig">{moneyText(worth)}</span>{gain !== null ? <span data-testid="seat-open-gain" className="fig ml-2" style={{ color: pnlTone(gain) }}>{pnlText(gain)}</span> : null}</span>
       <Button size="s" data-testid="seat-open-close" busy={d.busy === "close"} busyText={busyWord(d.status?.wallet, "Closing")} disabled={f.off} onClick={onClose}>Close</Button>
     </div>
-  );
+    {d.dating && <Dating />}
+  </>);
 };
 
 /** close: at once through the servers, else on the chain with the wallet */
@@ -283,9 +287,10 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f 
         </div>
       )}
       {!byWallet && parts.length > 1 && <Quick label="How much of the position" disabled={off} items={parts.map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, on: x === share, onPick: () => setShare(x) }))} />}
-      <Button full className="min-w-0 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? busyWord(d.status?.wallet, "Closing") : buttonWord(d.status)} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share))}>
+      <Button full className="min-w-0 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? busyWord(d.status?.wallet, "Closing") : d.status?.was !== undefined ? "Asked" : buttonWord(d.status)} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share))}>
         {byWallet ? "Close with your wallet" : `Close ${share === 100 ? "all" : `${share}%,`} ${usd(worth(share), worth(share) < 1_000_000_000n ? 2 : 0)}`}
       </Button>
+      {d.dating && <Dating />}
       {!byWallet && !dark && gets !== null ? <p data-testid="seat-close-gets" className="text-right">You get about <span className="fig font-medium">{usd(gets.out)}</span> in your wallet{gets.owed >= 10_000n ? <span data-testid="seat-close-owed" className="block text-label text-soft">{owedText(gets.owed)}</span> : null}</p> : null}
       <div className="text-right text-label text-soft">
         {!byWallet && !dark && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close. {d.mayTrade ? "It fills at once; then your wallet asks once, to send you the money." : "Your wallet asks twice: this browser may trade, and the money to you."}</p>}

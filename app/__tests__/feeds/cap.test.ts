@@ -18,7 +18,7 @@ const feeOf = (n: keyof typeof real) => poolFee(CODE[real[n].dex]!, bytes(n));
 
 describe("the fee, on real mainnet pools (the price servers' fixtures)", () => {
   it.each([["v4_wif_sol", 25], ["v4_ray_usdc", 25], ["v4_fart_sol_reversed", 25], ["deep_jto_thin", 100], ["deep_nopal", 1], ["deep_jlp", 4], ["damm2_met_usdc", 100], ["damm2_rings_sol", 200], ["deep_met", 100]] as const)("%s: %i bp", (n, bp) => expect(feeOf(n)).toBe(bp));
-  it("a DAMM v2 fee that falls with time counts as none", () => { expect(feeOf("damm2_1win_sol")).toBe(0); });
+  it("a DAMM v2 fee that falls with time counts as its least: 100.0008 bp", () => { expect(feeOf("damm2_1win_sol")).toBeCloseTo(100.0008, 6); });
   it("PumpSwap is 25 bp", () => { expect(poolFee("ps", bytes("pumpswap_neet_sol"))).toBe(25); });
   it.each([["cpmm_jup_wsol", "raydium-cpmm", 12], ["clmm_trump_usdc", "raydium-clmm", 47], ["clmm_ray_sol", "raydium-clmm", 47], ["deep_cashcat", "raydium-clmm", 47], ["deep_pyth", "raydium-clmm", 47]] as const)("%s names a settings account of its program, which states the fee", (n, dex, at) => {
     const f = poolFee(CODE[dex]!, bytes(n)) as { config: string; read: (d: Buffer) => number | null }, program = new PublicKey(programOf(CODE[dex]!));

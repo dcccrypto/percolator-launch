@@ -26,7 +26,7 @@ const clock = (secs: bigint) => { const b = Buffer.alloc(40); b.writeBigInt64LE(
 /** what the node answers about the pool's date; `silent`: nothing comes back; `late`: the answer comes after so many ms */
 const node = { end: END, now: END as bigint | null, space: 193_461, silent: false, late: 0, asked: 0 };
 /** `lock`: what the page's list read a while ago said */
-const press = async (lock: { end: bigint | null; now?: bigint | null } | undefined) => {
+const press = async (lock: { end: bigint | null; now?: bigint | null } | undefined, /** what happens while the answer about the date is awaited */ meanwhile?: (desk: () => ReturnType<typeof useSeat>) => Promise<void>) => {
   const program = k(), me = k(), cfg = k(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, portfolio = k();
   let chain = { size: 0n, seq: 1n, equity: 80n * U };
   const view = () => ({ address: deriveSeat(program, cfg, me)[0], seat: { wallet: me, owner: me, asked: false, forced: false, askSlot: 0n, askTime: 0n, askQty: 0n, seq: chain.seq, keys: [{ key: KEY.publicKey, until: 1n << 60n }], portfolio },
@@ -44,7 +44,10 @@ const press = async (lock: { end: bigint | null; now?: bigint | null } | undefin
   const ctx = { conn, dep: { risk: { program }, orderServers: ["ws://pool-end"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits, ...(lock ? { lock } : {}) } as never;
   const r = renderHook(() => useSeat(ctx, item, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true));
   const slow = node.silent || node.late > 0; if (slow) vi.useFakeTimers(); // from the press on: the page is up by now
-  await act(async () => { const sent = r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); if (slow) await vi.advanceTimersByTimeAsync(31_000); await sent; });
+  let sent!: Promise<boolean>; // two steps: what the desk says in between is shown only once a step is over
+  await act(async () => { sent = r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); });
+  await meanwhile?.(() => r.result.current);
+  await act(async () => { if (slow) await vi.advanceTimersByTimeAsync(31_000); await sent; });
   vi.useRealTimers();
   return r.result.current.status!;
 };
@@ -73,5 +76,14 @@ describe("a deposit with an order, on a pool with a date", () => {
   it("a node that says nothing: after half a minute nothing is sent, and that is said", async () => {
     node.silent = true;
     expect(await press({ end: END, now: END - 10n })).toMatchObject({ tone: "bad", text: "Whether this market has closed could not be read, so nothing was sent. Press again in a moment." }); nothingMoved();
+  });
+  it("a close pressed while the date is awaited is not sent, and that is said", async () => {
+    node.now = END - 1n; node.late = 10_000; let said: unknown, waiting: unknown;
+    await press({ end: END, now: END - 10n }, async (desk) => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); }); waiting = desk().dating;
+      await act(async () => { expect(await desk().close(P)).toBe(false); }); said = desk().status?.text;
+    });
+    expect(waiting).toBe(true); expect(said).toBe("What you pressed before is still going out, so this close was not sent. Press again in a moment.");
+    expect(m.seatOrder).toHaveBeenCalledTimes(1); // the order alone
   });
 });

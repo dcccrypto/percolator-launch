@@ -232,7 +232,12 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
         // a refusal says that nothing left, and it can be wrong (the wallet sent it too). The note has the only keys to the accounts, so the chain is asked before it goes: they are there, and the launch goes on
         const there = isNotBroadcast(e) ? false : await readTokenLaunch(d.ctx, creator, record, keys.receipt.publicKey).then((s) => s.stage !== "none", () => null);
         if (there === null) { keepPending(d.store, bookOf(d), creator, { ...note, until: await lastBlock(conn).catch(() => null) }); throw e; }
-        if (!there) { dropPending(d.store, bookOf(d), creator, note.record); throw e; }
+        if (!there) {
+          dropPending(d.store, bookOf(d), creator, note.record);
+          // a wallet that signs all at once can refuse for one that comes later in the batch, and then nothing has left: the launch starts again as the market step goes on below, with the stake after the market, and where that is too long still, without the lock
+          if (lock && together && tooLong(e)) return createMarket(d, apart ? unlocked : env, a, feed, maxOi, openPlan, null, { apart: !apart, again });
+          throw e;
+        }
       }
     }
   }

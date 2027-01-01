@@ -1,4 +1,5 @@
 import type { Commitment, Connection, PublicKey } from "@solana/web3.js";
+import { getNetwork } from "./config";
 import { RENT_PER_BYTE } from "./rent";
 
 /**
@@ -9,15 +10,31 @@ import { RENT_PER_BYTE } from "./rent";
  * transaction: launch step 1 "landed" with no market on chain and step 2 failed with IllegalOwner (hosted walk 5, 21 Dec).
  * So one answer is never taken alone: it is compared with what is known. A whole number between the chain's price (2,575 a byte of size + 128, read 31 Dec) and the app's own
  * upper figure (5,080) is used and kept for a minute. Anything else, an error or silence: the app's figure, and nothing is kept. An account funded too high costs a little;
- * one funded under the chain's price is refused by the chain. A 0 or an error is asked once more first. Every place that asks for rent asks here.
+ * one funded under the chain's price is refused by the chain. Before the app's figure is used, one more is asked: on the devnet page, which reads through the app's own address, the
+ * public node straight from the browser (another way to the chain); elsewhere the same node once more after a 0 or an error. Every place that asks for rent asks here.
  */
 const RENT_RETRY_MS = 500, RENT_WAIT_MS = 4_000, RENT_KEPT_MS = 60_000;
 /** the chain's price of a byte (with 128 bytes of overhead on every account) */
 const CHAIN_PER_BYTE = 2_575;
 const known = new Map<number, { v: number; at: number }>();
 export const rentFloor = (bytes: number): number => (bytes + 128) * RENT_PER_BYTE;
+const believed = (v: number, bytes: number): boolean => Number.isInteger(v) && v >= (bytes + 128) * CHAIN_PER_BYTE && v <= rentFloor(bytes);
+
+/** devnet's public node, and how long it is waited for */
+const NEXT_NODE = "https://api.devnet.solana.com", NEXT_WAIT_MS = 2_000;
+const hasNextNode = (conn: object): boolean => /\/api\/rpc(\?|$)/.test((conn as { rpcEndpoint?: string }).rpcEndpoint ?? "") && getNetwork() === "devnet";
+/** 0 = it gave no rent */
+async function askNext(bytes: number): Promise<number> {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), NEXT_WAIT_MS);
+  try {
+    const res = await fetch(NEXT_NODE, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMinimumBalanceForRentExemption", params: [bytes] }), signal: stop.signal });
+    const v: unknown = res.ok ? ((await res.json()) as { result?: unknown } | null)?.result : 0;
+    return typeof v === "number" ? v : 0;
+  } catch { return 0; } finally { clearTimeout(timer); }
+}
 
 export async function rentFor(conn: Pick<Connection, "getMinimumBalanceForRentExemption">, bytes: number): Promise<number> {
+  const keep = (v: number) => { known.set(bytes, { v, at: Date.now() }); return v; };
   const hit = known.get(bytes);
   if (hit !== undefined && Date.now() - hit.at < RENT_KEPT_MS) return hit.v;
   for (let i = 0; i < 2; i++) {
@@ -25,7 +42,8 @@ export async function rentFor(conn: Pick<Connection, "getMinimumBalanceForRentEx
     try {
       v = await Promise.race([conn.getMinimumBalanceForRentExemption(bytes), new Promise<number>((done) => { timer = setTimeout(() => { silent = true; done(0); }, RENT_WAIT_MS); })]);
     } catch { v = 0; } finally { clearTimeout(timer); }
-    if (Number.isInteger(v) && v >= (bytes + 128) * CHAIN_PER_BYTE && v <= rentFloor(bytes)) { known.set(bytes, { v, at: Date.now() }); return v; }
+    if (believed(v, bytes)) return keep(v);
+    if (hasNextNode(conn)) { const next = await askNext(bytes); if (believed(next, bytes)) return keep(next); break; }
     if (silent || v > 0) break; // silence or a wrong answer: not asked again
     if (i === 0) await new Promise((r) => setTimeout(r, RENT_RETRY_MS));
   }
