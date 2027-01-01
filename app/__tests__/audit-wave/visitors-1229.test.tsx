@@ -100,6 +100,16 @@ describe("2: a trade just made is not an 'Older market' without a price", () => 
   const listed = () => [item({ address: mk, unitExp: -6 })];
   const Past = () => <History trader="me" />;
   const both = [["portfolio", "lean-portfolio-history-row", () => <Past />], ["trade page", "h-row", () => <Trades trader="me" limit={10} testid="h" />], ["everybody's trades", "a-row", () => <Trades limit={10} testid="a" />]] as const;
+  // closing a long is a sale: under "Short" a visitor read a press they never made
+  it.each(both)("%s: a fill is called by its direction, Bought or Sold", (_, row, ui) => {
+    m.items = listed(); m.trades = [trade, { ...trade, side: "short", tx_signature: "s2" }]; render(ui());
+    const [a, b] = screen.getAllByTestId(row).map((r) => r.textContent!);
+    expect(a).toContain("Bought"); expect(b).toContain("Sold"); expect(`${a} ${b}`).not.toMatch(/Long|Short/i);
+  });
+  it("the history's filter uses the same two words", () => {
+    m.items = listed(); m.trades = [trade]; render(<Past />);
+    expect(screen.getByTestId("history-what").textContent).toBe("AllBoughtSoldForced");
+  });
   it.each(both)("%s: while the list of markets is on its way", (_, row, ui) => {
     m.trades = [trade]; const r = render(ui()); expect(text(row)).toContain("Loading…"); expect(text(row)).not.toContain("Older market"); expect(text(row)).not.toContain("–");
     m.items = listed(); r.rerender(ui()); expect(text(row)).toContain("WIF"); expect(text(row)).not.toMatch(/Loading|Older|(?<!me)…/); /* "me…me": the trader */

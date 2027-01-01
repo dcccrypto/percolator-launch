@@ -38,6 +38,14 @@ describe("the table of markets", () => {
     expect(screen.getAllByRole("columnheader").map((c) => c.textContent!.replace("↓", ""))).toEqual(["Market", "Price", "24h", "Last 24h", "Volume 24h", "Open interest", "Funding 1h", "Vault", "Leverage"]);
     expect(rows()[0]!.querySelector('[data-label="Funding 1h"]')!.className).not.toContain("max-md:hidden");
   });
+  // 390 px: "$0 vol · can mint …" — the words a buyer most needs were the ones cut off
+  it("on a phone the warning words stand on their own line and are not cut", () => {
+    table([item("BTC", 1_000_000n, { flags: ["mintable", "new"] })]);
+    const words = screen.getByTestId("lean-row-warns");
+    expect(words.textContent).toBe("can mint more, new"); expect(words.className).toContain("max-md:block");
+    const facts = screen.getByTestId("lean-row-facts").className.split(" ");
+    expect(facts).not.toContain("truncate"); expect(facts).toContain("md:truncate");
+  });
   it("marks the deployment's own markets", () => {
     table([item("BTC", 1_000_000n, { official: true }), item("ETH", 1_000_000n)]);
     expect(rows().map((r) => within(r).queryByTestId("market-official") !== null)).toEqual([true, false]);
