@@ -134,14 +134,20 @@ async function recordAt(ctx: AddonsContext, market: PublicKey, marketId: bigint)
 
 /**
  * The same payout in front of a deposit into the market's loss buffer, or of a way out of it: whoever comes in while fees wait would have a share of what was earned before them, and whoever leaves
- * would go without theirs. null: nothing waits, the market is not one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator)
+ * would go without theirs. null: nothing waits, the market is not one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator).
+ * `stays`: called for the last two, where fees may wait and this press cannot pay them out
  */
-export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }): Promise<EnginePlan | null> {
+export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }, stays?: () => void): Promise<EnginePlan | null> {
   if (!ctx.dep.launcher) return null;
   const mi = await ctx.conn.getAccountInfo(a.market, "confirmed");
   if (!mi) return null;
   const row = await recordAt(ctx, a.market, parseMarket(Buffer.from(mi.data)).marketId);
-  return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && (e.message === NOTHING_TO_CLAIM || e.message === NO_ACCOUNT_FOR_CREATOR)) return null; throw e; }) : null;
+  if (!row) { stays?.(); return null; }
+  return planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => {
+    if (e instanceof Error && e.message === NO_ACCOUNT_FOR_CREATOR) { stays?.(); return null; }
+    if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null;
+    throw e;
+  });
 }
 
 /** `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's) */
