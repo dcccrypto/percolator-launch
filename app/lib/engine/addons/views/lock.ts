@@ -28,12 +28,12 @@ export const lockDate = (secs: bigint): string => new Date(Number(secs) * 1000).
 /** "8 January": where the year and the hour have no room */
 export const lockDay = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long" });
 const clocks = new WeakMap<object, { shown: bigint; kept: bigint | null; last: bigint }>();
-/** the chain's clock as `conn` showed it. A time that two reads in a row have reached is kept: a node that is behind does not turn it back. One read alone is shown but not kept, so one from a node that is ahead is gone with the next good one.
+/** the chain's clock as `conn` showed it. A time that two reads in a row have reached is kept (the same answer again is one read: the RPC proxy may repeat it): a node that is behind does not turn it back. One read alone is shown but not kept, so one from a node that is ahead is gone with the next good one.
  *  A read without the clock goes by the one before */
 export const clockKept = (conn: object, read: bigint | null): bigint | null => {
   const was = clocks.get(conn);
   if (read === null) return was?.shown ?? null;
-  const both = was ? (was.last < read ? was.last : read) : null, before = was?.kept ?? null, kept = both !== null && (before === null || both > before) ? both : before;
+  const both = was && was.last !== read ? (was.last < read ? was.last : read) : null, before = was?.kept ?? null, kept = both !== null && (before === null || both > before) ? both : before;
   const shown = kept !== null && kept > read ? kept : read;
   clocks.set(conn, { shown, kept, last: read }); return shown;
 };

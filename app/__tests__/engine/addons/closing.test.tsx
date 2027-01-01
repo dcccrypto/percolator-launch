@@ -61,11 +61,15 @@ describe("the date", () => {
     expect(openBlockLine({ lock: { end: NOW, now: NOW }, priceCheck: "old" })).toBe(closingLine({ end: NOW, ended: true }));
   });
   it("one read without the clock goes by that of the read before; what was over stays over", () => {
-    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } }); expect(over(null)).toEqual({ end: NOW, ended: false, unread: true }); expect(over(NOW)?.ended).toBe(true); expect(over(NOW)?.ended).toBe(true); expect(over(null)).toEqual({ end: NOW, ended: true }); expect(over(NOW - 25n), "a node that is behind").toEqual({ end: NOW, ended: true }); expect(clockKept({}, null)).toBeNull();
+    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } }); expect(over(null)).toEqual({ end: NOW, ended: false, unread: true }); expect(over(NOW)?.ended).toBe(true); expect(over(NOW + 1n)?.ended).toBe(true); expect(over(null)).toEqual({ end: NOW, ended: true }); expect(over(NOW - 25n), "a node that is behind").toEqual({ end: NOW, ended: true }); expect(clockKept({}, null)).toBeNull();
   });
   it("one read from a node that is ahead does not keep a market closed: the next good read says open again", () => {
     const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
     expect([over(NOW - 500n), over(NOW + 4_000n), over(NOW - 499n), over(null), over(NOW - 498n)]).toEqual([false, true, false, false, false]);
+  });
+  it("the same answer handed out twice is one read, not two", () => {
+    const conn = {}, over = (read: bigint) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
+    expect([over(NOW - 500n), over(NOW + 4_000n), over(NOW + 4_000n), over(NOW - 498n)]).toEqual([false, true, true, false]);
   });
   it("two reads in a row that say closed hold against one that is behind, and against none", () => {
     const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } })!.ended;
