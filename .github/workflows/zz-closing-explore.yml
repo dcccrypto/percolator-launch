@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: closing-explore
+  group: closing-explore-breaks
   cancel-in-progress: true
 jobs:
   rows:
@@ -15,7 +15,7 @@ jobs:
       max-parallel: 4
       matrix:
         elf: [elf, elf-next]
-        what: [breaks, repeats]
+        what: [breaks]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -39,6 +39,7 @@ jobs:
           ELF: ${{ github.workspace }}/${{ matrix.elf }}
           ROWS_ON: ${{ matrix.elf == 'elf' && 'devnet' || 'next' }}
         run: |
+          set +e # a red row is what is asked for
           export LEAN_ELF_DIR=$ELF LEAN_ADDON_ELF_DIR=$ELF LEAN_ORDERS_ELF_DIR=$ELF LEAN_LOCK_ELF=$ELF/opening_stake.so
           rows() { pnpm exec vitest run __tests__/engine/addons/closing.it.test.ts --retry=0 --reporter=verbose > "$1" 2>&1; echo $? > "$1.rc"; }
           f=lib/engine/addons/views/closing.ts; mkdir -p /tmp/o; bad=0
