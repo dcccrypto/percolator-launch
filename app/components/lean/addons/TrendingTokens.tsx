@@ -29,10 +29,11 @@ const ShortHeads: FC<{ compact: boolean }> = ({ compact }) => (
 );
 
 export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean }> = ({ hasMarket, action, most = 6, compact = false }) => {
-  const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000 });
+  // an object and not the list itself: SWR compares what it holds, and a mark on an empty list would not count as a change
+  const found = useSWR("qualifying-tokens", async () => { const list = await qualifyingTokens(); return { list, unchecked: !!list.unchecked }; }, { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000 });
   // a later look that says nothing is not taken over a list that is on the page (a failed one leaves the data as it was)
-  const kept = useRef<TokenResult[]>([]); if (found.data?.length) kept.current = found.data;
-  const tokens = (found.data?.length ? found.data : kept.current).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
+  const kept = useRef<TokenResult[]>([]); if (found.data?.list.length) kept.current = found.data.list;
+  const tokens = (found.data?.list.length ? found.data.list : kept.current).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
   // an answer wins over a failure that came after it; a failure with no answer ever is said as one, also while it is asked again
   const state = tokens.length ? "list" : found.data ? "none" : found.error ? "failed" : "loading";
   return (
@@ -40,7 +41,7 @@ export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the 
       right={compact || state === "list" ? undefined : <ButtonLink href="/create" size="s" kind={state === "none" ? "act" : undefined} data-testid="trending-launch">Launch a market</ButtonLink>}>
       {state === "list" || state === "loading" ? <>{compact ? null : <Heads />}<ShortHeads compact={compact} /></> : null}
       {state === "loading" ? <Rows n={3} h={56} words="Looking for tokens…" /> : state === "none" ? (
-        <p data-testid="trending-empty" className="border-t border-line px-3 py-4 text-soft">No trending token is open for a new market right now.{compact ? " You can still search for one above." : ""}</p>
+        <p data-testid="trending-empty" className="border-t border-line px-3 py-4 text-soft">{found.data?.unchecked ? "Not all trending tokens could be checked just now, so there is none to show yet." : "No trending token is open for a new market right now."}{compact ? " You can still search for one above." : ""}</p>
       ) : state === "failed" ? (
         <div data-testid="trending-failed" className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-3 py-3">
           <p className="text-soft">The list of trending tokens could not be loaded.</p>

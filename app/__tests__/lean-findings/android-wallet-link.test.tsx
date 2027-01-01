@@ -37,7 +37,10 @@ it("the link is there (the provider added it) but is not offered: the ways into 
   expect(screen.queryByText(LINK)).toBeNull(); expect(screen.getByTestId("wallet-open-in-phantom")).toBeTruthy(); expect(screen.getByTestId("wallet-open-in-solflare")).toBeTruthy();
   vi.unstubAllGlobals();
 });
-it("a phone with no wallet is told which to install, where the how-to is, and gets no bare Solflare row; a desktop keeps it", async () => {
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+// on iOS Safari the bare row goes to the same link as "Open in Solflare"; elsewhere it loads Solflare's own connect code, which that link does not
+it("a phone with no wallet is told which to install and where the how-to is; on iPhone it gets no bare Solflare row, which Android and a desktop keep", async () => {
+  Object.defineProperty(navigator, "userAgent", { configurable: true, value: IPHONE });
   render(<Site />); await waitFor(() => expect(w.wallets.map((x) => x.adapter.name)).toContain("Solflare"));
   fireEvent.click(screen.getByTestId("wallet-connect"));
   expect(screen.queryByTestId("wallet-none")).toBeNull(); expect(screen.getByRole("button", { name: "Solflare" })).toBeTruthy();
@@ -49,6 +52,13 @@ it("a phone with no wallet is told which to install, where the how-to is, and ge
   expect(head.querySelector("a")!.getAttribute("href")).toBe("/try"); expect(head.querySelector("a")!.textContent).toBe("How to try it");
   expect(screen.queryByRole("button", { name: "Solflare" })).toBeNull();
   expect(screen.getByTestId("wallet-open-in-solflare")).toBeTruthy(); expect(screen.getByText("Install Phantom")).toBeTruthy();
+  vi.unstubAllGlobals();
+});
+it("an Android phone with no wallet is told the same and keeps the bare Solflare row", async () => {
+  render(<Site />); await waitFor(() => expect(w.wallets.map((x) => x.adapter.name)).toContain("Solflare"));
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  fireEvent.click(screen.getByTestId("wallet-connect"));
+  expect(screen.getByTestId("wallet-none")).toBeTruthy(); expect(screen.getByRole("button", { name: "Solflare" })).toBeTruthy();
   vi.unstubAllGlobals();
 });
 it("whoever used it on an earlier visit is not connected through it again", async () => {

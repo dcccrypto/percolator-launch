@@ -36,6 +36,11 @@ it("the second source's host has a bad moment: that is not \"no picture\" either
   await ask(mint); busy = false; await vi.advanceTimersByTimeAsync(61_000); expect(await ask(mint)).toMatch(/^200/);
 });
 
+it("the token services are away and the second source says none: that is not \"no picture\"", async () => {
+  const mint = Keypair.generate().publicKey.toBase58(); s.url = () => { throw new Error("502"); }; s.by = () => 200;
+  expect(await ask(mint)).toMatch(/^404/); s.url = null; await vi.advanceTimersByTimeAsync(61_000); expect(await ask(mint)).toMatch(/^200/);
+});
+
 // review-packs-1230, READ-attacker-75195e13 1 to 3
 const NONE = "https://pics.example/none.png", PIC = "https://other.example/x.png", minutes = (n: number) => vi.advanceTimersByTimeAsync(n * 60_000 + 500);
 it("the second source refuses once while the token services are away too: that costs a minute, not ten", async () => {

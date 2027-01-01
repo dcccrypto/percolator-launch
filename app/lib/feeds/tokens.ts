@@ -55,9 +55,10 @@ export const QUALIFY_CHECKED = 16, QUALIFY_STEP = 12, QUALIFY_WANTED = 6, QUALIF
 /**
  * tokens traded a lot today that can have a market right now, judged by the same rule as a search and a launch. `partial` on the answer = not every token could be
  * checked (an outside service failed, or who owns its pools was not found out in time), so tokens may be missing that pass: it is not to be kept as long as a whole look. `unchecked` names them.
- * `fed`: the tokens that have a price feed; not given = not known, and then as many are looked for as a list holds
+ * `fed`: the tokens that have a price feed; not given = not known, and then as many are looked for as a list holds.
+ * `onFar` is called when the look goes on past the first QUALIFY_CHECKED, so that the caller can space such looks
  */
-export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), owners?: (pool: string, mark?: Mark) => Promise<Look>, fed?: ReadonlySet<string>): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean; unchecked?: string[] }> {
+export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), owners?: (pool: string, mark?: Mark) => Promise<Look>, fed?: ReadonlySet<string>, onFar?: () => void): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean; unchecked?: string[] }> {
   const found = (await jupTrending(f)).filter((t) => !([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(t.id));
   if (!found.length) return [];
   const facts: TokenFacts[] = [], open = new Set<TokenFacts>(), missed: string[] = [];
@@ -70,6 +71,7 @@ export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = 
     for (let at = 0; at < found.length;) {
       const part = found.slice(at, at + (at ? QUALIFY_STEP : QUALIFY_CHECKED)), asked = () => collectFacts(part.map((t) => t.id), f, found, true);
       // the first part fails as a whole look did; a later one that fails or is not back in time leaves what is known standing
+      if (at) onFar?.();
       const got = at ? await Promise.race([asked().catch((e) => { if (e instanceof UpstreamError) return null; throw e; }), until]) : await asked();
       if (!got) { missed.push(...found.slice(at).map((t) => t.id)); break; }
       at += part.length;
@@ -82,8 +84,8 @@ export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = 
         await Promise.race([Promise.allSettled(each), until]);
       }
       if (facts.filter((t) => passes(t) && !fed?.has(t.mint)).length >= (fed ? QUALIFY_WANTED : QUALIFY_KEPT)) break;
-      // enough was asked for this minute, the time is up, or the node answers none of the questions about owners: the rest is for the next look
-      if (over || got.some((t) => t.busy) || (asks > 0 && fails === asks)) { missed.push(...found.slice(at).map((t) => t.id)); break; }
+      // enough was asked for this minute, the time is up, not one token of the part could be checked, or the node answers none of the questions about owners: the rest is for the next look
+      if (over || got.some((t) => t.busy) || got.every((t) => t.unchecked) || (asks > 0 && fails === asks)) { missed.push(...found.slice(at).map((t) => t.id)); break; }
     }
   } finally { clearTimeout(late); }
   const ok = facts.filter((t) => !open.has(t)).map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").sort((a, b) => rankOf(b) - rankOf(a));

@@ -53,11 +53,13 @@ export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenRe
 }
 
 /** tokens that can have a market now, for the start page; throws when the server cannot say (the search still works) */
-export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenResult[]> {
+/** `unchecked` on the answer: not every token could be checked, so an empty list does not say that there is none */
+export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenResult[] & { unchecked?: boolean }> {
   const r = await f("/api/lean/qualifying", { signal: timeout(20_000) }).catch(() => { throw new BusyError("The token list did not answer."); });
   const j = await body(r);
   if (!r.ok || !Array.isArray(j.results)) throw failure(r.status, j);
-  return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
+  const list = (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
+  return j.unchecked === true ? Object.assign(list, { unchecked: true }) : list;
 }
 
 /** create (or wake) the feed of a mint, or (`quote`) only ask what it would take; a refusal is an answer, not an error */
