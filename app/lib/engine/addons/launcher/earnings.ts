@@ -170,29 +170,32 @@ async function keepingCfgs(ctx: AddonsContext): Promise<readonly PublicKey[]> {
 /**
  * `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
  * For what a leaver may lose, neither of which a second read can lower: `settled`, the market's own status; `atMost`, what of the fees its record gives the loss buffer; null: no record was read.
- * `atEnd`: the market has ended and keeps the stakers' part (at-end.ts). `keeps`: it has not ended and will keep it
+ * `atEnd`: the market has ended and keeps the stakers' part (at-end.ts). `keeps`: it has not ended and will keep it.
+ * `unread`: it has ended and may keep something, and what was not read: the record, its config, or that config among ours. `part`: what is kept, where the record says
  */
-export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; atEnd?: AtEnd; keeps?: true }
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; atEnd?: AtEnd; keeps?: true; unread?: { part?: bigint } }
 /** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records.
  * The launcher names the Clock sysvar as `rentTo` of a market of a config that keeps, and of no other: such a market is never closed, and the program keeps nothing for one that can be */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
   const m = parseMarket(Buffer.from(a.data));
   if (m.marketId !== marketId) return null;
+  // only the launcher names the Clock, for a market of a config that keeps: any other has nothing kept for it, and that is known from the market alone
   const stays = !!m.rentTo?.equals(SYSVAR_CLOCK_PUBKEY);
   if (stays && m.status === STATUS.RESOLVED) {
     const keeping = await keepingCfgs(ctx), row = await recordAt(ctx, market, marketId);
-    // only the launcher names the Clock, for a market of a config that keeps. A node that answers a list in part, or not for the config, must not
-    // turn it into a market that keeps nothing: the pool's own way out would leave the staker's part behind for good, so nothing is built
-    if (!row || !keeping.some((c) => c.equals(row.rec.cfg))) throw new Error(NOT_READ);
     // the list of records is kept for a while; what is held moves with every payout and every way out, so it is read now
-    const now = await ctx.conn.getAccountInfo(row.record, "confirmed");
-    if (!now) throw new Error(NOT_READ);
-    const rec = parseRecord(Buffer.from(now.data)), fees = m.rewardAccrued;
-    const [pool, newShares] = await Promise.all([m.bufferAuth && fees ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, fees ? newSharesThere(ctx) : false]);
-    const part = fees ? feeParts(rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer : 0n;
-    // its pool's program may count the request's limit also after the end: then the page must not promise more
-    return { resolved: false, settled: true, fees, toBuffer: 0n, atMost: fees ? feeParts(rec, fees, { buffer: true, pool: false }).buffer : 0n, atEnd: { record: row.record, cfg: rec.cfg, ...(rec.kept > 0n ? { keptAt: rec.keptAt } : {}), kept: rec.kept + part, unsplit: fees } };
+    const now = row ? await ctx.conn.getAccountInfo(row.record, "confirmed") : null, rec = now ? parseRecord(Buffer.from(now.data)) : null;
+    const fees = m.rewardAccrued;
+    if (row && rec && keeping.some((c) => c.equals(rec.cfg))) {
+      const [pool, newShares] = await Promise.all([m.bufferAuth && fees ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, fees ? newSharesThere(ctx) : false]);
+      const part = fees ? feeParts(rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer : 0n;
+      // its pool's program may count the request's limit also after the end: then the page must not promise more
+      return { resolved: false, settled: true, fees, toBuffer: 0n, atMost: fees ? feeParts(rec, fees, { buffer: true, pool: false }).buffer : 0n, atEnd: { record: row.record, cfg: rec.cfg, ...(rec.kept > 0n ? { keptAt: rec.keptAt } : {}), kept: rec.kept + part, unsplit: fees } };
+    }
+    // a node that answers a list in part, or not for the config, must not turn this into a market that keeps nothing. A payout in front puts nothing into the buffer here
+    const own = rec ? feeParts(rec, fees, { buffer: true, pool: false }).buffer : null, none = fees === 0n;
+    return { resolved: false, settled: true, fees, toBuffer: row || none ? 0n : null, atMost: none ? 0n : own, unread: rec ? { part: rec.kept + own! } : {} };
   }
   // the request's limit is lifted by the InsuranceModule of the same update as the launcher
   const settled = m.status === STATUS.RESOLVED, resolved = settled && (await newSharesThere(ctx)), fees = m.rewardAccrued, none = fees === 0n ? 0n : null, will = stays && !settled ? { keeps: true as const } : {};
