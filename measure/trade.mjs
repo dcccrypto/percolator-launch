@@ -4,11 +4,11 @@
 import { createRequire } from "module"; import fs from "fs";
 const [, , dir, runs, ...targets] = process.argv; const { chromium } = createRequire(dir + "/")("@playwright/test");
 const PATH = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC", KEYS = ["fcp", "price", "box", "connect", "app", "skeleton", "picture", "iframe", "bars", "cls", "kb", "jsKB", "tvKB"];
-const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), out = [];
+// analytics are kept away by name (the live devnet site loads none); never by route(), which switches the browser's cache off. The front's key is trusted by its hash (SPKI): with ignoreHTTPSErrors nothing it answers is kept in the cache
+const b = await chromium.launch({ args: [`--ignore-certificate-errors-spki-list=${process.env.SPKI}`, "--host-resolver-rules=" + ["www.googletagmanager.com", "static.cloudflareinsights.com", "cloudflareinsights.com", "*.google-analytics.com", "cdn.vercel-insights.com"].map((h) => `MAP ${h} ~NOTFOUND`).join(",")], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) }), out = [];
 for (let run = 0; run < +runs; run++) for (const t of run % 2 ? [...targets].reverse() : targets) {
   const name = t.slice(0, t.indexOf("=")), origin = t.slice(t.indexOf("=") + 1);
-  const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ignoreHTTPSErrors: true }), p = await c.newPage(), d = await c.newCDPSession(p);
-  await c.route(/googletagmanager|google-analytics|cloudflareinsights|vercel-insights/, (r) => r.abort()); // the live devnet site loads none of it
+  const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true }), p = await c.newPage(), d = await c.newCDPSession(p);
   const errors = []; p.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
   await d.send("Network.enable"); await d.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: 1.6e6 / 8, uploadThroughput: 750e3 / 8 }); await d.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   const reqs = new Map(); let t0 = null;

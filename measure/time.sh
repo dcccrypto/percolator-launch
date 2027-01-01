@@ -1,10 +1,11 @@
 #!/bin/bash
-# time.sh "<script> <args>" : starts every built target behind a front (https, h2, live devnet data) and runs one measuring script over them
+# time.sh "<script> <args> [@a,b]" : starts every built target (or those named) behind a front (https, h2, live devnet data) and runs one measuring script over them
 set -euo pipefail
 here=$PWD; mkdir -p out
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout /tmp/front.key -out /tmp/front.crt 2>/dev/null
-i=0; T=()
-while IFS== read -r name sha; do [ -n "$sha" ] || continue; i=$((i+1))
+SPKI=$(openssl x509 -in /tmp/front.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64); export SPKI
+i=0; T=(); only=""; case "$1" in *@*) only=",${1##*@},"; set -- "${1%@*}";; esac
+while IFS== read -r name sha; do [ -n "$sha" ] || continue; [ -z "$only" ] || [[ "$only" == *",$name,"* ]] || continue; i=$((i+1))
   git clone -q --filter=blob:none --no-checkout "https://github.com/$GITHUB_REPOSITORY" "t-$name"; git -C "t-$name" checkout -q "$sha"
   ( cd "t-$name" && pnpm install --frozen-lockfile >/dev/null && cd app && tar xzf "$here/art/next-$name/next.tgz" && nohup pnpm exec next start -p $((3000+i)) >"$here/out/next-$name.log" 2>&1 & )
   nohup node measure/front.mjs $((4000+i)) $((3000+i)) >"out/front-$name.log" 2>&1 &
