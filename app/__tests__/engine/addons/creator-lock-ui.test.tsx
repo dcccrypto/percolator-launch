@@ -59,13 +59,18 @@ describe("the panel", () => {
 
 describe("who still holds, and the close that anybody may send", () => {
   const close = vi.fn(async () => {}), end = vi.fn(async () => {}), hold = { list: [{ wallet: me, seat: me, portfolio: CFG, side: "long", notional: 5_000_000n }], whole: true };
-  const panel = async (o: object) => { s.liq = { ...state(), ...o }; s.holders = hold; render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={withdraw} onEnd={end} onSettle={undefined} onNotice={notice} onCloseLeft={close} /></SWRConfig>); await screen.findByTestId(`lpw-row-${id}`); };
+  const panel = async (o: object, waits?: bigint) => { s.liq = { ...state(), ...o }; s.holders = hold; render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={withdraw} onEnd={end} onSettle={undefined} onNotice={notice} onCloseLeft={close} waits={waits} /></SWRConfig>); await screen.findByTestId(`lpw-row-${id}`); };
   it("from the notice on the creator sees them, and no button yet", async () => {
-    await panel({ lock: { end: NOW + 90_000n, ended: false, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toMatch(/^1 open position:/); expect(q("lpw-close-left")).toBeNull(); expect(q("lpw-end")).toBeNull();
+    await panel({ lock: { end: NOW + 90_000n, ended: false, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toMatch(/^1 open position:/); expect(screen.queryByText(/Press Claim/)).toBeNull(); expect(q("lpw-close-left")).toBeNull(); expect(q("lpw-end")).toBeNull();
   });
   it("without a notice they are not asked for", async () => { await panel({ lock: { end: null, ended: false, now: NOW } }); expect(q("lpw-holders")).toBeNull(); expect(q("lpw-holders-wait")).toBeNull(); });
   it("after the date the button closes them, on this market", async () => {
-    await panel({ locked: true, lock: { end: NOW, ended: true, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toContain("yours with them if you have one here"); fireEvent.click(await screen.findByTestId(`lpw-close-left-${id}`)); expect(close).toHaveBeenCalledWith(CFG);
+    await panel({ locked: true, lock: { end: NOW, ended: true, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toContain("yours with them if you have one here"); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toMatch(/Press Claim on My markets first.*Close open positions/); fireEvent.click(await screen.findByTestId(`lpw-close-left-${id}`)); expect(close).toHaveBeenCalledWith(CFG);
+  });
+  it("before that button: Claim first where fees wait, by name, and nothing of it where none do", async () => {
+    const ended = { locked: true, lock: { end: NOW, ended: true, now: NOW } };
+    await panel(ended, 5_000_000n); const words = await screen.findByTestId(`lpw-claim-first-${id}`); expect(words.textContent).toBe("Fees wait in this market. Press Claim under Your fees first, so that the insurance fund has its part of them, and then close these positions."); expect(words.compareDocumentPosition(screen.getByTestId(`lpw-close-left-${id}`)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); cleanup();
+    await panel(ended, 0n); await screen.findByTestId(`lpw-close-left-${id}`); expect(q("lpw-claim-first")).toBeNull();
   });
   it("a day without a price before the date: the market can be ended here", async () => { await panel({ end: 0n, lock: { end: NOW + 90_000n, ended: false, now: NOW } }); fireEvent.click(q("lpw-end")!); expect(end).toHaveBeenCalledWith(CFG); });
   it("the press plans the close of this market for this wallet", async () => {

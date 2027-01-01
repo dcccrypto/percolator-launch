@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 /** The lock of an opening stake: what the panel offers, what the manifest may say, and the sentences of a launch. The same on the real programs: stake-lock.it.test.ts */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false, slow: false, reads: 0, hang: false }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false as boolean | "unread", slow: false, reads: 0, hang: false }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => { h.reads++; if (h.hang) return new Promise(() => {}); return h.stakes; } }));
 vi.mock("@/lib/engine/addons/launcher/lock", async (o) => ({ ...(await o<object>()), publicHeld: async () => h.held }));
 vi.mock("@/lib/engine/addons/views/opening-stake", async (o) => ({ ...(await o<object>()), readHold: async () => h.hold, readStand: async () => ({ hold: h.hold, later: false }) }));
@@ -13,7 +13,7 @@ vi.mock("@/lib/engine/addons/buffer", async (o) => ({ ...(await o<object>()), re
 vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://history.test" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { await plan(); return { signature: "s" }; } }));
-vi.mock("@/lib/engine/addons/seat/plans", () => ({ stakeEndStillPriced: async () => (h.slow ? new Promise<boolean>(() => {}) : h.priced), planStakeEnd: async () => { h.pressed.push("planStakeEnd"); return {}; } }));
+vi.mock("@/lib/engine/addons/seat/plans", () => ({ stakeEndStillPriced: async () => (h.slow ? new Promise<boolean | "unread">(() => {}) : h.priced), planStakeEnd: async () => { h.pressed.push("planStakeEnd"); return {}; } }));
 import { BufferBlock, BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { useStakeOffered } from "@/components/lean/addons/useStakeRule";
 import type { HeldStake } from "@/lib/engine/addons/buffer";
@@ -24,10 +24,11 @@ import { addonErrorName } from "@/lib/engine/addons/errors";
 import { launchSol } from "@/lib/engine/addons/token-launch/cost";
 import * as flow from "@/lib/engine/addons/token-launch/flow";
 import { keepPending } from "@/lib/engine/addons/token-launch/state";
-import { browserLaunchStore } from "@/lib/engine/addons/launcher/store";
+import { browserLaunchStore, launchStoreHere } from "@/lib/engine/addons/launcher/store";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { addonRoles } from "@/lib/engine/pin";
 
+const was = window.localStorage;
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex: key() } } } as never;
 const LOCKED = { at: "locked", end: null, amount: 200n * U } as const, FREE = { at: "free", end: null, amount: 200n * U } as const;
@@ -187,6 +188,36 @@ describe("a stake in a market that was never opened", () => {
   it("after the press that ended it, the end is not offered again while the old row is still read", async () => {
     h.stakes = [never({ ends: "end" })]; show(); fireEvent.click(await screen.findByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await waitFor(() => expect(h.pressed).toEqual(["planStakeEnd"])); await settled();
     for (const id of ["buffer-end", "buffer-ends", "buffer-end-ask", "buffer-finish", "buffer-locked"]) expect(screen.queryByTestId(id)).toBeNull(); expect(screen.getByTestId("buffer-row").textContent).toContain("Reading your stake again");
+  });
+  it("where the network still shows the market as before, 10 s after a press that was reported done, it says so and offers the end again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      began(); h.stakes = [never({ ends: "end" })]; show(here); fireEvent.click(await screen.findByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await waitFor(() => expect(h.pressed).toEqual(["planStakeEnd"])); await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(screen.queryByTestId("buffer-end")).toBeNull(); await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(screen.getByTestId("buffer-end-undone").textContent).toBe("Your last press was sent, but the network still shows the market as it was. You can press again."); expect(screen.getByTestId("buffer-finish")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await waitFor(() => expect(h.pressed).toHaveLength(2)); await act(async () => { await vi.advanceTimersByTimeAsync(100); }); expect(screen.queryByTestId("buffer-end-undone")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it("in a browser that refuses storage, the page that began the launch still has its Finish launch", async () => {
+    const no = () => { throw new Error("denied"); }; vi.stubGlobal("localStorage", { getItem: no, setItem: no, removeItem: no, clear: () => {} }); Object.defineProperty(window, "localStorage", { configurable: true, value: globalThis.localStorage });
+    const cfg = key(), there = { ...(ctx as object), dep: { launcher: { cfg } } } as never; keepPending(launchStoreHere(), cfg, wallet, { record: key().toBase58(), market: market.toBase58(), mint: key().toBase58(), symbol: "TROLL", relay: Array<number>(32).fill(7), at: 1, until: null });
+    try { h.stakes = [never()]; show(there); expect((await screen.findByTestId("buffer-finish")).querySelector("a")?.getAttribute("href")).toBe("/create"); } finally { Object.defineProperty(window, "localStorage", { configurable: true, value: was }); }
+  });
+  it("a wait that ends on another day names the day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2027, 0, 2, 22, 28)); __slotSecondsForTest(0.4);
+    try {
+      const asked = stake(200n, FREE, 200n * U); for (const [slots, day] of [[648_000n, new Date(2027, 0, 5)], [18_000n, new Date(2027, 0, 3)]] as const) {
+        h.stakes = [{ ...asked, request: { ...asked.request!, unlockSlot: 1_000n + slots }, unopened: {} }]; show(); const time = new Date(Date.now() + Number(slots) * 400).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        expect((await screen.findByTestId("buffer-row")).textContent).toContain(`You can withdraw in about ${slotsToText(slots)}, on ${day.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })} at about ${time}. Then press Withdraw once more.`); cleanup();
+      }
+    } finally { vi.useRealTimers(); }
+  });
+  it("where it could not be checked whether the market was opened, that is the reason given, not a price", async () => {
+    h.priced = "unread"; h.stakes = [never({ ends: "end" })]; show(); await waitFor(() => expect(screen.getByTestId("buffer-ends").textContent).toBe("This market cannot be ended just now: whether it was ever opened could not be checked. This page asks again.")); expect(screen.queryByTestId("buffer-end")).toBeNull(); cleanup();
+    h.stakes = [never({}, { unchecked: true })]; show(); expect((await screen.findByTestId("buffer-finish")).textContent).toContain("Whether this market was ever opened could not be checked just now. If it was not, finish the launch in the browser that began it"); expect(document.body.textContent).not.toMatch(/was never opened/);
+  });
+  it("who holds the stake, and what ends that: the creator's own press, where it is there", async () => {
+    for (const [lock, line] of [[{ ends: "end" }, "until you end the market, below."], [{}, "until the market has ended."], [{ ends: "settle" }, "until the market has ended and is settled."]] as const) { h.stakes = [never(lock)]; show(); await waitFor(async () => expect(await said()).toBe(`Held by the program ${line}`)); cleanup(); }
   });
 });
 

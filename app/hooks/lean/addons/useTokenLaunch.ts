@@ -12,7 +12,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { invalidateReads } from "@/lib/engine/poll";
 import { rememberAccount } from "@/lib/engine/scan";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { browserLaunchStore } from "@/lib/engine/addons/launcher";
+import { launchStoreHere } from "@/lib/engine/addons/launcher/store";
 import { LockAsk, priceWent, type PlainOk } from "@/lib/engine/addons/token-launch/flow";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, numbersOf, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenLaunchStage, type TokenStage } from "@/lib/engine/addons/token-launch";
@@ -42,9 +42,7 @@ export interface TokenLaunch {
   /** a launch whose fate is not known is not waited for any longer */ forget: (record: string) => void;
 }
 
-let shared: PendingStore | null = null;
 const NONE_AGREED: ReadonlyMap<string, string> = new Map();
-const defaultStore = (): PendingStore => (shared ??= browserLaunchStore());
 
 /** what the server offers for this token now; asked again when the wallet comes back to a token, never while a launch runs */
 function useOffer(token: TokenResult | null): { offer: Offer | null; askAgain: () => void } {
@@ -63,7 +61,7 @@ function useOffer(token: TokenResult | null): { offer: Offer | null; askAgain: (
   return { offer: offer && offer.mint === mint ? offer.o : null, askAgain: useCallback(() => setN((x) => x + 1), []) };
 }
 
-export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | null, onOpened?: () => void, store: PendingStore = defaultStore()): TokenLaunch {
+export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | null, onOpened?: () => void, store: PendingStore = launchStoreHere()): TokenLaunch {
   const wallet = useWalletCompat(), me = wallet.publicKey?.toBase58() ?? null;
   const { offer, askAgain } = useOffer(token);
   const [run, setRun] = useOfWallet<{ busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null; plainStake?: boolean; goingOn?: boolean; plain?: boolean; ask?: { choices: TokenChoices; of: Press; made: boolean; unpriced: boolean; finish: boolean } } | null>(me, null);

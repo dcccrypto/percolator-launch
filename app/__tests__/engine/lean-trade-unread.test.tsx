@@ -5,8 +5,8 @@ import { act, render, screen, cleanup } from "@testing-library/react";
 import { PublicKey } from "@solana/web3.js";
 import { SWRConfig } from "swr";
 
-const s = vi.hoisted(() => ({ incomplete: false, unchecked: null as string | null, reads: 0, items: [] as unknown[], ctx: null as unknown, me: null as unknown }));
-vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()), parseMarket: () => ({ dex: { equals: () => true } }) }));
+const s = vi.hoisted(() => ({ incomplete: false, unchecked: null as string | null, reads: 0, items: [] as unknown[], ctx: null as unknown, me: null as unknown, status: 0 }));
+vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()), parseMarket: () => ({ dex: { equals: () => true }, status: s.status }) }));
 vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: () => ({ view: null, lane: {} }) }));
 vi.mock("@/components/lean/app/pages/portfolio/names", () => ({ useNamed: () => () => ({ name: "FAKE", mint: null, per: 1n }) }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
@@ -23,7 +23,7 @@ import LeanTrade, { LOOK_EVERY_MS, LOOK_TRIES } from "@/components/lean/app/page
 import { keepPending } from "@/lib/engine/addons/token-launch/state";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher/store";
 const market = new PublicKey(new Uint8Array(32).fill(7)).toBase58();
-afterEach(() => { cleanup(); vi.useRealTimers(); s.incomplete = false; s.unchecked = null; s.reads = 0; s.items = []; s.ctx = null; s.me = null; window.localStorage.clear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); s.incomplete = false; s.unchecked = null; s.reads = 0; s.items = []; s.ctx = null; s.me = null; s.status = 0; window.localStorage.clear(); });
 
 describe("a market that is not in the list", () => {
   it("part of the list could not be read: says so and does not claim the market is missing", () => {
@@ -83,5 +83,9 @@ describe("what stands at an address that no list has (first update, 30 Dec)", ()
   it("in the browser that began the launch it links to where that is finished", async () => {
     const me = new PublicKey(new Uint8Array(32).fill(5)); s.me = me; keepPending(browserLaunchStore(), cfg, me, { record: market, market, mint: market, symbol: "TROLL", relay: Array<number>(32).fill(7), at: 1, until: null });
     on(async () => ({ owner: own, data: new Uint8Array(8) })); await at(100); await at(31_000); expect(screen.getByTestId("lean-trade-looking").textContent).toMatch(/If you launched it, finish it or find your stake on your portfolio\./); expect(links()).toEqual(["/create", "/portfolio#markets"]);
+  });
+  it("one that has ended says so at once, and links to the stake alone, also in the browser that began it", async () => {
+    const me = new PublicKey(new Uint8Array(32).fill(5)); s.me = me; keepPending(browserLaunchStore(), cfg, me, { record: market, market, mint: market, symbol: "TROLL", relay: Array<number>(32).fill(7), at: 1, until: null });
+    for (const status of [1, 2, 3]) { s.status = status; on(async () => ({ owner: own, data: new Uint8Array(8) })); for (const ms of [100, 31_000]) { await at(ms); expect(screen.getByTestId("lean-trade-looking").textContent).toBe("This market has ended: nobody can trade here. If you launched it, your stake is on your portfolio."); expect(links()).toEqual(["/portfolio#markets"]); } cleanup(); vi.useRealTimers(); }
   });
 });

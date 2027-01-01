@@ -280,9 +280,3 @@ export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigin
     return { label: "withdraw your opening stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), takeLocked(lock, { ...on, dest, shares, minPayout: lessOne(payout) })] };
   });
 }
-
-/** withdrawals in full that this page sent a moment ago, by the request they paid out: for a short while a sum that has the wallet in it leaves their stake out */
-const taken = new Map<string, number>(), TAKEN_MS = 30_000;
-const takenKey = (s: StakeView): string => `${s.address.toBase58()} ${s.receipt.shares} ${s.request?.unlockSlot}`;
-export const tookStake = (s: StakeView): void => { if (s.request && s.request.shares >= s.receipt.shares) taken.set(takenKey(s), Date.now()); };
-export const notYetInWallet = (s: StakeView): boolean => Date.now() - (taken.get(takenKey(s)) ?? -Infinity) > TAKEN_MS;

@@ -47,6 +47,8 @@ export interface LiquidityPanelProps {
   pressCount: number;
   results: readonly LpResult[];
   onDismiss: (id: number) => void;
+  /** the creator's part of the fees that wait in this market, for the sentence before the close of what is left; undefined = not known */
+  waits?: bigint;
 }
 
 /** the answer of a press: stays until dismissed */
@@ -63,7 +65,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
   );
 };
 
-export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onSettle, onNotice, onCloseLeft, pressCount, results, onDismiss }) => {
+export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onSettle, onNotice, onCloseLeft, pressCount, results, onDismiss, waits }) => {
   const id = cfgAddress.toBase58().slice(0, 6);
   const amountBox = useTypedAmount(`lpw:${cfgAddress.toBase58()}`), text = amountBox.text ?? "";
   const amount = parseUnits(text, 6);
@@ -110,7 +112,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 </div>
               ) : <>
               <div data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className={`flex items-center gap-1 ${st.locked ? "text-warn" : "text-soft"}`}>{said}{more ? <> <Help label="when it can be taken out">{more}</Help></> : null}</div>
-              {lock && st.locked ? <Holders ctx={ctx} cfgAddress={cfgAddress} ended busy={busy} pressCount={pressCount} onClose={onCloseLeft} /> : null}
+              {lock && st.locked ? <Holders ctx={ctx} cfgAddress={cfgAddress} ended busy={busy} pressCount={pressCount} onClose={onCloseLeft} waits={waits} /> : null}
               {st.cut ? <p data-testid={`lpw-cut-${id}`} className="text-soft">The gain of this vault is in the balance.{cutText(st.cut)}</p> : null}
               {st.end !== undefined ? (
                 <div data-testid={`lpw-no-price-${id}`} className="flex flex-col items-start gap-2 text-warn">

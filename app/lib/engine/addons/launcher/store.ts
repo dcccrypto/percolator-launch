@@ -5,6 +5,7 @@ export const memoryLaunchStore = (): LaunchStore => {
   const m = new Map<string, string>();
   return { get: (k) => m.get(k) ?? null, set: (k, v) => void m.set(k, v), remove: (k) => void m.delete(k) };
 };
+/** a store of its own: where the browser keeps nothing, what one of them was told the others do not know. A page asks `launchStoreHere` */
 export const browserLaunchStore = (): LaunchStore => {
   const mem = memoryLaunchStore();
   const ls = (): Storage | null => { try { return typeof window !== "undefined" && typeof window.localStorage?.getItem === "function" ? window.localStorage : null; } catch { return null; } };
@@ -14,3 +15,7 @@ export const browserLaunchStore = (): LaunchStore => {
     remove: (k) => { mem.remove(k); try { ls()?.removeItem(k); } catch { /* ignore */ } },
   };
 };
+
+let here: LaunchStore | null = null;
+/** the one store of this page: the create page writes its launches there, and whoever asks whether one was begun here looks there, also in a browser that refuses storage */
+export const launchStoreHere = (): LaunchStore => (here ??= browserLaunchStore());

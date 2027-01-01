@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { bufferState, planBufferAdd, planBufferAsk, planLockedAsk, planLockedTake, readBuffers } from "@/lib/engine/addons/buffer";
 import { MAX_TX_BYTES, planWireSize } from "@/lib/engine/addons/views/enable";
 import { readMarketItems, visibleItems } from "@/lib/engine/addons/views/read";
-import { planStakeEnd } from "@/lib/engine/addons/seat/plans";
+import { planStakeEnd, stakeEndStillPriced } from "@/lib/engine/addons/seat/plans";
 import { endSlots } from "@/lib/engine/addons/seat/way-out";
 import { invalidateReads } from "@/lib/engine/poll";
 
@@ -161,14 +161,15 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
   }, 60_000);
   it("the shorter wait takes two answers: where the list of the controller's accounts is not answered, the market is still listed as never opened and waits the day", async () => {
     const s = await creatorOf(); s.stopBefore(PRICE); await s.press(); const market = new PublicKey((await s.left())[0]!.launch.market), c = mute(s, market, true), row = async () => (await s.stakes(market, c)).find((b) => b.lock)!, end = () => planStakeEnd(c, { market, wallet: s.me });
-    s.w.warp((s.w.market(market).maxStaleness as bigint) + 10n); invalidateReads(); expect((await row()).unopened).toEqual({}); expect((await row()).lock!.ends).toBeUndefined(); await expect(end()).rejects.toThrow(/can still get a price/);
+    s.w.warp((s.w.market(market).maxStaleness as bigint) + 10n); invalidateReads(); expect((await row()).unopened).toEqual({ unchecked: true }); expect((await row()).lock!.ends).toBeUndefined(); await expect(end()).rejects.toThrow(/could not be checked just now, so it was not ended and nothing was sent/); expect(await stakeEndStillPriced(c, { market, wallet: s.me })).toBe("unread"); expect(await stakeEndStillPriced(s.c, { market, wallet: s.me })).toBe(false);
     s.w.warp(endSlots()); invalidateReads(); expect((await row()).lock!.ends).toBe("end"); await expect(end()).resolves.toBeTruthy();
   }, 60_000);
   it("a read that only lists, through a node that has the record and not yet its market, keeps the note: the launch is listed again by the next read", async () => {
     const s = await creatorOf(); s.stopBefore(PRICE); await s.press(); const u = (await s.left())[0]!, market = new PublicKey(u.launch.market), conn = s.c.conn;
     const behind: Any = { ...s.c, conn: Object.assign(Object.create(conn), { getMultipleAccountsInfo: async (ks: PublicKey[], o?: unknown) => (await conn.getMultipleAccountsInfo(ks, o)).map((a: Any, i: number) => (ks[i]!.equals(market) ? null : a)) }) };
     const list = async (ctx: Any) => { invalidateReads(); return (await unfinishedHere({ ctx, store: s.store, creator: s.me }, true)).map((x) => x.launch.market); };
-    expect(await list(behind)).toEqual([]); expect(await list(s.c)).toEqual([u.launch.market]); expect((await s.press({ resume: u.launch.record })).said).toBe("ready");
+    for (let i = 0; i < 3; i++) { invalidateReads(); expect(await unfinishedHere({ ctx: behind, store: s.store, creator: s.me })).toEqual([]); } // the launch page's own read, and its press
+    expect((await s.press({ resume: u.launch.record, ctx: behind })).said).not.toBe("ready"); expect(await list(behind)).toEqual([]); expect(await list(s.c)).toEqual([u.launch.market]); expect((await s.press({ resume: u.launch.record })).said).toBe("ready");
   }, 60_000);
   it("the launch page keeps the note of an ended market while the creator's stake is still in it, and drops it once the stake is out", async () => {
     const s = await creatorOf(); s.stopBefore(PRICE); await s.press(); const u = (await s.left())[0]!, market = new PublicKey(u.launch.market), notes = () => pendingLaunches(s.store, s.c.dep.launcher.cfg, s.me).map((p) => p.market);

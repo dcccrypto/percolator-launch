@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** A holder's way to a market's insurance fund, what the stake box says to them, and the SOL a wallet must hold before a stake or a first order. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { MODULE_INS_RECEIPT_SIZE, PORTFOLIO_SIZE } from "@percolator/lean";
@@ -97,6 +97,30 @@ describe("/stake", () => {
       for (const [off] of OFF) {
         h.stakes = [{ address: key(), receipt: { shares: 100n * U }, pool: { address: key(), market: fresh, marketId: 1n, withdrawDelaySlots: 150n, cooldownSlots: 0n, slot: 1_000n, cash: 100n * U, money: 100n * U, pool: { totalShares: 100n * U, dex: me }, closed: null }, worth: 100n * U, cooldownUntil: 0n, request: null }];
         offList(off); wrap(<LeanStake />); await waitFor(() => expect(text("stake-no-fund")).toContain("under Your stakes")); const mine = screen.getByTestId("buffer-stakes"); expect(mine.textContent).toContain("$100.00"); const out = [...mine.querySelectorAll("button")].find((b) => b.textContent === "Withdraw"); expect(out?.disabled).toBe(false); cleanup();
+      }
+    });
+    /** the answers about the list's funds lack this one, and its own look finds it */
+    const lacks = (unread: number) => { h.at = async (keys) => (keys.length === 1 && keys[0] === at ? { funds: [fund(fresh)], unread: 0 } : { funds: h.funds, unread }); link(); };
+    it.each([["another's", maker], ["the reader's own", me]] as const)("a market that is on the list, %s, while the read of the funds lacks it: it is being read, nothing is said against it, and it opens by itself", async (_, creator) => {
+      let short = true; h.items = [item(one), item(two), item(fresh, { creator, launchedBy: creator })]; h.at = async (keys) => (keys.length === 1 ? { funds: [fund(fresh)], unread: 0 } : { funds: short ? h.funds : [...h.funds, fund(fresh)], unread: 0 }); link(); wrap(<LeanStake />);
+      await waitFor(() => expect(text("stake-no-fund")).toBe("The fund in this link is being read. It opens here by itself.")); expect(screen.queryByTestId("stake-its-page")).toBeNull(); expect(h.asked.filter((k) => k.length === 3).length).toBe(2); // the list's funds were asked for again at once
+      short = false; cleanup(); wrap(<LeanStake />); await waitFor(() => expect(text("fund-box")).toContain("insurance fund")); expect(screen.queryByTestId("stake-no-fund")).toBeNull();
+    });
+    it("why a market is off the list is said only after everything that was asked was answered", async () => {
+      h.items = visibleItems([item(one), item(two), item(fresh, { trading: tradingStateOf({ cfg: { lpAuth: maker }, lpEquity: 0n } as never) })], null); lacks(1); wrap(<LeanStake />);
+      await waitFor(() => expect(text("stake-no-fund")).toBe("The fund in this link is being read. It opens here by itself.")); cleanup(); lacks(0); wrap(<LeanStake />); await waitFor(() => expect(text("stake-no-fund")).toContain("This market is not open."));
+    });
+    it("a market that stays off the list is asked about three times at the usual pace, then ten times slower", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        offList({ unlisted: true }); wrap(<LeanStake />); const looks = () => h.asked.filter((k) => k.length === 1).length, on = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+        await on(100); expect(looks()).toBe(1); await on(60_100); expect(looks()).toBe(2); await on(60_100); expect(looks()).toBe(3); await on(540_000); expect(looks()).toBe(3); await on(61_000); expect(looks()).toBe(4);
+      } finally { vi.useRealTimers(); }
+    });
+    it("a stake in somebody else's market off the list: the sentence for its creator is not read to this wallet; to the creator it is", async () => {
+      for (const creator of [maker, me]) {
+        h.stakes = [{ address: key(), receipt: { shares: 100n * U }, pool: { address: key(), market: fresh, marketId: 1n, withdrawDelaySlots: 150n, cooldownSlots: 0n, slot: 1_000n, cash: 100n * U, money: 100n * U, pool: { totalShares: 100n * U, dex: me }, closed: null }, worth: 100n * U, cooldownUntil: 0n, request: null }];
+        offList({ unlisted: true, creator, lpAuth: creator }); wrap(<LeanStake />); fireEvent.click(await screen.findByTestId("buffer-deposit")); await waitFor(() => expect(text("buffer-in-box")).toContain(creator === me ? "If you started this market" : "You can ask to withdraw at any time")); if (creator !== me) expect(text("buffer-in-box")).not.toContain("If you started this market"); cleanup();
       }
     });
     it("until that answer is in the page says that it looks; only the answer says that there is none", async () => {
