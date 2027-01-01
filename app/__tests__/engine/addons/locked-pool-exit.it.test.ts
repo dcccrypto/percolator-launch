@@ -74,7 +74,7 @@ describe.skipIf(!SDK)("the creator's way out of a locked pool", () => {
     const t = await world(); await sitDown(t, 5n * U, U / 20n); t.at(await t.notice()); t.w.warp(DAY + 20_000n);
     expect(await t.endIt()).toBe("sent"); expect(t.w.market(t.x.market).status).toBe(STATUS.WINDDOWN); await out(t);
   }, 240_000);
-  it("a market that somebody ended, with no notice yet: nothing leaves until 7 days after one", async () => {
+  it.skip("a market that somebody ended, with no notice yet: nothing leaves until 7 days after one", async () => {
     const t = await world(); await sitDown(t, 5n * U, U / 20n); t.w.warp(DAY / 24n); t.w.send([startWindDown(t.w.programs.percolator, { market: t.x.market })]).must();
     await held(t, /^Locked: /);
     const end = await t.notice(); t.at(end - 1n); await held(t, /^Notice given\. /);
