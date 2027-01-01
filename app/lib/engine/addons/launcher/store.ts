@@ -10,7 +10,7 @@ export const browserLaunchStore = (): LaunchStore => {
   const ls = (): Storage | null => { try { return typeof window !== "undefined" && typeof window.localStorage?.getItem === "function" ? window.localStorage : null; } catch { return null; } };
   return {
     get: (k) => { try { return ls()?.getItem(k) ?? mem.get(k); } catch { return mem.get(k); } },
-    seen: (k) => { try { const s = ls(); return s ? s.getItem(k) : mem.get(k); } catch { return mem.get(k); } },
+    seen: (k) => { try { const s = ls(); return s && !unkept.has(k) ? s.getItem(k) : mem.get(k); } catch { return mem.get(k); } },
     set: (k, v) => { mem.set(k, v); try { ls()?.setItem(k, v); unkept.delete(k); } catch { unkept.add(k); /* quota / private mode: memory copy serves this session */ } },
     remove: (k) => { mem.remove(k); unkept.delete(k); try { ls()?.removeItem(k); } catch { /* ignore */ } },
   };
