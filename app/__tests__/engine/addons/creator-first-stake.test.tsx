@@ -1,0 +1,111 @@
+// @vitest-environment happy-dom
+/** A holder's way to a market's insurance fund, what the stake box says to them, and the SOL a wallet must hold before a stake or a first order. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { SWRConfig } from "swr";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { MODULE_INS_RECEIPT_SIZE, PORTFOLIO_SIZE } from "@percolator/lean";
+import { tradingStateOf } from "@/lib/engine/addons/views/enable";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { fixtureLimits } from "./limits-fixture";
+
+const h = vi.hoisted(() => ({ items: [] as unknown[], funds: [] as unknown[], stakes: [] as unknown[], unread: 0 }));
+const U = 1_000_000n, key = () => Keypair.generate().publicKey, me = key(), maker = key(), one = key(), two = key();
+/** the chain as the starting-stake rule reads it: this wallet has made no settings here, and the market runs */
+const RISK = key();
+const conn = { getSlot: async () => 1_000, getMultipleAccountsInfo: async () => [null, { owner: me, data: Buffer.alloc(1) }, null], getAccountInfo: async () => null };
+const ctx = { conn, dep: { risk: { program: RISK } }, lean: { deployment: { programs: { percolator: me, insuranceModule: me }, dex: me }, client: { vaultAccounts: async () => ({ mint: me }) } } } as never;
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => ({ status: 0, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, activeLegs: 0n, lastOracleSlot: 1_000n }) }));
+vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => null }));
+vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {}, replace: () => {} }), usePathname: () => "/stake" }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/lib/engine/addons/buffer", async (orig) => ({ ...(await orig<object>()), readBuffer: async () => ({ money: 200n * U, closed: false, withdrawDelaySlots: 150n, cooldownSlots: 0n }) }));
+vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
+vi.mock("@/lib/engine/addons/views/stake", async (orig) => ({ ...(await orig<object>()), readFunds: async () => ({ funds: h.funds, unread: h.unread }) }));
+vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<object>()), readEnableChain: async () => { throw new Error("not read"); } }));
+vi.mock("@/components/lean/app/pages/portfolio/names", () => ({ useNamed: () => (k: string) => ({ name: k === one.toBase58() ? "GIGA" : "NEET", mint: null, listed: true, per: 1n }) }));
+vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => null }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({
+  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx, error: null } }),
+  useLeanMarkets: () => ({ items: h.items, lpResults: [], pressCount: 0, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
+  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, tokenBalance: 500n * U, refresh: async () => {} }),
+  useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
+}));
+import LeanStake from "@/components/lean/app/pages/LeanStake";
+import { BufferBlock } from "@/components/lean/addons/BufferPanel";
+import { LaunchDone } from "@/components/lean/addons/LaunchDone";
+import { SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { SOL_FLOOR_LAMPORTS } from "@/lib/sol-floor";
+import { RENT_PER_BYTE } from "@/lib/rent";
+import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+
+const item = (address: PublicKey, o: object = {}) => ({ address, label: "M", markPrice: 100n * U, funding: { kind: "none" }, relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits, coreState: { buffer: 200n * U, maxOi: 10n ** 18n, oiLong: 0n, oiShort: 0n }, status: 0,
+  riskCfg: maker, position: null, nowSlot: 300n, creator: maker, launchedBy: maker, record: key(), trading: tradingStateOf({ cfg: { lpAuth: maker }, lpEquity: 1_000n * U }), margins: { imBps: 5_000n, mmBps: 2_500n, tradeFeeBps: 10n }, ...o }) as unknown as MarketItem;
+const fund = (market: PublicKey, money = 200n * U) => ({ market, money, shareBps: 1_600n, payer: null, withdrawDelaySlots: 150n, cooldownSlots: 0n, shut: null });
+const wrap = (el: React.ReactElement) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{el}</SWRConfig>);
+const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, rows = () => screen.queryAllByTestId("fund-row").map((r) => r.getAttribute("data-market"));
+/** the number a page names: rent, the floor of lib/tx.ts and room for the fee, said upwards in thousandths */
+const needs = (bytes: number) => (Math.ceil(((bytes + 128) * RENT_PER_BYTE + SOL_FLOOR_LAMPORTS + 100_000) / 1e6) / 1e3).toFixed(3);
+
+beforeEach(() => { h.items = [item(one), item(two)]; h.funds = [fund(one), fund(two, 1_000n)]; h.stakes = []; h.unread = 0; window.history.replaceState(null, "", "/stake"); vi.stubGlobal("fetch", vi.fn(async () => new Response("{}"))); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("/stake", () => {
+  it("has a search by name or address, which also finds a fund that holds under a cent", async () => {
+    wrap(<LeanStake />); await waitFor(() => expect(rows()).toEqual([one.toBase58()]));
+    const box = screen.getByTestId("fund-search");
+    fireEvent.change(box, { target: { value: "neet" } }); expect(rows()).toEqual([two.toBase58()]);
+    fireEvent.change(box, { target: { value: one.toBase58().slice(0, 12) } }); expect(rows()).toEqual([one.toBase58()]);
+    fireEvent.change(box, { target: { value: "zzz" } }); expect(rows()).toEqual([]); expect(text("fund-none-found")).toBe("No fund matches “zzz”.");
+    fireEvent.change(box, { target: { value: "" } }); expect(rows()).toEqual([one.toBase58()]);
+  });
+  it("opens the fund that its address names, and closing takes it out of the address", async () => {
+    window.history.replaceState(null, "", `/stake?market=${two.toBase58()}`); wrap(<LeanStake />);
+    await waitFor(() => expect(text("fund-box")).toContain("NEET insurance fund"));
+    fireEvent.keyDown(screen.getByTestId("fund-box"), { key: "Escape" }); await waitFor(() => expect(screen.queryByTestId("fund-box")).toBeNull()); expect(window.location.search).toBe("");
+  });
+  it("an address with no fund says so; one that could not be read says that", async () => {
+    window.history.replaceState(null, "", `/stake?market=${key().toBase58()}`); wrap(<LeanStake />);
+    await waitFor(() => expect(text("stake-no-fund")).toBe("No insurance fund is found at the address in this link.")); expect(screen.queryByTestId("fund-box")).toBeNull(); cleanup();
+    h.unread = 1; wrap(<LeanStake />); await waitFor(() => expect(text("stake-no-fund")).toBe("The fund in this link could not be read. Trying again."));
+  });
+  it("the box says what a holder gets: the share of the fee on what traders open", async () => {
+    window.history.replaceState(null, "", `/stake?market=${one.toBase58()}`); wrap(<LeanStake />);
+    await waitFor(() => expect(text("fund-gets")).toBe("16% of trading fees: about $0.16 for each $1,000 traders open, shared by all stakers."));
+  });
+});
+
+describe("the stake box", () => {
+  const box = (others?: boolean) => wrap(<BufferBlock ctx={ctx} wallet={me} market={one} balance={500n * U} others={others} />);
+  it("a holder of somebody else's market is not read the creator's sentence", async () => {
+    box(true); await waitFor(() => expect(screen.getByTestId("buffer-add-submit")).toBeTruthy());
+    expect(document.body.textContent).toContain("You can ask to withdraw at any time"); expect(document.body.textContent).not.toContain("If you started this market");
+  });
+  it("where the creator is not known, or is this wallet, it stays", async () => {
+    box(); await waitFor(() => expect(screen.getByTestId("buffer-add-submit")).toBeTruthy());
+    await waitFor(() => expect(document.body.textContent).toContain("If you started this market"));
+  });
+  it("names the SOL before the first stake, above the button: what the wallet must hold, then what comes back", async () => {
+    box(true); const rent = (Math.ceil(((MODULE_INS_RECEIPT_SIZE + 128) * RENT_PER_BYTE) / 1e6) / 1e3).toFixed(3);
+    await waitFor(() => expect(text("buffer-sol")).toBe(`Your wallet needs ${needs(MODULE_INS_RECEIPT_SIZE)} SOL to stake. About ${rent} SOL of it holds your receipt and comes back when you withdraw all of your stake.`));
+    expect(screen.getByTestId("buffer-sol").compareDocumentPosition(screen.getByTestId("buffer-add-submit")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("the ways in", () => {
+  it("the open market's page after a launch links to its fund", () => {
+    wrap(<LaunchDone ctx={ctx} market={one.toBase58()} creator={null} split={null} onAgain={() => {}} launched={{ mint: me.toBase58(), symbol: "GIGA", token: null, exact: true, oiCapUsd: null, choices: { spreadBps: 100n, lpAmount: 1_000n * U, bufAmount: 200n * U } }} />);
+    const link = screen.getByTestId("done-stake"); expect(link.textContent).toBe("Holders can stake"); expect(link.getAttribute("href")).toBe(`/stake?market=${one.toBase58()}`);
+    expect(link.parentElement!.textContent).toBe("Holders can stake in its insurance fund. They can lose their stake.");
+  });
+  const desk = (o: object = {}) => ({ view: null, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [100n * U], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: false, knows: true, myKey: null, busy: null, status: null, trade: async () => true, close: async () => true, ...o }) as unknown as SeatDesk;
+  const ticket = (it0: MarketItem) => wrap(<SeatTicket it={{ ...it0, limits: { spreadBps: 100n, roomBuy: 100n * U, roomSell: 100n * U, maxLevX100: 500n } } as never} d={desk()} buys setBuys={() => {}} />);
+  it("the market page has 'Stake' beside 'Insurance fund'; an ended market has none", () => {
+    ticket(item(one)); const link = screen.getByTestId("pool-stake"); expect(link.textContent).toBe("Stake"); expect(link.getAttribute("href")).toBe(`/stake?market=${one.toBase58()}`); cleanup();
+    ticket(item(one, { status: 2 })); expect(screen.queryByTestId("pool-stake")).toBeNull();
+  });
+  it("names the SOL before a first order: what the wallet must hold, then what comes back", () => {
+    ticket(item(one)); fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
+    expect(text("seat-rent")).toBe(`Your wallet needs ${needs(PORTFOLIO_SIZE)} SOL. About 0.009 SOL of it is used, most of it comes back`);
+  });
+});
