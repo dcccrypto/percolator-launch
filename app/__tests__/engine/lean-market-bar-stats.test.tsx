@@ -104,7 +104,9 @@ describe("market figures", () => {
     render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);
     expect(labels()).toEqual(["24h", "Mark", "Funding 1h", "Open interest", "Vault", "Index", "Volume here", "24h high / low"]);
     cleanup(); render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X" } as never)} list={[]} nameOf={() => "X"} />);
-    expect(labels()).toEqual(["24h", "Mark", "Funding 1h", "Open interest", "Vault", "Volume, all DEXs", "Volume here", "24h high / low"]);
+    expect(labels()).toEqual(["24h", "Mark", "Funding 1h", "Open interest", "Vault", "DEX volume", "Volume here", "24h high / low"]);
+    // measured on the live page over 45 layouts: 16 px between the figures and the short label let Vault show in 35 (was 32) and the DEX volume in 28 (was 21)
+    expect(screen.getByRole("group", { name: "Market figures" }).className).toContain("gap-x-4"); expect(screen.getByTestId("lean-market-header").className).toContain(" gap-4 ");
     const cls = (id: string) => (screen.getByTestId(id).closest("[title]") as HTMLElement).className;
     expect(cls("lean-token-volume")).toBe("max-xl:hidden"); for (const id of ["lean-day-range", "lean-pool", "lean-chain-mark", "lean-funding", "lean-oi"]) expect(cls(id)).not.toMatch(/hidden/);
   });
