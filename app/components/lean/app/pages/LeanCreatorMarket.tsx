@@ -132,7 +132,8 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
-          {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
+          {/* an ended market's last price stands */}
+          {lpSigned !== null && !ended ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">

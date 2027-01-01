@@ -550,6 +550,13 @@ describe("the lock of the insurance stake", () => {
       // any other stop ends it
       expect(text("launch-finish-costs")).toContain("The program holds what you start with"); h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(lastSent()).not.toHaveProperty("plainOk");
     });
+    it("the yes was for that stake: with another amount the next Finish asks again", async () => {
+      for (const buf of ["200", "300"]) {
+        waits(); delete (h.unfinished[0] as { launch: { chose?: object } }).launch.chose; h.flow.mockReset(); await picked(); await tick(20); put("launch-buffer", "200"); asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20);
+        h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); put("launch-buffer", buf); await tick(10); expect(text("launch-finish-costs")!.includes("as you said")).toBe(buf === "200");
+        h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect("plainOk" in lastSent(), buf).toBe(buf === "200"); cleanup();
+      }
+    });
     it("without a yes, a stop for the price leaves the next Finish to ask", async () => {
       waits(); await open(); await tick(20); h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(lastSent()).not.toHaveProperty("plainOk");
     });
