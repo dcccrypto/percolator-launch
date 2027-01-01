@@ -15,7 +15,7 @@ const ENDPOINTS: { path: string; what: string }[] = [
   { path: "/lean/events?actor=&market=&kind=&limit=", what: "Raw on-chain events (deposits, withdrawals, liquidations and more), newest first." },
 ];
 
-interface Manifest { coreRev?: unknown; programs?: Record<string, { id?: unknown; sha256?: unknown }>; release?: { set?: unknown } }
+interface Manifest { programs?: Record<string, { id?: unknown; sha256?: unknown }>; release?: { set?: unknown } }
 type Program = { name: string; id: string; sha256?: unknown };
 
 /** old ids that stay in a manifest for reading old accounts: never listed */
@@ -30,19 +30,19 @@ function releasePrograms(m: Manifest): Program[] {
 
 const linkCls = "relative rounded-[2px] text-act underline-offset-4 before:absolute before:-inset-x-1 before:-inset-y-3 before:content-[''] hover:underline";
 
-const columns = (coreRev: unknown): Column<Program>[] => [
+const COLUMNS: Column<Program>[] = [
   { id: "name", label: "Program", phone: "lead", cell: (p) => {
     const about = PROGRAMS[programKey(p.name)];
     return (
       <span className="block whitespace-normal py-1.5">
         <span data-testid="lean-dev-program-title" className="block font-semibold text-ink">{about?.title ?? p.name}</span>
-        {about ? <span className="block text-label text-soft">{about.what}</span> : null}
+        {about ? <span data-testid="lean-dev-program-what" className="block text-label text-soft">{about.what}{about.changed && about.changed.sha256 === p.sha256 ? <> <a data-testid="lean-dev-changed" className={linkCls} href={about.changed.url} target="_blank" rel="noreferrer">{about.changed.words}</a></> : null}</span> : null}
       </span>
     );
   } },
   { id: "id", label: "Program id", align: "left", phone: "foot", width: "23rem", cell: (p) => <span className="fig whitespace-normal break-all text-label text-soft">{p.id}</span> },
   { id: "links", label: "", phone: "side", cell: (p) => {
-    const src = sourceUrl(p.name, { coreRev, sha256: p.sha256 });
+    const src = sourceUrl(p.name, p.sha256);
     return (
       <span className="inline-flex flex-col items-end gap-3 py-1.5 md:flex-row md:items-center">
         <AddressLine address={p.id} label="Id" bare />
@@ -76,7 +76,7 @@ export default function LeanDevelopers() {
     <Page testid="lean-developers-page" title="Build on Percolator" sub="Programs, source code, test token and public data of this deployment.">
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <Card title={`Programs${app.info?.cluster ? ` (${app.info.cluster})` : ""}`} testid="lean-dev-programs">
-          <DataTable label="Programs" rows={programs} columns={columns(man.data?.coreRev)} rowKey={(p) => p.name} rowTestid="lean-dev-program" rowProps={(p) => ({ "data-name": p.name })}
+          <DataTable label="Programs" rows={programs} columns={COLUMNS} rowKey={(p) => p.name} rowTestid="lean-dev-program" rowProps={(p) => ({ "data-name": p.name })}
             empty={<p className="px-3 pb-3 text-soft">No program ids in this deployment.</p>} />
         </Card>
         <Card title="Quote token" testid="lean-dev-mint" pad>
