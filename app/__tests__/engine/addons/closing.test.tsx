@@ -16,7 +16,7 @@ vi.mock("@/lib/engine/addons/held", async (o) => ({ ...(await o<object>()), read
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()),
   parseOwnedRiskCfg: () => ({ percolator: P, dex: DEX, market: MKT, lpAuth: me, lpPortfolio: LPP, marketId: 1n }),
   feedProofOf: async () => (s.proof ? { relayCfg: RELAY, feed: FEED, crank: [new TransactionInstruction({ programId: RELAY, keys: [], data: Buffer.from([1]) })] } : undefined) }));
-vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@percolator/lean")>(); return { ...m, simulateRefresh: (b: { broke?: true }) => (b.broke ? { ok: false, code: 107 } : { ok: true }), companions: { ...m.companions,
+vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@percolator/lean")>(); return { ...m, parseMarket: (b: Buffer) => ({ buffer: b.readBigUInt64LE(0), status: b[8] }), parsePortfolio: (b: Buffer) => ({ legs: [], capital: b.readBigUInt64LE(0) }), simulateRefresh: (b: { broke?: true }) => (b.broke ? { ok: false, code: 107 } : { ok: true }), companions: { ...m.companions,
   riskController: { ...m.companions.riskController, assertCfgBound: () => {}, parseRiskCfg: (b: Buffer) => ({ rcLong: b.readBigUInt64LE(0), rcShort: 0n }) },
   riskExit: { ...m.companions.riskExit, worthOf: vi.fn((_: unknown, l: { rawBasis: bigint }) => l.rawBasis) },
   poolOrders: { ...m.companions.poolOrders, seatFields: (_: unknown, i: { data: Uint8Array }) => ({ wallet: new PublicKey(i.data.slice(0, 32)), portfolio: new PublicKey(i.data.slice(32, 64)), rcfg: CFG }) } } }; });
@@ -37,7 +37,7 @@ import { CLOSES_YOURS, ClosingNotice, Holders } from "@/components/lean/addons/C
 const worth = companions.riskExit.worthOf;
 const cfgBytes = (open: bigint, end: bigint | null = NOW) => { const b = Buffer.alloc(472); b.writeBigUInt64LE(open, 0); b[6] = 0x81; b.writeBigUInt64LE(end ?? 0xffffffffffffffffn, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); return b; };
 const people = (n: number) => Array.from({ length: n }, (_, i) => ({ wallet: k(), seat: k(), address: k(), raw: BigInt(n - i) * U, side: undefined as "short" | undefined, broke: undefined as true | undefined }));
-const crowdOf = (l: ReturnType<typeof people>, whole = true) => ({ whole, market: { marketId: 1n, markPrice: 2n * U, rewardAccrued: s.fees }, books: [
+const crowdOf = (l: ReturnType<typeof people>, whole = true) => ({ whole, market: { marketId: 1n, markPrice: 2n * U, rewardAccrued: s.fees, buffer: 50n, status: 0 }, books: [
   { address: LPP, book: { owner: RC_PROG, legs: [{ market: MKT, marketId: 1n, rawBasis: 5n * U, sideName: "short" }] } },
   ...l.map((x) => ({ address: x.address, book: { owner: x.seat, broke: x.broke, legs: [{ market: MKT, marketId: 1n, rawBasis: x.raw, sideName: x.side ?? "long" }] } })) ] });
 const world = { end: NOW as bigint | null, now: NOW as bigint | null, list: people(0), sim: [] as (bigint | "refused" | "AccountNotFound")[] };
@@ -206,6 +206,10 @@ describe("the payout of the waiting fees in front", () => {
   it("where the buffer has to pay: in front, in the same transaction, with three closes, those who owe first wherever they stand in the list", async () => {
     owing(9, [5, 8], [40n, 40n]); pays(payIx()); const p = await plan(); expect([p.paying, p.more, p.closes, who(p), p.instructions.length, s.sims.length]).toEqual([true, true, 3, [0, 5, 8], 2, 2]); expect(p.instructions[0]!.programId.equals(LAUNCHER)).toBe(true);
     owing(3, [1], [40n, 40n]); pays(payIx()); expect((await plan()).more).toBeUndefined();
+  });
+  it("the books say nothing of a debt, but the buffer is smaller after the test run, or the market has ended: in front too; one that only ends with nothing left is no reason", async () => {
+    const after = (buffer: bigint, status: number, empty: number[]) => { const sim = conn.simulateTransaction, le = (v: bigint, end = 0) => { const b = Buffer.alloc(9); b.writeBigUInt64LE(v); b[8] = end; return { data: [b.toString("base64"), "base64"] }; }; conn.simulateTransaction = (async (tx: unknown) => { const r = await sim(tx); if (r.value.accounts) (r.value.accounts as unknown[]).push(le(buffer, status), ...world.list.map((_, i) => le(empty.includes(i) ? 0n : 7n))); return r; }) as typeof sim; return () => { conn.simulateTransaction = sim; }; };
+    for (const [buffer, status, inFront] of [[49n, 0, true], [50n, 1, true], [50n, 0, false]] as const) { owing(6, [], [40n, 40n]); pays(payIx()); const back = after(buffer, status, [4]); try { const p = await plan(); expect([buffer, status, !!p.paying, who(p)]).toEqual([buffer, status, inFront, inFront ? [0, 1, 4] : [0, 1, 2, 3, 4, 5]]); } finally { back(); } }
   });
   it("no fees wait, or nobody owes more than they have: no payout is even asked for, and seven go", async () => {
     owing(9, [5], [40n]); s.fees = 0n; s.crowd = crowdOf(world.list); pays(payIx()); expect([(await plan()).closes, s.pay]).toEqual([7, s.pay]); expect(s.pay).not.toHaveBeenCalled(); owing(9, [], [40n]); expect((await plan()).closes).toBe(7); expect(s.pay).not.toHaveBeenCalled();
