@@ -6,7 +6,7 @@ import { SWRConfig } from "swr";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { MODULE_INS_RECEIPT_SIZE, PORTFOLIO_SIZE } from "@percolator/lean";
 import { tradingStateOf } from "@/lib/engine/addons/views/enable";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { visibleItems, type MarketItem } from "@/lib/engine/addons/views/read";
 import { openMoney } from "@/lib/engine/addons/token-launch/explain";
 import { fixtureLimits } from "./limits-fixture";
 
@@ -78,11 +78,18 @@ describe("/stake", () => {
     const fresh = key(), at = fresh.toBase58(), link = () => window.history.replaceState(null, "", `/stake?market=${at}`);
     /** the list has one and two; the address in the link is read by itself */
     const alone = (f: () => Promise<{ funds: unknown[]; unread: number }>) => { h.at = async (keys) => (keys.length === 1 && keys[0] === at ? f() : { funds: h.funds, unread: 0 }); };
-    it("is read by its address and opens", async () => {
-      alone(async () => ({ funds: [fund(fresh)], unread: 0 })); link(); wrap(<LeanStake />);
-      await waitFor(() => expect(text("fund-box")).toContain("insurance fund")); await waitFor(() => expect(text("buffer-total")).toBe("$200.00"));
-      expect(screen.queryByTestId("stake-no-fund")).toBeNull(); expect(h.asked).toContainEqual([at]); expect(rows()).toEqual([one.toBase58()]);
+    it("is read by its address, and its box opens as soon as the list has its market", async () => {
+      alone(async () => ({ funds: [fund(fresh)], unread: 0 })); link(); const page = () => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanStake /></SWRConfig>, r = render(page());
+      await waitFor(() => expect(text("stake-no-fund")).toBe("The fund in this link is there. It opens here once its market is on this site's list.")); expect(h.asked).toContainEqual([at]); expect(rows()).toEqual([one.toBase58()]); expect(screen.queryByTestId("fund-box")).toBeNull();
+      h.items = [item(one), item(two), item(fresh)]; h.funds = [fund(one), fund(two, 1_000n), fund(fresh)]; r.rerender(page());
+      await waitFor(() => expect(text("fund-box")).toContain("insurance fund")); await waitFor(() => expect(text("buffer-total")).toBe("$200.00")); expect(screen.queryByTestId("stake-no-fund")).toBeNull();
       fireEvent.keyDown(screen.getByTestId("fund-box"), { key: "Escape" }); await waitFor(() => expect(screen.queryByTestId("fund-box")).toBeNull()); expect(window.location.search).toBe("");
+    });
+    it("a market that this site keeps off its list takes no stake here: the page says which it is and opens no box", async () => {
+      for (const [off, says] of [[{ unlisted: true }, "listed on this site"], [{ trading: tradingStateOf({ cfg: { lpAuth: maker }, lpEquity: 0n } as never) }, "open"]] as const) {
+        alone(async () => ({ funds: [fund(fresh)], unread: 0 })); h.items = visibleItems([item(one), item(two), item(fresh, off)], null); expect(h.items).toHaveLength(2); link(); wrap(<LeanStake />);
+        await waitFor(() => expect(text("stake-no-fund")).toBe(`The market in this link is not ${says}, so its fund takes no stake here. A stake that you have in it is under Your stakes.`)); expect(screen.queryByTestId("fund-box")).toBeNull(); cleanup();
+      }
     });
     it("until that answer is in the page says that it looks; only the answer says that there is none", async () => {
       let answer!: (x: { funds: unknown[]; unread: number }) => void; alone(() => new Promise((ok) => { answer = ok; })); link(); wrap(<LeanStake />);
@@ -94,9 +101,9 @@ describe("/stake", () => {
         alone(f); link(); wrap(<LeanStake />); await waitFor(() => expect(text("stake-no-fund")).toBe("The fund in this link could not be read. Trying again.")); expect(screen.queryByTestId("fund-box")).toBeNull(); cleanup();
       }
     });
-    it("a fund of a market that no launch record of ours names is not opened", async () => {
+    it("a fund of a market that no launch record of ours names opens no box either", async () => {
       alone(async () => ({ funds: [{ ...fund(fresh), shareBps: null }], unread: 0 })); link(); wrap(<LeanStake />);
-      await waitFor(() => expect(text("stake-no-fund")).toBe("The market in this link is not on this site's list yet. Looking again.")); expect(screen.queryByTestId("fund-box")).toBeNull();
+      await waitFor(() => expect(text("stake-no-fund")).toContain("once its market is on this site's list")); expect(screen.queryByTestId("fund-box")).toBeNull();
     });
     it("an address that is no address asks nothing and finds nothing", async () => {
       window.history.replaceState(null, "", "/stake?market=abc"); wrap(<LeanStake />); await waitFor(() => expect(text("stake-no-fund")).toBe("No insurance fund is found at the address in this link.")); expect(h.asked.every((k) => k.length === 2)).toBe(true);

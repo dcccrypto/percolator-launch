@@ -20,7 +20,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { choiceProblems, DEFAULT_BUFFER, MIN_LAUNCH_LIQUIDITY, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenLaunchStage, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choiceProblems, DEFAULT_BUFFER, MIN_LAUNCH_LIQUIDITY, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, sumsOf, type TokenChoices, type TokenLaunchStage, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { LOCK_UNSEEN, FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD, inLock, unpricedEnd } from "@/lib/engine/addons/token-launch/flow";
 import { namedPools } from "@/lib/feeds/by-name";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
@@ -36,7 +36,7 @@ import { Refusal, UNCHECKED } from "./Refusal";
 const usdc = (a: bigint) => Number(formatUnits(a, 6, 2)).toLocaleString("en-US");
 const amount = (a: bigint) => formatUnits(a, 6, 6);
 /** in place of a question whose numbers are not on the page any more */
-const takenBack = (ask: { symbol: string; made: boolean; unpriced: boolean }): string => `The numbers on this page are no longer those of your ${ask.symbol} launch, so its question was taken back and nothing was sent. ${ask.made ? `Press Finish launch and it is asked again.${ask.unpriced ? ` ${unpricedEnd()}` : ""}` : "Press Launch again."}`;
+const takenBack = (ask: { symbol: string; made: boolean; unpriced: boolean }): string => `The numbers on this page are no longer those of your ${ask.symbol} launch, so its question was taken back and no USDC was sent. ${ask.made ? `Press Finish launch and it is asked again.${ask.unpriced ? ` ${unpricedEnd()}` : ""}` : "Press Launch again."}`;
 
 type StepKey = Exclude<TokenStage, "check" | "ready">;
 const ORDER: StepKey[] = ["feed", "market", "price", "open"];
@@ -166,7 +166,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const powers = [flags.includes("mintable") ? "can mint more of it" : "", flags.includes("freezable") ? "can freeze it" : ""].filter(Boolean);
   /** a tick is asked only where the name copies a known token; an unverified one is said to be so, with its whole address (F35) */
   const mustTick = flags.includes("copycat"), asked = mustTick && T.offer?.phase === "ready";
-  const moved = held && !!was && ((mustTick && !ticked) || was.lpAmount !== choices.lpAmount || was.bufAmount !== choices.bufAmount || was.spreadBps !== choices.spreadBps || was.maxLevX100 !== choices.maxLevX100);
+  /** the spread is not known while the token is being asked about: what stands on the dial until then is nobody's choice */
+  const spreadAsked = spread === null && !terms;
+  const moved = held && !!was && ((mustTick && !ticked) || was.lpAmount !== choices.lpAmount || was.bufAmount !== choices.bufAmount || (!spreadAsked && was.spreadBps !== choices.spreadBps) || was.maxLevX100 !== choices.maxLevX100);
   useEffect(() => { if (moved && T.ask) T.takeBack(takenBack(T.ask)); }, [moved]); // eslint-disable-line react-hooks/exhaustive-deps
   /** a press: what goes out is kept for the page that follows it */
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
@@ -185,8 +187,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const toFinish = (u: { chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => u.chose ? { ...u.chose, lpAmount: atMost(u.chose.lpAmount, u.buffered ? 0n : u.chose.bufAmount) } : { ...choices, lpAmount: atMost(choices.lpAmount, u.buffered ? 0n : choices.bufAmount), spreadBps: BigInt(WILD_SPREAD_BPS), maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
   /** the same, while a question about that launch stands: what its yes sends */
   const finishes = (u: { record: string; chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => (T.ask?.record === u.record ? T.ask.choices : toFinish(u));
-  /** a yes to go without the lock, where that cannot take the stake, stands for that launch and that stake (useTokenLaunch) */
-  const agreed = (u: { record: string; chose?: TokenChoices | null; buffered?: boolean }): boolean => !u.buffered && T.agreed.get(u.record) === finishes(u).bufAmount;
+  /** a yes to go without the lock, where that cannot take the stake, stands for that launch with that vault and that stake (useTokenLaunch) */
+  const agreed = (u: { record: string; chose?: TokenChoices | null; buffered?: boolean }): boolean => !u.buffered && T.agreed.get(u.record) === sumsOf(finishes(u));
   /** its SOL, counted as the press counts it (flow.ts): what the steps still to come use, and the floor of lib/tx.ts where a step that makes an account goes out by itself */
   const finishSol = (u: { record: string; stage?: TokenLaunchStage; chose?: TokenChoices | null; buffered?: boolean }): { uses: number; holds: number } => {
     const from = u.stage === "market" || u.stage === "priced" ? u.stage : "made", uses = launchSol(perByte, from, lock).needs;
@@ -258,7 +260,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!T.busy && half.map((u) => { const c = finishes(u), less = u.chose && c.lpAmount < u.chose.lpAmount, { uses, holds: has } = finishSol(u); return (
         <Notice key={u.record} tone="warn" testid={`launch-unfinished-${u.record}`} className="flex-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(c.lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(c.bufAmount)} USDC insurance`}, spread ${Number(c.spreadBps) / 100}%, ${leverageWords(c.maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : less ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet ${T.ask?.record === u.record ? "had" : "has"} less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(uses)} setup, not returned, and more if its price feed has stopped.${has > uses ? ` Your wallet needs ${sol(has)}; what is not used stays in it.` : ""} Traders can win all of your vault. ${rules.lock ? LOCK_PLAIN : `One open position, however small, keeps it locked in. ${START_STAYS}`}${agreed(u) ? " The lock is tried again. Where it cannot take your insurance stake, that goes in without it, as you said." : lock && !u.buffered && u.lockable !== false ? ` ${rules.lock ? "The program holds what you start with in the insurance fund too. Until then it pays traders' losses, so it can get smaller." : HELD_RULE}` : ""}`}{rules.lock ? <> <Help label="the lock">{LOCK_RULE}</Help></> : null}</span></p>
+            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(c.lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(c.bufAmount)} USDC insurance`}, spread ${Number(c.spreadBps) / 100}%, ${leverageWords(c.maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : less ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet ${T.ask?.record === u.record ? "had" : "has"} less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(uses)} setup, not returned, and more if its price feed has stopped.${has > uses ? ` Your wallet needs ${sol(has)}; what is not used stays in it.` : ""} Traders can win all of your vault. ${rules.lock ? LOCK_PLAIN : `One open position, however small, keeps it locked in. ${START_STAYS}`}${!lock || u.buffered || u.lockable === false ? "" : agreed(u) ? " The lock is tried again. Where it cannot take your insurance stake, that goes in without it, as you said." : ` ${rules.lock ? "The program holds what you start with in the insurance fund too. Until then it pays traders' losses, so it can get smaller." : HELD_RULE}`}`}{rules.lock ? <> <Help label="the lock">{LOCK_RULE}</Help></> : null}</span></p>
             <div className="flex gap-2">
               <Button data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(c, { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
               {u.unsure && <Button kind="quiet" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}

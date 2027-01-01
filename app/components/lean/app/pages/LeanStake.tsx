@@ -94,13 +94,13 @@ export default function LeanStake() {
     { id: "wait", label: "Withdraw takes", from: "lg", title: "The least time that money staked now stays: it counts from when you ask, and from your last stake", sort: (r) => waitOf(r.v), cell: (r) => <span data-testid="fund-wait">{slotsToText(waitOf(r.v))}</span> },
     { id: "go", label: "", phone: "end", cell: (r) => <Button size="s" kind={r.v.shut || r.ended ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut || r.ended ? "Open" : "Stake"}</Button> },
   ];
-  // the list can be short of the fund in the link: a market made a moment ago, or a read that was refused. Its address is then read by itself, and nothing is said of it before that answer
+  // the list can be short of the fund in the link: a market made a moment ago, or a read that was refused. Its address is then read by itself, and nothing is said of it before that answer.
+  // The box opens only once the list has the market: the list is what judges it (read.ts visibleItems), and a launch record alone says nothing of whose price it is
   const missing = !!linked && !!rows && !rows.some((r) => r.id === linked), at = missing ? keyOf(linked) : null;
-  const direct = useSWR(ctx && at ? ["insurance-funds", "linked", linked] : null, () => readFunds(ctx!, [at!]), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false }), alone = direct.data?.funds.find((f) => f.market.toBase58() === linked);
-  // only one that a launch record of ours names is opened from a link alone
-  const row = rows?.find((r) => r.id === open), known = missing ? m.at(linked) : undefined, v = row?.v ?? (missing && open === linked && alone && alone.shareBps !== null ? alone : undefined);
-  const chosen = v && { v, id: v.market.toBase58(), name: row?.name ?? named(v.market.toBase58()).name, ended: row?.ended ?? (v.shut === "ending" || (!!known && isOver(known))), feeBps: (row?.it ?? known)?.margins?.tradeFeeBps };
-  const noFund = !missing ? null : !at ? NO_FUND : direct.data?.unread || (direct.error && !direct.data) ? "The fund in this link could not be read. Trying again." : !direct.data ? "Looking for the fund in this link…" : !alone ? NO_FUND : alone.shareBps === null ? "The market in this link is not on this site's list yet. Looking again." : null;
+  const direct = useSWR(ctx && at ? ["insurance-funds", "linked", linked] : null, () => readFunds(ctx!, [at!]), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false }), alone = direct.data?.funds.some((f) => f.market.toBase58() === linked);
+  const row = rows?.find((r) => r.id === open), chosen = row && { v: row.v, id: row.id, name: row.name, ended: row.ended, feeBps: row.it.margins?.tradeFeeBps }, aside = missing ? m.at(linked) : undefined;
+  const noFund = !missing ? null : !at ? NO_FUND : direct.data?.unread || (direct.error && !direct.data) ? "The fund in this link could not be read. Trying again." : !direct.data ? "Looking for the fund in this link…" : !alone ? NO_FUND
+    : aside ? `The market in this link is not ${aside.unlisted ? "listed on this site" : "open"}, so its fund takes no stake here. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
   const close = () => { setOpen(null); if (linked) { setLinked(null); const u = new URL(window.location.href); u.searchParams.delete("market"); window.history.replaceState(null, "", u.pathname + u.search); } };
   const [q, setQ] = useState(""), sought = q.trim().toLowerCase();
   const found = sought ? rows?.filter((r) => [r.name, r.id, r.mint ?? ""].some((x) => x.toLowerCase().includes(sought))) : undefined;
