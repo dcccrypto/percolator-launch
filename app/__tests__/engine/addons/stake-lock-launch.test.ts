@@ -167,13 +167,13 @@ describe("a launch and the lock", () => {
   });
   it("the question over a market without its price says that the market ends; one with no market yet does not", async () => {
     onTestFinished(() => __slotSecondsForTest()); __slotSecondsForTest(0.24);
-    const ENDS = "A market without a price can be closed after about", long = new Error("Transaction too large: 1250 > 1232"), one = once("market lock", long), two = once("stake lock", long);
+    const ENDS = "A market without a price can be closed about 36 min after it is made", long = new Error("Transaction too large: 1250 > 1232"), one = once("market lock", long), two = once("stake lock", long);
     expect((await browser().press({ fails: (l) => { one(l); two(l); } })).said).toContain(ENDS);
     Object.assign(h, { chain: { stage: "none" }, sent: [] }); expect((await browser().press({ fails: once("market lock", refused(1400)) })).said).not.toContain(ENDS);
     Object.assign(h, { chain: { stage: "none" }, sent: [], gate: false }); expect((await browser().press()).said).not.toContain(ENDS);
   });
   it("the end of a market without a price is said in the time the chain has now", async () => {
-    onTestFinished(() => __slotSecondsForTest()); __slotSecondsForTest(0.2); expect(askNoLock(true, true)).toContain("can be closed after about 30 min"); expect(stakeShort()).toContain("can be closed after about 30 min");
+    onTestFinished(() => __slotSecondsForTest()); __slotSecondsForTest(0.2); expect(askNoLock(true, true)).toContain("can be closed about 30 min after it is made"); expect(stakeShort()).toContain("can be closed about 30 min after it is made");
   });
   it("the question carries what the chain or the wallet said, for the log of the press", async () => {
     const no = refused(1400), asked = await browser().press({ fails: once("market lock", no) }); expect(asked.ask?.cause).toBe(no);

@@ -55,8 +55,8 @@ export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 /** this token cannot have a market (any more): the reasons are sentences for the user */
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
 /** what a creator reads of a market that is made and has no price, where they are offered to go on later */
-export const unpricedEnd = (): string => (slotSecondsKnown() ? `A market without a price can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}, and then it cannot be finished.`
-  : "A market without a price can be closed by anybody after a time, and then it cannot be finished: finish it soon."); // asked each time: the chain's slot time is measured
+export const unpricedEnd = (): string => (slotSecondsKnown() ? `A market without a price can be closed about ${slotsToText(TOKEN_TERMS.maxStaleness)} after it is made, and then it cannot be finished.`
+  : "A market without a price can be closed by anybody after a time, and then it cannot be finished: finish it soon."); // asked each time: the chain's slot time is measured. Counted from the making, as the program does: a Finish can come long after it
 /** `unpriced`: this launch has its market, and that has no price yet */
 export const askNoLock = (made: boolean, unpriced = false): string => `Your insurance stake cannot go into the program's lock this time. This press sent no USDC. Without the lock the program does not hold your stake; only this site's rule keeps it in.${unpriced ? ` ${unpricedEnd()}` : ""} Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
 /** the page had said the lock and the stake cannot go into it: no plain deposit of it is signed for before the creator has answered */
