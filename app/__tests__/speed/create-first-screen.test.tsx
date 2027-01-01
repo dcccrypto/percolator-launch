@@ -96,6 +96,22 @@ describe("/create before the app is there", () => {
     const all = frameRows(container);
     expect(all.map((r) => (r.style.display === "none" ? "-" : slot(r, "s").textContent))).toEqual(["SYMA", "<b>x</b>", "-", "-", "SYMA", "<b>x</b>", "-", "-"]);
   });
+  it("a frame that streams in after the answer is filled too", async () => {
+    at("/create");
+    const state = vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
+    const first = render(<CreateFrame />);
+    boot();
+    await waitFor(() => expect(slot(frameRows(first.container)[0]!, "s").textContent).toBe("SYMA"));
+    await new Promise((r) => setTimeout(r, 3_300)); // longer than the script's own retries
+    // the server's next piece of HTML: no code of the app runs for it
+    const later = document.createElement("div");
+    later.innerHTML = renderToString(<CreateFrame />);
+    document.body.appendChild(later);
+    state.mockReturnValue("interactive");
+    document.dispatchEvent(new Event("DOMContentLoaded"));
+    expect(slot(frameRows(later)[0]!, "s").textContent).toBe("SYMA");
+    later.remove(); state.mockRestore();
+  }, 10_000);
   it("a token in the address: no list is shown over it", async () => {
     at(`/create?mint=${mint("A")}`);
     const { container } = render(<CreateFrame />);
@@ -161,17 +177,6 @@ describe("the page takes the frame over", () => {
     r.rerender(card({ onEarly }));
     expect(onEarly).toHaveBeenCalledTimes(1);
   });
-  it("until the market list is there, only the tokens the server knew to have none are offered", async () => {
-    at("/create");
-    boot({ results: rows, early: earlyTokens([rows[1]] as never) }); // A has a feed, B none
-    await arrived();
-    const r = render(card({ hasMarket: undefined }));
-    expect(r.queryByTestId(`trending-${mint("A")}`)).toBeNull();
-    expect(r.getByTestId(`trending-${mint("B")}`)).toBeTruthy();
-    // the list says A has no market after all: it is offered
-    r.rerender(card({ hasMarket: () => false }));
-    await waitFor(() => expect(r.getByTestId(`trending-${mint("A")}`)).toBeTruthy());
-  });
   it("says in the frame what it says on the page, in the same boxes", async () => {
     at("/create");
     const frame = render(<CreateFrame />);
@@ -185,5 +190,17 @@ describe("the page takes the frame over", () => {
     const boxes = (li: Element) => [...li.children].slice(1, 4).map((x) => x.className);
     expect(boxes(early)).toEqual(boxes(live));
     expect(early.className.startsWith(live.className)).toBe(true);
+  });
+  // keep last: its <head> script has no frame to fill, and keeps looking for one for 3 s
+  it("until the market list is there, only the tokens the server knew to have none are offered", async () => {
+    at("/create");
+    boot({ results: rows, early: earlyTokens([rows[1]] as never) }); // A has a feed, B none
+    await arrived();
+    const r = render(card({ hasMarket: undefined }));
+    expect(r.queryByTestId(`trending-${mint("A")}`)).toBeNull();
+    expect(r.getByTestId(`trending-${mint("B")}`)).toBeTruthy();
+    // the list says A has no market after all: it is offered
+    r.rerender(card({ hasMarket: () => false }));
+    await waitFor(() => expect(r.getByTestId(`trending-${mint("A")}`)).toBeTruthy());
   });
 });
