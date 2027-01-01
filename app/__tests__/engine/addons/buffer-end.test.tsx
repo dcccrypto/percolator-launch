@@ -152,6 +152,25 @@ it("the page: used up in the buffer, with fees left, is not said to be empty", a
   fireEvent.click(screen.getByTestId("buffer-take"));
   await waitFor(() => expect(h.sent).toEqual([["token account", "leave 0 0", expect.stringContaining("pool ")]]));
 });
+it("the page: of an ended market whose stakers' part is not read, it says so, offers to read again, and a press signs nothing before that was said", async () => {
+  h.stakes = [{ ...stake({ cash: 103n, unlock: 900n }), unread: { part: 8n * U } }]; h.waiting = { resolved: false, settled: true, fees: 0n, toBuffer: 0n, atMost: 0n, unread: { part: 8n * U } };
+  show();
+  await waitFor(() => expect(screen.getByTestId("buffer-not-read").textContent).toContain("$8.00 as far as it is read. This cannot be fetched later."));
+  expect(screen.getByTestId("buffer-read-again").textContent).toBe("Read again");
+  fireEvent.click(screen.getByTestId("buffer-take"));
+  await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).toContain("Nothing was sent"));
+  expect(h.sent).toEqual([]);
+  await waitFor(() => expect((screen.getByTestId("buffer-take") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByTestId("buffer-take"));
+  await waitFor(() => expect(h.sent).toEqual([["token account", expect.stringContaining("pool ")]]));
+});
+it("the page: the same beside a stake in the lock and beside a used-up one", async () => {
+  for (const s of [{ ...stake({ cash: 103n, unlock: 900n }), lock: { at: "free" }, unread: {} }, { ...stake({ cash: 0n }), unread: {} }]) {
+    h.stakes = [s]; show();
+    await waitFor(() => expect(screen.getByTestId("buffer-not-read").textContent).toContain("may stay behind. This cannot be fetched later."));
+    cleanup(); await forget(() => true, undefined, { revalidate: false });
+  }
+});
 it("Leave's accounts and bytes are the program's (percolator-lean companions/client/launcher.ts leave)", () => {
   const a = { cfg: key(), record: key(), percolator: key(), dex: key(), market: key(), splitPda: key(), mint: key(), dexVault: key(), tokenProgram: key(), insuranceModule: key(), bufPool: key(), receipt: key(), owner: key(), dest: key(), keptAt: key() };
   const ix = leaveIx(launcher, { ...a, shares: 7n, least: 3n });

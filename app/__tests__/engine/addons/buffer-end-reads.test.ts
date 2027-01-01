@@ -106,9 +106,10 @@ it("a payout of a running market, or of an ended one that does not keep, asks fo
     expect([...p.instructions.find((x) => x.programId.equals(program))!.data]).toEqual([2]);
   }
 });
-it("an ended market that names the Clock is never taken for one that keeps nothing: a list without its record, or a config not read, builds nothing", async () => {
+it("an ended market that names the Clock is never taken for one that keeps nothing: a list without its record, or a config not read, is said to be not read", async () => {
   set(true, 40n * U); market(2, 10n * U); h.rows = [];
-  await expect(waitingIn(ctx(), marketKey, 1n, account, false)).rejects.toThrow("launch record could not be read");
-  set(true, 40n * U); market(2, 0n); delete accounts[cfgKey.toBase58()]; invalidateReads();
-  await expect(waitingIn(ctx(), marketKey, 1n, account, false)).rejects.toThrow("launch record could not be read");
+  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: true, fees: 10n * U, toBuffer: null, atMost: null, unread: {} });
+  set(true, 40n * U); market(2, 10n * U); delete accounts[cfgKey.toBase58()]; invalidateReads();
+  // a payout in front of the way out puts nothing into the buffer of this market
+  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: true, fees: 10n * U, toBuffer: 0n, atMost: 1_600_000n, unread: { part: 41_600_000n } });
 });
