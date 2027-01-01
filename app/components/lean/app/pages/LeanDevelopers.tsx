@@ -46,7 +46,7 @@ const COLUMNS: Column<Program>[] = [
     return (
       <span className="inline-flex flex-col items-end gap-3 py-1.5 md:flex-row md:items-center">
         <AddressLine address={p.id} label="Id" bare />
-        {src ? <a data-testid="lean-dev-source" className={`text-[12px] ${linkCls}`} href={src} target="_blank" rel="noreferrer">Source ↗</a> : null}
+        {src ? <a data-testid="lean-dev-source" className={`text-label ${linkCls}`} href={src} target="_blank" rel="noreferrer">Source ↗</a> : null}
       </span>
     );
   } },
