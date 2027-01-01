@@ -19,7 +19,7 @@ import { APPROVED, tellAsked } from "@/lib/engine/wallet-words";
 import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
 import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
-import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
+import { NOTHING_TO_CLAIM, ofThisMarket, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { Button, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
 import { usd } from "@/components/lean/app/ui";
@@ -71,12 +71,12 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       let apart = false; // they could have been signed together, but make the same account
       let asked = due; // the markets that are asked one by one
       if (together) {
-        // a market whose plan cannot be made is not sent, the others are; two in a row that cannot be read: the node is away, the rest are not asked
+        // a market whose plan cannot be made is not sent, the others are; two in a row that cannot be read: the node is away, the rest are not asked. A market's own answer is not a sign of that
         const unread: Earnings[] = []; let misses = 0;
         for (const e of due) {
           if (misses >= 2) { unread.push(e); continue; }
           try { plans.push(seen(await planClaim(ctx, { record: e.record, payer: wallet }))); planned.push(e); misses = 0; }
-          catch (x) { if (empty(x)) { misses = 0; continue; } error ??= x; unread.push(e); misses++; }
+          catch (x) { if (empty(x)) { misses = 0; continue; } error ??= x; unread.push(e); misses = ofThisMarket(x) ? 0 : misses + 1; }
         }
         due = [...planned, ...unread]; // they stay due: the ones not sent after the planned ones
         asked = planned;
@@ -103,7 +103,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
             await runPlan(deps, "Waiting for your wallet…", async () => { try { return seen(await planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { throw empty(x) ? x : new PlanUnread(x); } });
             done++; tried++; misses = 0;
           } catch (x) {
-            if (x instanceof PlanUnread) { error ??= x.first; misses++; continue; } // not sent, and not counted as tried
+            if (x instanceof PlanUnread) { error ??= x.first; misses = ofThisMarket(x.first) ? 0 : misses + 1; continue; } // not sent, and not counted as tried
             tried++;
             if (empty(x)) { misses = 0; continue; }
             if (!refused(x)) throw x;

@@ -2,19 +2,21 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
-import type { Earnings } from "@/lib/engine/addons/launcher/earnings";
+import { NOT_THIS_MARKET, type Earnings } from "@/lib/engine/addons/launcher/earnings";
 
 const run = vi.fn(async () => ({ signature: "s" }));
 /** what the chain's records say, read by read; the last answer stays */
 const reads: Map<string, Earnings>[] = [];
 /** the markets whose plan cannot be made (their read fails), and those whose plan makes a second account of the wallet */
 const unreadable = new Set<string>(), asideMarkets = new Set<string>();
+/** the markets that the node answers for: another market stands at their address now. And whether the wallet signs all claims at once */
+const gone = new Set<string>(), together = { on: false };
 /** the label of each plan that was sent, in order */
 const built: string[] = [];
-vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), readEarnings: async () => (reads.length > 1 ? reads.shift()! : reads[0] ?? new Map()), planClaim: async (_: unknown, a: { record: { toBase58(): string } }) => { const id = a.record.toBase58(); if (unreadable.has(id)) throw new Error("account read failed"); return { label: id, instructions: [], signers: [], aside: asideMarkets.has(id) }; } }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), readEarnings: async () => (reads.length > 1 ? reads.shift()! : reads[0] ?? new Map()), planClaim: async (_: unknown, a: { record: { toBase58(): string } }) => { const id = a.record.toBase58(); if (unreadable.has(id)) throw new Error("account read failed"); if (gone.has(id)) throw new Error(NOT_THIS_MARKET); return { label: id, instructions: [], signers: [], aside: asideMarkets.has(id) }; } }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }) }));
 vi.mock("@/lib/engine/addons/context", () => ({ runPlan: (...a: unknown[]) => run(...(a as [])) }));
-vi.mock("@/lib/engine/addons/launcher/open", () => ({ canSignTogether: () => false, sendStep: vi.fn(), signTogether: vi.fn() }));
+vi.mock("@/lib/engine/addons/launcher/open", () => ({ canSignTogether: () => together.on, sendStep: vi.fn(), signTogether: vi.fn() }));
 
 import { EarningsTotal, MarketEarnings, useClaim } from "@/components/lean/addons/CreatorEarnings";
 
@@ -29,7 +31,7 @@ function Page({ list }: { list: Earnings[] }) {
   list = shown;
   return <><EarningsTotal list={list} c={c} />{list.map((e) => <MarketEarnings key={e.market.toBase58()} e={e} c={c} />)}</>;
 }
-beforeEach(() => { cleanup(); run.mockReset(); run.mockImplementation(async () => ({ signature: "s" })); reads.length = 0; unreadable.clear(); asideMarkets.clear(); built.length = 0; });
+beforeEach(() => { cleanup(); run.mockReset(); run.mockImplementation(async () => ({ signature: "s" })); reads.length = 0; unreadable.clear(); asideMarkets.clear(); built.length = 0; gone.clear(); together.on = false; });
 /** runPlan as the app has it: the builder runs first, and its plan is sent */
 const builds = (async (_d: unknown, _l: unknown, make: () => Promise<{ label: string }>) => { built.push((await make()).label); return { signature: "s" }; }) as never;
 /** the wallet says no after the builder ran */
@@ -151,6 +153,15 @@ describe("creator fees on My markets", () => {
     render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
     await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 4 markets."));
     expect(run).toHaveBeenCalledTimes(2); expect(built).toEqual([]);
+  });
+  it.each([["one after the other", false], ["signed together", true]])("%s: two markets in a row that answer for themselves do not stop the ones behind them", async (_, on) => {
+    const list = [of(1_000_000n, 0n), of(1_000_000n, 0n), of(1_000_000n, 0n), of(1_000_000n, 0n)];
+    gone.add(rec(list[0]!)); gone.add(rec(list[1]!)); together.on = on;
+    reads.push(at(list), at(list, (e) => (gone.has(rec(e)) ? {} : paid(e))));
+    run.mockImplementation(builds);
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 2 other markets."));
+    expect(screen.getByTestId("earnings-said-all").textContent).toContain("$2.00 arrived.");
   });
   it("a second account and a failure: the sentence says the money went into the second account, and what was not sent", async () => {
     const list = [of(1_000_000n, 0n), of(1_000_000n, 0n)];
