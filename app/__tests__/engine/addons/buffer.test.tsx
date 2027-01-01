@@ -32,8 +32,8 @@ beforeEach(() => { h.stakes = []; h.took = []; h.unread = 0; h.sent = []; h.args
 
 it("the wait is the longer of the pool's delay and the time a new deposit has to stay", () => {
   expect(bufferWait(stake())).toBe("60 s"); expect(bufferWait(stake({ cooldownUntil: 2_500n }))).toBe("10 min");
-  expect(bufferState(stake({ unlock: 1_150n, cooldownUntil: 2_500n }))).toEqual({ at: "waiting", left: "10 min" });
-  expect(bufferState(stake({ unlock: 1_001n }))).toEqual({ at: "waiting", left: "0 s" }); expect(bufferState(stake({ unlock: 1_000n }))).toEqual({ at: "ready", pays: 100n * U });
+  expect(bufferState(stake({ unlock: 1_150n, cooldownUntil: 2_500n }))).toEqual({ at: "waiting", left: "10 min", slots: 1_500n });
+  expect(bufferState(stake({ unlock: 1_001n }))).toEqual({ at: "waiting", left: "0 s", slots: 1n }); expect(bufferState(stake({ unlock: 1_000n }))).toEqual({ at: "ready", pays: 100n * U });
 });
 it("after a loss, what can be taken is what is left, not what was put in", () => { const s = stake({ unlock: 1_000n }); expect(bufferState({ ...s, pool: { ...s.pool, cash: 40n * U, money: 40n * U } } as never)).toEqual({ at: "ready", pays: 40n * U }); });
 it("nothing is shown without a buffer in this market", async () => { h.stakes = [{ ...stake(), pool: { ...stake().pool, market: key() } }]; const { container } = show(); await new Promise((r) => setTimeout(r, 30)); expect(container.textContent).toBe(""); });

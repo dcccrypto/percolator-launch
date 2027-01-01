@@ -12,7 +12,7 @@ import * as O from "./orders";
 import { keyWorks, poolOf, readSeat, readSeatView, type SeatView } from "./read";
 import { askWorst } from "./flow";
 import { heldOf } from "./entry";
-import { hasPool, readLock, stakeLockOf } from "../launcher/lock";
+import { hasPool, hasVault, readLock, stakeLockOf } from "../launcher/lock";
 import { nobodyIn, stakeEnd } from "../my-money";
 import { sameSize } from "../../press";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
@@ -261,7 +261,9 @@ export async function planStakeEnd(ctx: AddonsContext, a: { market: PublicKey; w
   const risk = ctx.dep.risk?.program, cfgAt = risk && companions.riskController.deriveRiskCfg(risk, market, wallet)[0];
   const [[mi, li, ci], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([market, ...(at ? [at, ...(cfgAt ? [cfgAt] : [])] : [])], "confirmed"), ctx.conn.getSlot("confirmed")]), m = mi?.data.length ? parseMarket(Buffer.from(mi.data)) : null;
   if (!m || !at || !readLock(ctx, at, li)) throw new Error("You have no locked stake in this market. Nothing was sent."); if (m.status >= STATUS.RESOLVED) throw new Error("This market has ended. Your stake can leave now.");
-  const what = stakeEnd(m, BigInt(slot), !!risk && !hasPool(ci ?? null, risk)), empty = nobodyIn(m), settle = resolveMarket(percolator, { market });
+  // the shorter wait is for a market that was never opened: asked of its settings and of its vault's account, as the row asks (lock.ts)
+  const empty = nobodyIn(m), sure = !!risk && empty && !hasPool(ci ?? null, risk) && (await hasVault(ctx, risk, market, wallet)) === false;
+  const what = stakeEnd(m, BigInt(slot), sure), settle = resolveMarket(percolator, { market });
   if (what === "settle") return { label: "settle the market", signers: [], instructions: [settle] };
   if (what !== "end") throw new Error(m.status === STATUS.ACTIVE ? STILL_PRICED : "This market is ending. Your stake can leave once everyone in it is settled.");
   const p = await ending(ctx, { market }, wallet, async () => null, { empty, back: STILL_PRICED }); return empty ? { ...p, instructions: [...p.instructions, settle] } : p;

@@ -33,6 +33,8 @@ import { LookMarket } from "../trade/LookMarket";
 import { MarketBar } from "../trade/MarketBar";
 import { MarketInfo } from "../trade/MarketInfo";
 import { OpeningLine, OpeningTicket, openingLine } from "../trade/OpeningTicket";
+import { browserLaunchStore } from "@/lib/engine/addons/launcher/store";
+import { noteOf } from "@/lib/engine/addons/token-launch/state";
 import { useTradePage } from "../trade/page";
 import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
 import { DeploymentGate, Retrying } from "../ui";
@@ -136,6 +138,8 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const page = useTradePage(marketProp), { app, m, valid, want, unanswered, it, opening, own, late, there, lookOnly, name } = page;
   const shows = !!it;
+  /** this browser began the launch of the market that is looked at: the create page has it */
+  const began = !!app.addons.ctx && !!page.w.publicKey && !!want && !!noteOf(app.addons.ctx, browserLaunchStore(), page.w.publicKey, want);
   useEffect(() => { if (shows) countStep("market_opened"); }, [shows]);
 
   return (
@@ -148,7 +152,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
           : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want) || there === "unread") ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it === null && want && there === undefined ? <TradeFrame />
-          : opening ? <Terminal page={page} it={opening} wait={<OpeningLine testid={own ? "lean-trade-opening" : "lean-trade-looking"}>{openingLine(own, late)}{!own && late ? <> If you launched it, <Link className="text-act underline" href="/create">finish it</Link> or <Link className="text-act underline" href={MY_MARKETS}>find your stake on your portfolio</Link>.</> : null}</OpeningLine>} />
+          : opening ? <Terminal page={page} it={opening} wait={<OpeningLine testid={own ? "lean-trade-opening" : "lean-trade-looking"}>{openingLine(own, late)}{!own && late ? <> If you launched it, {began ? <Link className="text-act underline" href="/create">finish it</Link> : "finish it in the browser that began the launch,"} or <Link className="text-act underline" href={MY_MARKETS}>find your stake on your portfolio</Link>.</> : null}</OpeningLine>} />
           : it === null ? <Pad><Empty mascot testid="lean-trade-not-found" title={want ? "There is no market at this address." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."} action={<ButtonLink kind="act" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</ButtonLink>} /></Pad>
           : <Terminal page={page} it={it} />}
       </DeploymentGate>

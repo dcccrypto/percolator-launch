@@ -11,7 +11,7 @@ import { useLeft } from "@/components/lean/addons/ClosedSeats";
 import { useEarnings } from "@/components/lean/addons/CreatorEarnings";
 import { freeOf } from "@/lib/engine/addons/seat/free";
 import { feesOf } from "@/lib/engine/addons/views/pool-book";
-import { stakeNow } from "@/lib/engine/addons/buffer";
+import { notYetInWallet, stakeNow } from "@/lib/engine/addons/buffer";
 import { waysHere } from "@/lib/engine/addons/seat/way-out";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { useLeanAccount, useLeanApp } from "@/components/lean/app/LeanAppProvider";
@@ -48,7 +48,7 @@ export function usePortfolio() {
   // what a market that could not be read holds is not known
   const lost = wallet ? closedMarketsOf(items).some((c) => c.holds && !!c.lpAuth?.equals(wallet)) : false; // its account is gone: what the pool still holds only the withdrawal finds out
   const liquidity: Sum = !items ? wait : unread || lost || run.some((it) => !it.trading) ? null : run.reduce((s, it) => s + plus(it.trading!.lpEquity), 0n);
-  const buffer = !ctx ? 0n : whole(buffers, (d) => d.rows.reduce((s, x) => s + plus(stakeNow(x)), 0n), (d) => d.unread > 0);
+  const buffer = !ctx ? 0n : whole(buffers, (d) => d.rows.filter(notYetInWallet).reduce((s, x) => s + plus(stakeNow(x)), 0n), (d) => d.unread > 0);
   const hasRecords = mine.some((it) => it.record);
   // a read leaves out what it could not get (readEarnings): fees of a market of one's own that are not in the answer are not known. A closed market has none
   // the vault's part that is not paid in yet belongs to whoever owns the vault

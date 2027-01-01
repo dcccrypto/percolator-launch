@@ -205,13 +205,17 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
   return open;
 }
 
-/** launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten */
-export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }): Promise<{ launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[]> {
+/**
+ * launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten. `only`: for a page that only lists, no note is written or
+ * dropped: the note has the only keys to finish that launch
+ */
+export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }, only = false): Promise<{ launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[]> {
   const out: { launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[] = [];
   for (const launch of await notesOf(d, d.creator)) {
-    const height = await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record), receiptOf(launch));
+    const height = only ? 0 : await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record), receiptOf(launch));
     const open = state.stage === "priced" && (await readEnableChain(d.ctx, state.market!, d.creator)).stage !== "no-risk";
-    if (open || state.stage === "closed" || (state.stage === "none" && height > (await endOf(d, d.creator, launch)))) dropPending(d.store, bookOf(d), d.creator, launch.record);
+    // an ended market in which the creator's stake still is keeps its note: it is what names it
+    if (open || state.stage === "closed" || (!only && state.stage === "none" && height > (await endOf(d, d.creator, launch)))) { if (!only && !(state.stage === "closed" && state.buffered)) dropPending(d.store, bookOf(d), d.creator, launch.record); }
     else out.push({ launch, state, unsure: state.stage === "none" });
   }
   return out;

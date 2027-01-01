@@ -5,8 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false, slow: false, reads: 0 }));
-vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => { h.reads++; return h.stakes; } }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false, slow: false, reads: 0, hang: false }));
+vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => { h.reads++; if (h.hang) return new Promise(() => {}); return h.stakes; } }));
 vi.mock("@/lib/engine/addons/launcher/lock", async (o) => ({ ...(await o<object>()), publicHeld: async () => h.held }));
 vi.mock("@/lib/engine/addons/views/opening-stake", async (o) => ({ ...(await o<object>()), readHold: async () => h.hold, readStand: async () => ({ hold: h.hold, later: false }) }));
 vi.mock("@/lib/engine/addons/buffer", async (o) => ({ ...(await o<object>()), readBuffer: async () => ({ money: 200_000_000n, closed: false, withdrawDelaySlots: 150n, cooldownSlots: 0n }), ...Object.fromEntries(["planBufferAsk", "planBufferTake", "planLockedAsk", "planLockedTake"].map((k) => [k, async () => { h.pressed.push(k); return {}; }])) }));
@@ -17,11 +17,14 @@ vi.mock("@/lib/engine/addons/seat/plans", () => ({ stakeEndStillPriced: async ()
 import { BufferBlock, BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { useStakeOffered } from "@/components/lean/addons/useStakeRule";
 import type { HeldStake } from "@/lib/engine/addons/buffer";
-import { slotsToText } from "@/lib/engine/slot-time";
+import { __slotSecondsForTest, slotsToText } from "@/lib/engine/slot-time";
+import { bufferWait, type StakeView } from "@/lib/engine/addons/buffer";
 import { addonDeploymentFromManifest } from "@/lib/engine/addons/deployment";
 import { addonErrorName } from "@/lib/engine/addons/errors";
 import { launchSol } from "@/lib/engine/addons/token-launch/cost";
 import * as flow from "@/lib/engine/addons/token-launch/flow";
+import { keepPending } from "@/lib/engine/addons/token-launch/state";
+import { browserLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { addonRoles } from "@/lib/engine/pin";
 
@@ -32,7 +35,11 @@ const stake = (dollars: bigint, lock?: HeldStake["lock"], asked?: bigint) => { c
 /** a deployment with markets of anybody's: there the site's own rule applies */
 const ours = { ...(ctx as object), dep: { risk: { program: key() } } } as never;
 const show = (c: never = ctx, block = false) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{block ? <BufferBlock ctx={c} wallet={wallet} market={market} balance={500n * U} /> : <BufferPanel ctx={c} wallet={wallet} market={market} />}</SWRConfig>);
-beforeEach(() => { h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; h.priced = false; h.slow = false; h.reads = 0; vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
+/** the browser that began the launch of `market`: it has the note; `ctx` has no launcher, so none is looked for there */
+const here = { ...(ctx as object), dep: { launcher: { cfg: key(), older: [key()] } } } as never;
+const books = () => (here as unknown as { dep: { launcher: { cfg: ReturnType<typeof key>; older: ReturnType<typeof key>[] } } }).dep.launcher;
+const began = (cfg = books().cfg) => keepPending(browserLaunchStore(), cfg, wallet, { record: key().toBase58(), market: market.toBase58(), mint: key().toBase58(), symbol: "TROLL", relay: Array<number>(32).fill(7), at: 1, until: null });
+beforeEach(() => { window.localStorage.clear(); h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; h.priced = false; h.slow = false; h.reads = 0; h.hang = false; __slotSecondsForTest(); vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const settled = () => new Promise((r) => setTimeout(r, 40)), said = async () => (await screen.findByTestId("buffer-locked")).textContent;
 
@@ -42,7 +49,7 @@ describe("a stake in a lock, in the panel", () => {
   });
   it("in a market that never opened no notice is spoken of: there is no pool to give it for", async () => { h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); expect(await said()).toBe("Held by the program until the market has ended and is settled."); });
   it("... and the way out that does not wait for the market's end is named: finish the launch", async () => {
-    h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); const way = await screen.findByTestId("buffer-finish");
+    began(); h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(here); const way = await screen.findByTestId("buffer-finish");
     expect(way.textContent).toContain("Finish the launch in the browser that began it: once the market is open you can give a notice that frees this stake 7 days later, when nobody has a position."); expect(way.querySelector("a")!.getAttribute("href")).toBe("/create"); cleanup();
     for (const lock of [LOCKED, { ...LOCKED, noPool: true, ends: "end" }, { ...FREE }] as const) { h.stakes = [stake(200n, lock)]; show(); await screen.findByTestId("buffer-row"); expect(screen.queryByTestId("buffer-finish")).toBeNull(); cleanup(); }
   });
@@ -135,13 +142,13 @@ describe("a stake in a lock, in the panel", () => {
 describe("a stake in a market that was never opened", () => {
   const never = (lock: object = {}, unopened: object = {}) => ({ ...stake(200n, { ...LOCKED, noPool: true, ...lock }), unopened });
   it("before its creator may end the market: says in how long that is, and that finishing is the other way", async () => {
-    h.stakes = [never({}, { endsIn: 4_500n })]; show(); const way = await screen.findByTestId("buffer-finish");
+    began(); h.stakes = [never({}, { endsIn: 4_500n })]; show(here); const way = await screen.findByTestId("buffer-finish");
     expect(way.textContent).toContain(`Or do not finish it: if it gets no price, you can end it here in about ${slotsToText(4_500n)}, and then withdraw your stake.`); expect(way.querySelector("a")!.getAttribute("href")).toBe("/create"); expect(screen.queryByTestId("buffer-end")).toBeNull();
   });
   it("with somebody in it no time is named", async () => { h.stakes = [never()]; show(); expect((await screen.findByTestId("buffer-finish")).textContent).not.toMatch(/you can end it here/); });
   it("once it is due: the end is offered, with what it does, beside Finish launch, and no day is spoken of", async () => {
-    h.stakes = [never({ ends: "end" })]; show(); const b = await screen.findByTestId("buffer-end"), said = screen.getByTestId("buffer-ends");
-    expect(said.textContent).toBe("This market was never opened and has had no price for a while. You can end it here, and then withdraw your stake. An ended market cannot be finished."); expect(screen.getByTestId("buffer-finish").querySelector("a")!.getAttribute("href")).toBe("/create"); expect(document.body.textContent).not.toMatch(/for a day/);
+    began(); h.stakes = [never({ ends: "end" })]; show(here); const b = await screen.findByTestId("buffer-end"), said = screen.getByTestId("buffer-ends");
+    expect(said.textContent).toBe(`This market was never opened and has had no price for a while. You can end it here. Your stake, $200.00, then comes back in two presses: Withdraw, and about ${bufferWait(stake(200n) as unknown as StakeView)} later Withdraw once more. An ended market cannot be finished.`); expect(screen.getByTestId("buffer-finish").querySelector("a")!.getAttribute("href")).toBe("/create"); expect(document.body.textContent).not.toMatch(/for a day/);
     fireEvent.click(b); fireEvent.click(screen.getByTestId("buffer-end-yes")); await settled(); expect(h.pressed).toEqual(["planStakeEnd"]);
   });
   it("where the press would be refused, the end is not offered and no day is spoken of", async () => {
@@ -149,6 +156,37 @@ describe("a stake in a market that was never opened", () => {
   });
   it("an account somebody else left where the settings would be changes nothing that is said: no notice is spoken of, and the time is named", async () => {
     h.stakes = [{ ...stake(200n, LOCKED), unopened: { endsIn: 4_500n } }]; show(); expect((await screen.findByTestId("buffer-finish")).textContent).toContain("you can end it here in about"); expect(document.body.textContent).not.toMatch(/You give that notice/);
+  });
+  it("in a browser that did not begin a launch whose market has no price, no button leads to a page with nothing to finish: it says where", async () => {
+    for (const lock of [{}, { ends: "end" }]) {
+      h.stakes = [never(lock)]; show(here); const way = await screen.findByTestId("buffer-finish"); expect(way.querySelector("a")).toBeNull(); expect(way.textContent).toMatch(/the browser that began/); cleanup();
+    }
+  });
+  it("a note from before a new launcher config counts like any other", async () => {
+    began(books().older[0]); h.stakes = [never({ ends: "end" })]; show(here); expect((await screen.findByTestId("buffer-finish")).querySelector("a")!.getAttribute("href")).toBe("/create");
+  });
+  it("with a price the create page has its card in every browser, and the button is there", async () => {
+    for (const lock of [{}, { ends: "end" }]) { h.stakes = [never(lock, { priced: true })]; show(here); expect((await screen.findByTestId("buffer-finish")).querySelector("a")!.getAttribute("href")).toBe("/create"); cleanup(); }
+  });
+  it("with a price, and no note here, the sentence does not send them to another browser", async () => {
+    h.stakes = [never({}, { priced: true })]; show(here); const way = await screen.findByTestId("buffer-finish"); expect(way.textContent).toMatch(/Finish the launch: once the market is open/); expect(way.textContent).not.toMatch(/the browser that began/); cleanup();
+    h.stakes = [never()]; show(here); expect((await screen.findByTestId("buffer-finish")).textContent).toContain("Finish the launch in the browser that began it: once the market is open");
+  });
+  it("the question about the end says that it is for good, without speaking of others", async () => {
+    h.stakes = [never({ ends: "end" })]; show(); fireEvent.click(await screen.findByTestId("buffer-end")); expect(screen.getByTestId("buffer-end-ask").textContent).toContain("This ends the market and cannot be taken back."); expect(screen.getByTestId("buffer-end-ask").textContent).not.toMatch(/everybody/);
+  });
+  it("ended: the ask and the wait speak of no losses and of nothing that stays behind, and the wait has a clock time and the second press", async () => {
+    h.stakes = [{ ...stake(200n, FREE), unopened: {} }]; show(); expect((await screen.findByTestId("buffer-lock-ask")).textContent).toBe("Withdraw asks for all of it at once, and that cannot be taken back."); cleanup();
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2027-01-02T19:38:00Z")); __slotSecondsForTest(0.4);
+    try {
+      const asked = stake(200n, FREE, 200n * U); h.stakes = [{ ...asked, request: { ...asked.request!, unlockSlot: 3_700n }, unopened: {} }]; show();
+      const at = new Date(Date.now() + 2_700 * 400).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const row = (await screen.findByTestId("buffer-row")).textContent; expect(row).toContain(`You can withdraw in about ${slotsToText(2_700n)}, at about ${at}. Then press Withdraw once more.`); expect(row).not.toMatch(/pays losses/);
+    } finally { vi.useRealTimers(); }
+  });
+  it("after the press that ended it, the end is not offered again while the old row is still read", async () => {
+    h.stakes = [never({ ends: "end" })]; show(); fireEvent.click(await screen.findByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await waitFor(() => expect(h.pressed).toEqual(["planStakeEnd"])); await settled();
+    for (const id of ["buffer-end", "buffer-ends", "buffer-end-ask", "buffer-finish", "buffer-locked"]) expect(screen.queryByTestId(id)).toBeNull(); expect(screen.getByTestId("buffer-row").textContent).toContain("Reading your stake again");
   });
 });
 

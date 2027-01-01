@@ -98,6 +98,10 @@ const each = (cfg: Books): readonly PublicKey[] => (Array.isArray(cfg) ? cfg as 
 export function pendingLaunches(store: PendingStore, cfg: Books, wallet: PublicKey): PendingLaunch[] {
   return each(cfg).flatMap((c) => { try { const v = JSON.parse(store.get(keyOf(c, wallet)) ?? "[]") as unknown; return Array.isArray(v) ? v.filter(isPending) : []; } catch { return []; } });
 }
+/** this browser's note of the launch of `market`, if it began that one: the keys of the next step of a market without a price are in it */
+export function noteOf(ctx: Pick<AddonsContext, "dep">, store: PendingStore, wallet: PublicKey, market: string): PendingLaunch | undefined {
+  const l = ctx.dep.launcher; return l ? pendingLaunches(store, [l.cfg, ...(l.older ?? [])], wallet).find((p) => p.market === market) : undefined;
+}
 /** a note that is there already stays where it is; a new one goes under the first config */
 export function keepPending(store: PendingStore, cfg: Books, wallet: PublicKey, p: PendingLaunch): void {
   const all = each(cfg), at = all.find((c) => pendingLaunches(store, c, wallet).some((x) => x.record === p.record)) ?? all[0]!;

@@ -88,6 +88,7 @@ function UnfinishedCard({ u, wallet, w, balance }: { u: UnfinishedMarket; wallet
       <MarketLabel it={{ mint: u.mint ?? undefined, asset: u.symbol ?? "Market" }} name={`${u.symbol ?? "Your market"}, ${u.ended ? "ended before it opened" : "not open yet"}`} size={24} sub={<AddressLine bare address={u.market} label="address" />} />
       <div className="mt-3 flex flex-col items-start gap-3">
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={new PublicKey(u.market)} balance={balance} name={u.symbol ?? undefined} disabled={w.busy} over={u.ended} /> : null}
+        {u.unread ? <p className="text-label text-warn">Your stake could not be read. Trying again.</p> : null}
         {!u.locked && !u.ended ? <ButtonLink href="/create" size="s">Finish launch</ButtonLink> : null}
       </div>
     </div>
@@ -137,12 +138,12 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
         <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
         {orphans.length > 0 ? <div data-testid="lean-my-markets-results">{orphans.map((r) => <LpResultLine key={r.id} r={r} label={resultName(r.cfg)} onDismiss={lm.dismissLpResult} />)}</div> : null}
         {claimSaid ? <Said c={claiming} of={claimSaid.of} /> : null}
-        {!m.items ? ((m.error || m.addonsError) ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-my-markets-error" /> : <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>)
-          : none && (partial || half.unread) ? <Notice tone="warn" testid="lean-my-markets-incomplete">Could not load your markets. This says nothing about what you have. Trying again.</Notice>
+        {!m.items ? ((m.error || m.addonsError) ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-my-markets-error" action={launch()} /> : <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>)
+          : none && (partial || half.unread) ? <Notice tone="warn" testid="lean-my-markets-incomplete" action={launch()}>Could not load your markets. This says nothing about what you have. Trying again.</Notice>
           : none && half.waiting ? <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>
           : none ? <NextStep testid="lean-my-markets-empty" action={launch(true)}>You have not launched a market yet. A launched market pays you a share of its fees.</NextStep> : (
             <Card title="My markets" count={active.length + holding.length + closedHolding.length + unfinished.length} testid="lean-my-markets-list" right={launch()}>
-              {partial ? <p data-testid="lean-my-markets-incomplete" className="border-t border-line px-3 py-3 text-warn">Part of your list could not be loaded, so it may be incomplete. Trying again.</p> : null}
+              {partial || half.unread ? <p data-testid="lean-my-markets-incomplete" className="border-t border-line px-3 py-3 text-warn">Part of your list could not be loaded, so it may be incomplete. Trying again.</p> : null}
               {earned.filter((e) => e.claimable >= CLAIM_ALL_FLOOR).length > 1 || claiming.said?.of === "all" ? <EarningsTotal list={earned} c={claiming} disabled={busy} /> : null}
               {earnings.error && !earnings.data ? <p data-testid="earnings-error" className="border-t border-line px-3 py-3 text-warn">Your fees could not be read. Trying again.</p> : null}
               <div className={active.length + holding.length + closedHolding.length + unfinished.length > 1 ? "grid gap-px xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l" : ""}>
