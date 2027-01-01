@@ -6,23 +6,23 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
-const h = vi.hoisted(() => ({ env: null as unknown, live: false, byData: new Map<string, unknown>() }));
+const h = vi.hoisted(() => ({ env: null as unknown, live: false, stage: "ready", priceSlot: null as bigint | null, byData: new Map<string, unknown>() }));
 vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getConfig: () => ({ network: "devnet", rpcUrl: "https://api.devnet.solana.com" }), getNetwork: () => "devnet" }));
 vi.mock("@percolator/lean", async (o) => { const m = await o<{ companions: Record<string, object> }>(), of = (b: Uint8Array) => h.byData.get(Buffer.from(b).toString()); return { ...m, parseMarket: of, parseInsPool: of, companions: { ...m.companions, launcher: { ...m.companions.launcher, parseMarketRecord: of }, feedRelay: { ...m.companions.feedRelay, parseRelayCfg: of } } }; });
 vi.mock("@/lib/engine/addons/launcher/token-costs", async (o) => ({ ...(await o<object>()), marketCostsMore: () => false }));
 vi.mock("@/lib/engine/addons/token-launch/plans", async (o) => ({ ...(await o<object>()), tokenLaunchEnv: async () => h.env }));
-vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readWalletQuote: async () => 10_000_000_000n, readEnableChain: async () => ({ stage: "ready" }) }));
-vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: () => h.live, startsTooLow: () => false }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readWalletQuote: async () => 10_000_000_000n, readEnableChain: async () => ({ stage: h.stage }) }));
+vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: (_r: unknown, slot: bigint) => { if (h.live) h.priceSlot ??= slot; return h.live; }, startsTooLow: () => false }));
 import { MAGIC, MODULE_INS_RECEIPT_SIZE, companions } from "@percolator/lean";
-import { JUST_OPENED, OPEN_UNTOLD, UNCHECKED, UNKNOWN_FIRST, launchTokenFlow } from "@/lib/engine/addons/token-launch/flow";
-import { claimLaunch, keepPending, stoppedOnChain, CLAIM_SETTLE_MS } from "@/lib/engine/addons/token-launch/state";
+import { JUST_OPENED, NOT_FINISHED, OPEN_ELSEWHERE, OPEN_UNTOLD, OTHER_TAB, UNCHECKED, UNKNOWN_FIRST, launchTokenFlow } from "@/lib/engine/addons/token-launch/flow";
+import { claimLaunch, keepPending, stoppedOnChain, CLAIM_MS, CLAIM_SETTLE_MS } from "@/lib/engine/addons/token-launch/state";
 import { DEFAULT_BUFFER, DEFAULT_LIQUIDITY } from "@/lib/engine/addons/token-launch/terms";
 
 const R = 1_000, KEPT_MS = 15_000, k = () => Keypair.generate().publicKey;
 const slotNow = () => Math.floor(Date.now() / 400);
 type Row = { pubkey: PublicKey; account: { data: Buffer; owner: PublicKey } };
 const locks = () => { const held = new Set<string>(); return { request: async (n: string, _o: unknown, f: (l: unknown) => Promise<void>) => { if (held.has(n)) return f(null); held.add(n); try { await f({}); } finally { held.delete(n); } } }; };
-beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("navigator", { locks: locks() }); h.live = false; h.byData.clear(); });
+beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("navigator", { locks: locks() }); h.live = false; h.stage = "ready"; h.priceSlot = null; h.byData.clear(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 /** the launcher's records of one wallet; `stage` of each: priced and live, or with its market ended */
@@ -40,7 +40,7 @@ function records(creator: PublicKey, cfg: PublicKey, feedRelay: PublicKey, feed:
 
 function world() {
   const me = k(), cfg = k(), pushFeed = k(), feed = k(), feedRelay = k(), m = new Map<string, string>(), recs = records(me, cfg, feedRelay, feed);
-  const calls: string[] = [], said: string[] = [], seen = { price: 0, wallet: 0 }, atEnd = { said: 0, calls: 0 }, fail = new Map<string, () => unknown>();
+  const calls: string[] = [], said: string[] = [], seen = { price: 0, wallet: 0, ended: 0 }, atEnd = { said: 0, calls: 0 }, fail = new Map<string, () => unknown>();
   let inFlight = 0, most = 0;
   const call = async <T>(what: string, answer: () => T): Promise<T> => {
     calls.push(what); most = Math.max(most, ++inFlight);
@@ -48,9 +48,10 @@ function world() {
     const no = fail.get(what); if (no) throw no(); return answer();
   };
   const account = (a: PublicKey) => (a.equals(feed) ? { owner: pushFeed, data: Buffer.alloc(8), lamports: 1 } : recs.accounts.get(a.toBase58()) ?? null);
-  const receipts: Row[] = [], kept = new Map<string, { at: number; rows: Row[] }>(), node = { behind: 0 };
+  const receipts: Row[] = [], kept = new Map<string, { at: number; rows: Row[] }>(), node = { behind: 0 }, named: (number | undefined)[] = [], mint = k().toBase58();
   const listed = (program: PublicKey, o?: { minContextSlot?: number }): Row[] => {
     const question = `${program.toBase58()}:${JSON.stringify(o)}`, hit = kept.get(question);
+    named.push(o?.minContextSlot);
     if (hit && Date.now() - hit.at < KEPT_MS) return hit.rows;
     if ((o?.minContextSlot ?? 0) > slotNow() - node.behind) throw Object.assign(new Error("failed to get accounts owned by program: Minimum context slot has not been reached"), { code: -32016 });
     const rows = [...(program.equals(recs.launcher) ? recs.rows : receipts)];
@@ -71,12 +72,14 @@ function world() {
   const press = () => launchTokenFlow({ ctx, store, onStatus: (s: string) => said.push(s),
     wallet: { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async () => { seen.wallet = Date.now(); throw new Error("User rejected the request."); } },
     feed: async () => ({ status: "ready", feed: feed.toBase58(), oiCapUsd: 5000, lamports: 0, spreadBps: 100, flags: [] }) } as never,
-    { mint: k().toBase58(), symbol: "X", choices: { spreadBps: 100n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER } }).then(() => "ok", (e: Error) => e.message).finally(() => Object.assign(atEnd, { said: said.length, calls: calls.length }));
+    { mint, symbol: "X", choices: { spreadBps: 100n, lpAmount: DEFAULT_LIQUIDITY, bufAmount: DEFAULT_BUFFER } }).then(() => "ok", (e: Error) => e.message).finally(() => { seen.ended = Date.now(); Object.assign(atEnd, { said: said.length, calls: calls.length }); });
   const run = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
   /** the press, with the price coming while the page looks for it; `atPrice`: what else changes then */
-  const launch = async (atPrice: () => void = () => {}) => { const out = press(); await run(8 * R); atPrice(); h.live = true; await run(60 * R); return out; };
+  const launch = async (atPrice: () => void = () => {}, after = 60 * R) => { const out = press(); await run(8 * R); atPrice(); h.live = true; await run(after); return out; };
   /** from now on a read of an account that is not there fails: once the price is seen, that is the relay's, which one of the transactions is made from */
   const failNothing = (why: string) => { const was = conn.getAccountInfo; conn.getAccountInfo = async (a: PublicKey) => { const got = await was(a); if (!got) throw new Error(why); return got; }; };
+  /** from the price on, a read of an account that is not there takes `ms` longer: those are reads for the transactions, not for a look */
+  const slowPlans = (ms: number) => { const was = conn.getAccountInfo; conn.getAccountInfo = async (a: PublicKey) => { const got = await was(a); if (!got && seen.price) await new Promise((r) => setTimeout(r, ms)); return got; }; };
   /** a part of this wallet's in the loss buffer of `market`: its receipt in the insurance module's list, and the pool it names */
   const stake = (market: PublicKey) => {
     const pool = k(), data = Buffer.alloc(MODULE_INS_RECEIPT_SIZE);
@@ -84,7 +87,7 @@ function world() {
     data.writeUInt32LE(MAGIC.INS_RECEIPT, 0); data.writeBigUInt64LE(1n, 8); pool.toBuffer().copy(data, 16); me.toBuffer().copy(data, 48);
     receipts.push({ pubkey: k(), account: { data, owner: insuranceModule } });
   };
-  return { me, cfg, ctx, recs, calls, said, seen, atEnd, fail, failNothing, store: m, notes: store, node, stake, launch, most: () => most };
+  return { me, cfg, ctx, recs, calls, said, seen, atEnd, fail, failNothing, store: m, notes: store, node, named, mint, stake, launch, slowPlans, run, most: () => most };
 }
 
 describe("from the price to the wallet's window", () => {
@@ -147,6 +150,46 @@ describe("the lists of a press's looks", () => {
     expect(w.seen.wallet).toBe(0);
     expect(notes(w)).toEqual([]);
   });
+  // a list is waited for 15 s, with everything that is asked again for it: then the press says that it could not check, and asks no more
+  for (const [what, answer, asks] of [
+    ["one that never answers", () => new Promise<never>(() => {}), 1],
+    ["one that is refused as busy, slowly, every time", () => new Promise<never>((_, no) => { setTimeout(() => no(new Error("429 Too Many Requests")), 13 * R); }), 2],
+  ] as const)
+    it(`${what} is given up after 15 s`, async () => {
+      const w = world(); w.recs.add("ended"); let from = 0;
+      expect(await w.launch(() => {
+        from = Date.now();
+        (w.ctx.conn as unknown as { getProgramAccounts: () => Promise<never> }).getProgramAccounts = () => { w.calls.push("scan"); return answer(); };
+      })).toBe(UNCHECKED);
+      expect(w.seen.ended - from).toBeLessThanOrEqual(19 * R); // the price is seen within a few seconds of its being there
+      await w.run(120 * R);
+      expect(scans(w)).toBe(1 + asks);
+      expect(w.seen.wallet).toBe(0);
+    });
+  it("the slot named is the one read at the press, and after the price the one the price was read at", async () => {
+    const w = world(); w.recs.add("ended"); const from = slotNow();
+    expect(await w.launch()).toMatch(/rejected/);
+    expect(w.named).toHaveLength(2);
+    expect(w.named[0]! - from).toBeLessThanOrEqual(3); // read as the press began
+    expect(w.named[1]).toBe(Number(h.priceSlot));
+  });
+  it("a market with a price that is not open: the stake in it is asked of the list of that moment", async () => {
+    const w = world(); h.stage = "no-risk"; w.stake(k()); const made = w.recs.add("priced");
+    expect(await w.launch(() => { w.stake(made.market); })).toBe(OPEN_ELSEWHERE);
+    expect(w.seen.wallet).toBe(0);
+  });
+  it("a note of an earlier version: after the price its stake is asked of the list of that moment", async () => {
+    const w = world(); w.stake(k()); const made = w.recs.add("priced"); w.recs.accounts.delete(made.relay.toBase58());
+    keepPending(w.notes, [w.cfg], w.me, { record: made.record.toBase58(), market: made.market.toBase58(), mint: w.mint, symbol: "X", relay: Array.from({ length: 32 }, () => 1), at: Date.now(), until: 1_000_000 });
+    expect(await w.launch(() => { w.stake(made.market); })).toBe(NOT_FINISHED);
+    expect(w.seen.wallet).toBe(0);
+  });
+  it("... and when that list cannot be had, the press says that it could not check", async () => {
+    const w = world(); w.stake(k()); const made = w.recs.add("priced"); w.recs.accounts.delete(made.relay.toBase58());
+    keepPending(w.notes, [w.cfg], w.me, { record: made.record.toBase58(), market: made.market.toBase58(), mint: w.mint, symbol: "X", relay: Array.from({ length: 32 }, () => 1), at: Date.now(), until: 1_000_000 });
+    expect(await w.launch(() => { w.node.behind = 100_000; })).toBe(UNCHECKED);
+    expect(w.seen.wallet).toBe(0);
+  });
   it("a list that is refused once because the node is busy is asked again", async () => {
     const w = world(); w.recs.add("ended");
     expect(await w.launch(() => { w.fail.set("scan", () => { w.fail.delete("scan"); return new Error("429 Too Many Requests"); }); })).toMatch(/rejected/);
@@ -162,6 +205,29 @@ describe("the lists of a press's looks", () => {
     const theirs = () => keepPending(w.notes, [w.cfg], w.me, { record: k().toBase58(), market: k().toBase58(), mint: k().toBase58(), symbol: "X", relay: Array.from({ length: 32 }, () => 1), at: Date.now(), until: 1_000_000 });
     expect(await w.launch(theirs)).toBe(UNKNOWN_FIRST);
     expect(w.seen.wallet).toBe(0);
+  });
+});
+
+/** a browser with no lock of its own (state.ts claimLaunch): the press asks for its claim once more right before the wallet */
+describe("the claim of a press, by its note", () => {
+  const otherTab = (w: ReturnType<typeof world>, then: (free: () => void) => void = () => {}) => () => { setTimeout(() => { void claimLaunch(w.notes, w.me, w.mint, Date.now, (ms) => new Promise<void>((r) => setTimeout(r, ms)), null).then((free) => then(free!)); }, CLAIM_MS + 3 * R); };
+  const notes = (w: ReturnType<typeof world>) => [...w.store.keys()].filter((x) => x.startsWith("percolator:token-launch"));
+  beforeEach(() => { vi.stubGlobal("navigator", {}); });
+  for (const [what, then] of [["holds it", undefined], ["has let it go again", (free: () => void) => free()]] as const)
+    it(`a press whose claim another tab took over, and ${what}, stops before the wallet`, async () => {
+      const w = world(); w.slowPlans(CLAIM_MS + 8 * R);
+      expect(await w.launch(otherTab(w, then), 400 * R)).toBe(OTHER_TAB);
+      expect(w.seen.wallet).toBe(0);
+      expect(notes(w)).toEqual([]);
+    });
+  it("one whose claim is old and that nobody took over goes on", async () => {
+    const w = world(); w.slowPlans(CLAIM_MS + 8 * R);
+    expect(await w.launch(undefined, 400 * R)).toMatch(/rejected/);
+    expect(w.seen.wallet).toBeGreaterThan(0);
+  });
+  it("one with a store that keeps nothing goes on", async () => {
+    const w = world(); w.notes.get = () => null;
+    expect(await w.launch()).toMatch(/rejected/);
   });
 });
 
