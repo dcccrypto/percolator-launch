@@ -41,6 +41,8 @@ Under the margin line you can lose everything left, if the token's price is far 
 
 Adding or removing a device cancels an order of yours that has not filled yet, and can cancel a close you asked for with your wallet. Look at your position afterwards. Orders that another allowed device has signed ahead, for later, stay good. Orders signed by a device you have removed are refused.
 
+If the page is loaded again while a **Deposit and long** is on its way, it may tell you that the order was not sent. That notice belongs to the browser tab you pressed in: it does not name the market, and it does not know what a copy of the tab is doing. It says nothing once something else has gone through on your account in that market. Look at your position there before you press again.
+
 ## Gains are not promised
 
 A market pays only from its own money. A gain waits until the losing side has paid. Until then it cannot go to your wallet, and you cannot use it to open a position or make one larger. The losers may not be able to pay in full.
@@ -61,4 +63,5 @@ When losses use up a market's insurance fund, the market closes and everyone is 
 - After a very deep fall (more than about 90 %) a market has little room left. Holders can still leave.
 - If a token falls by about 99.9 % after its market was launched (99 % for one that was very cheap then) while somebody has a position, the market's price stops moving. It does not come back, even if the token does. No new positions can open, and the way out is for the market to end.
 - The price servers see an order before it fills.
+- A token's picture comes from hosts we do not run. While many of them are away, another token can show its letter instead of its picture, for a long time where nothing caches pictures in front of the site.
 - Some closes that you did not ask for are missing in the history, or stand there without side and price, sometimes without size too: when an account lost more than it had, when a market ended, and one of the two when positions are closed against each other. Your position and your money are read from the chain and stay right.

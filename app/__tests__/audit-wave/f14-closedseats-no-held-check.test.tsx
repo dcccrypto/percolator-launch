@@ -154,4 +154,16 @@ describe("F14: ClosedSeats omits press.held on close/end and leaks Wallet A's sa
     fireEvent.click(screen.getByTestId("closed-seat-take"));
     await waitFor(() => expect(unsay).toHaveBeenCalled()); expect(sessionStorage.length).toBe(0);
   });
+
+  it("... and one that the wallet turns down leaves both", async () => {
+    const wA = k(), seatAddr = k(); sessionStorage.clear();
+    const signTransaction = vi.fn(async () => { throw new Error("User rejected the request."); });
+    mocks.wallet = { publicKey: wA, signTransaction };
+    mocks.leftByWallet.set(wA.toBase58(), [{ address: seatAddr, pool: { program: k(), cfg: k(), percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, worth: 500n * U, position: null, steps: ["take"], wait: null }]);
+    const of = `${wA.toBase58()}/${seatAddr.toBase58()}`, unsay = vi.fn(); keepDeposit(of, { buys: true, amount: 100n * U, capital: 0n, seq: 1n }); toldDeposit(of, unsay);
+    render(<SWRConfig value={{ provider: () => new Map() }}><ClosedSeats ctx={{ dep: { risk: { program: k() } }, conn: {}, lean: {} } as any} wallet={wA} items={[]} /></SWRConfig>);
+    await waitFor(() => expect(screen.getByTestId("closed-seat-take")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("closed-seat-take"));
+    await waitFor(() => expect(screen.getByTestId("closed-seats-said")).toBeTruthy()); expect(signTransaction).toHaveBeenCalled(); expect(unsay).not.toHaveBeenCalled(); expect(sessionStorage.length).toBe(1);
+  });
 });

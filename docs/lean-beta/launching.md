@@ -8,7 +8,7 @@ A market has one source of liquidity: the person who launches it. That money is 
 
 Open **Launch** and search by name or mint address. The app says for each token whether it can have a market, and why not. It needs, among other things:
 
-- at least $25,000 in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora. A pool counts for at most twice its smaller side. DLMM pools do not count, and who owns them is not checked, also where a price reads one;
+- at least $25,000 in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora. A pool counts for at most twice its smaller side, and not at all when we find that one owner, or three, could empty it or leave too little in it (except the few we let in by name). DLMM pools do not count, and who owns them is not checked, also where a price reads one;
 - one pool with at least $5,500 on each side (the token, and SOL, USDC or USDT) near the price;
 - 24 hours of trading or more;
 - for an unverified token, nobody able to mint more of it or freeze holders.

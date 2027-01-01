@@ -5,6 +5,7 @@ import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-libr
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { SWRConfig } from "swr";
 import type { ReactNode } from "react";
+import bs58 from "bs58";
 
 const mockState = vi.hoisted(() => ({
   wallet: null as null | { publicKey: PublicKey | null; signTransaction: (tx: any) => Promise<any> },
@@ -16,6 +17,8 @@ const mockState = vi.hoisted(() => ({
   tx: null as null | { confirmationStatus: string; err: unknown },
   /** each question about a signature asks this first (it can wait, fail, or answer for itself) */
   asked: null as null | (() => Promise<null | { confirmationStatus: string; err: unknown } | undefined>),
+  /** the seat's transactions, newest first; null: the deposit's alone */
+  history: null as null | (() => Promise<{ signature: string; slot: number; err: unknown }[]>),
 }));
 
 const mockBuffers = vi.hoisted(() => vi.fn(async () => []));
@@ -34,6 +37,10 @@ import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
 const U = 1_000_000n, k = () => Keypair.generate().publicKey;
 const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
 
+/** the signature that `signs` gives back, as the seat's history lists it; and what can come after it */
+const DEPOSIT = { signature: bs58.encode(Buffer.alloc(64, 7)), slot: 101, err: null as unknown }, AFTER = { signature: "another", slot: 150, err: null as unknown };
+const sleep = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
 function setup() {
   const riskProg = k(), coreProg = k(), dex = k(), walletA = k(), cfgA = k(), cfgB = k(), mktA = k(), mktB = k();
   const poolA = { program: riskProg, cfg: cfgA, percolator: coreProg, dex, market: mktA, lpPortfolio: k(), rcPda: k() };
@@ -48,8 +55,8 @@ function setup() {
   mockState.readSeatView.mockImplementation(async (_c: any, pool: typeof poolA, owner: PublicKey) => mkView(pool, owner));
   mockState.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [100n * U, 100n * U], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
   mockState.wallet = { publicKey: walletA, signTransaction: async (t) => t };
-  mockState.tx = { confirmationStatus: "confirmed", err: null }; mockState.asked = null;
-  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[]) => { const own = await mockState.asked?.(); return { value: s.map(() => (own === undefined ? mockState.tx : own)) }; } }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
+  mockState.tx = { confirmationStatus: "confirmed", err: null }; mockState.asked = null; mockState.history = null;
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[], how?: { searchTransactionHistory?: boolean }) => { const own = await mockState.asked?.(); return { value: s.map(() => (how?.searchTransactionHistory ? (own === undefined ? mockState.tx : own) : null)) }; }, getSignaturesForAddress: async () => (mockState.history ? mockState.history() : [DEPOSIT]) }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
   const itemA = { riskCfg: cfgA, bySeat: true, seat: mkView(poolA, walletA), official: true, asset: "AAA" } as any;
   const itemB = { riskCfg: cfgB, bySeat: true, seat: mkView(poolB, walletA), asset: "BBB" } as any;
   return { riskProg, walletA, cfgB, ctx, itemA, itemB };
@@ -75,10 +82,10 @@ describe("the page is loaded again between the deposit and its order", () => {
   const later = (n: number) => { const real = Date.now(); vi.spyOn(Date, "now").mockReturnValue(real + n); };
   afterEach(() => vi.restoreAllMocks());
   /** Long, with $100 from the wallet, and the page goes while the wallet is open; the next load finds `capital` and `seq` in the seat */
-  const again = async (now: { capital: bigint; seq?: bigint; none?: true; /** the first trade here: there is no seat before the deposit */ first?: true; /** the deposit's transaction writes this browser's key too */ key?: true; /** the page went before the wallet answered */ unsigned?: true; /** what the chain has of the signed transaction */ tx?: null | { confirmationStatus: string; err: unknown }; asked?: () => Promise<null | { confirmationStatus: string; err: unknown } | undefined> }, wait = 0, amount = 100n) => {
-    const t = setup(), seats = mockState.readSeatView.getMockImplementation()!; if (now.first) { t.itemA.seat = null; mockState.readSeatView.mockImplementation(async () => null); }
+  const again = async (now: { capital: bigint; seq?: bigint; none?: true; /** the first trade here: there is no seat before the deposit */ first?: true; /** the deposit's transaction writes this browser's key too */ key?: true; /** the page went before the wallet answered */ unsigned?: true; /** what the chain has of the signed transaction */ tx?: null | { confirmationStatus: string; err: unknown }; asked?: () => Promise<null | { confirmationStatus: string; err: unknown } | undefined>; history?: () => Promise<{ signature: string; slot: number; err: unknown }[]> }, wait = 0, amount = 100n) => {
+    const t = setup(), seats = mockState.readSeatView.getMockImplementation()!; world = t; if (now.first) { t.itemA.seat = null; mockState.readSeatView.mockImplementation(async () => null); }
     const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => now.first ? expect(first.result.current.view).toBeNull() : expect(first.result.current.view).toBeTruthy());
-    if (now.tx !== undefined) mockState.tx = now.tx; if (now.asked) mockState.asked = now.asked;
+    if (now.tx !== undefined) mockState.tx = now.tx; if (now.asked) mockState.asked = now.asked; if (now.history) mockState.history = now.history;
     mockState.runPlan.mockImplementation((...a: unknown[]) => { if (now.key) void (a.find((x) => typeof x === "function") as () => Promise<unknown>)(); if (!now.unsigned) void signs(a[0]); return new Promise(() => {}); }); act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: amount * U }); });
     await waitFor(() => expect(mockState.runPlan).toHaveBeenCalled()); first.unmount();
     for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
@@ -88,7 +95,7 @@ describe("the page is loaded again between the deposit and its order", () => {
     const load = async () => { render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!; };
     reload = async (c) => { cleanup(); cap = c; return load(); }; return load();
   };
-  let desk: ReturnType<typeof useSeat>;
+  let desk: ReturnType<typeof useSeat>, world: ReturnType<typeof setup>;
   /** the same tab loaded once more, with `capital` in the seat by now */
   let reload: (capital: bigint) => Promise<string>;
   it("the deposit is in: said, with what to do", async () => {
@@ -110,8 +117,70 @@ describe("the page is loaded again between the deposit and its order", () => {
   // W1: the notice sends the reader to press again, and what it says is over with that press
   for (const [what, amount] of [['"Deposit and long"', { amount: 50n * U }], ["an order from what is there", undefined]] as const) it(`the next press (${what}) takes the notice down`, async () => {
     expect(await again({ capital: 600n })).toContain("The order was not sent.");
-    mockState.runPlan.mockImplementation(() => new Promise(() => {})); mockState.lane = { ...mockState.lane, send: vi.fn(() => new Promise(() => {})) }; act(() => { void desk.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, amount); });
+    mockState.runPlan.mockImplementation(async (deps: unknown) => { await signs(deps); return new Promise(() => {}); });
+    await goodKey(); act(() => { void desk.trade(ORDER, amount); });
     await waitFor(() => expect(document.body.textContent).not.toContain("The order was not sent."));
+    // the new "Deposit and long" keeps its own note; an order leaves none
+    expect(sessionStorage.length).toBe(amount ? 1 : 0);
+  });
+  const ORDER = { buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never;
+  /** this browser has a key that the seat takes, and the price servers hear the order */
+  const goodKey = async () => {
+    const key = Keypair.generate().publicKey, { browserKeys } = await import("@/lib/engine/addons/seat/keys"), was = mockState.readSeatView.getMockImplementation() as (...a: unknown[]) => Promise<{ seat: object }>;
+    await browserKeys().put(deriveSeat(world.riskProg, world.itemA.riskCfg, world.walletA)[0].toBase58(), { publicKey: key, sign: async () => new Uint8Array(64) } as never);
+    mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await was(...a); return { ...v, seat: { ...v.seat, keys: [{ place: 0, key, end: 1_000_000n }] } }; });
+    Object.assign(mockState.lane, { send: vi.fn((_d: unknown, _o: unknown, _k: unknown, stage: (s: "sent") => void) => { stage("sent"); return new Promise(() => {}); }) });
+  };
+  const SAID = "The order was not sent.", OLD = () => JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!) as { by: string; amount: string };
+  it("a wallet that sends by itself takes the notice down as soon as it is asked", async () => {
+    expect(await again({ capital: 600n })).toContain(SAID);
+    mockState.wallet!.signTransaction = undefined as never; Object.assign(mockState.wallet!, { signAndSendTransaction: () => new Promise(() => {}) });
+    mockState.runPlan.mockImplementation((deps: { wallet: { signAndSendTransaction: (t: unknown) => Promise<unknown> } }) => deps.wallet.signAndSendTransaction({}));
+    act(() => { void desk.trade(ORDER, { amount: 50n * U }); });
+    await waitFor(() => expect(document.body.textContent).not.toContain(SAID));
+  });
+  it("a press that the price servers cannot take leaves the notice", async () => {
+    expect(await again({ capital: 600n })).toContain(SAID);
+    Object.assign(mockState.lane, { state: () => ({ alive: 0, away: true, slot: 100n, prices: [], capUsd: null, minUsd: null }) });
+    await act(async () => { await desk.trade(ORDER); await sleep(); });
+    expect(mockState.runPlan).toHaveBeenCalledTimes(1); expect(document.body.textContent).toContain(SAID);
+  });
+  it("a \"Deposit and long\" that the wallet turns down leaves the notice", async () => {
+    expect(await again({ capital: 600n })).toContain(SAID);
+    mockState.wallet!.signTransaction = async () => { throw new Error("User rejected the request."); };
+    mockState.runPlan.mockImplementation((deps: unknown) => signs(deps));
+    await act(async () => { await desk.trade(ORDER, { amount: 50n * U }); await sleep(); });
+    expect(document.body.textContent).toContain(SAID); expect(sessionStorage.length).toBe(0);
+  });
+  for (const [what, how] of [["an order that this device may not sign", "order"], ["a \"Deposit and long\" that stops before the wallet", "plan"], ["a \"Deposit and long\" that the wallet turns down", "no"]] as const) it(`${what} keeps the note of a deposit still on its way`, async () => {
+    expect(await again({ capital: 500n })).toBe("read"); expect(OLD().by).toBe("the load before");
+    if (how === "no") mockState.wallet!.signTransaction = async () => { throw new Error("User rejected the request."); };
+    mockState.runPlan.mockImplementation(how === "plan" ? async () => { throw new Error("The rent could not be read."); } : (deps: unknown) => signs(deps));
+    await act(async () => { await desk.trade(ORDER, how === "order" ? undefined : { amount: 50n * U }); await sleep(); });
+    expect(OLD().by).toBe("the load before"); expect(OLD().amount).toBe(`${100n * U}`);
+  });
+  // money is money: after anything else on the seat, none of what is there is told as this deposit's
+  it("something else went through after the deposit (paid out, other money paid in): nothing is said", async () => {
+    expect(await again({ capital: 560n, history: async () => [{ ...AFTER, signature: "paid-in", slot: 170 }, AFTER, DEPOSIT] })).toBe("read"); expect(sessionStorage.length).toBe(0);
+  });
+  it("the first trade here, and the account was closed and opened again since: nothing is said", async () => {
+    expect(await again({ capital: 100n, seq: 9_835_446_272n, first: true, history: async () => [AFTER, DEPOSIT] })).toBe("read"); expect(sessionStorage.length).toBe(0);
+  });
+  it("a transaction that failed after the deposit changes nothing", async () => {
+    expect(await again({ capital: 600n, history: async () => [{ ...AFTER, err: { InstructionError: [0, "x"] } }, DEPOSIT] })).toContain(SAID);
+  });
+  for (const [what, first] of [["cannot be asked", () => Promise.reject(new Error("429"))], ["does not list the deposit yet", () => Promise.resolve([])]] as const) it(`a node whose history ${what}: the note stays and is told once it answers`, async () => {
+    let n = 0; expect(await again({ capital: 600n, history: () => (n++ < 1 ? first() : Promise.resolve([DEPOSIT])) })).toBe("read"); expect(sessionStorage.length).toBe(1);
+    await waitFor(() => expect(document.body.textContent).toContain(SAID), { timeout: 8_000 });
+  }, 15_000);
+  it("a node that takes 3 s is waited for, and the deposit is told", async () => {
+    expect(await again({ capital: 600n, asked: () => new Promise((r) => setTimeout(() => r(undefined), 3_000)) })).toBe("read");
+    await waitFor(() => expect(document.body.textContent).toContain(SAID), { timeout: 8_000 });
+  }, 15_000);
+  it("an answer that arrives after the page is gone changes nothing: the note stays", async () => {
+    let answer!: () => void; const held = new Promise<undefined>((r) => { answer = () => r(undefined); });
+    expect(await again({ capital: 600n, asked: () => held })).toBe("read");
+    cleanup(); await act(async () => { answer(); await sleep(); }); expect(sessionStorage.length).toBe(1);
   });
   // W5: "twice in a row", a note with no signature, and a page with no connection
   it("nothing there, then a question that fails, then nothing there: that is not twice in a row, and the note stays", async () => {

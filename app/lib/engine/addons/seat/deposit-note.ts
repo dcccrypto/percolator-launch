@@ -2,6 +2,8 @@
  * "Deposit and long" is two things: the wallet's transaction and, once that is in, the order. A page that is loaded again in between loses the second one without a word, while the money sits in
  * the market. So the press notes itself in this tab before the wallet opens, and a page that finds a note of an earlier load looks whether the deposit came in and says what is missing.
  */
+import type { Connection, PublicKey } from "@solana/web3.js";
+
 export interface DepositNote { /** the page load it was made by */ by: string; buys: boolean; /** atoms; 0 = the wallet only let this browser trade */ amount: string; /** free collateral and order number before it */ capital: string; seq: string; at: number; /** the deposit's own transaction takes one order number (it writes this browser's key) */ took?: 1; /** what the wallet gave for the deposit when it signed (more than one if it was asked again) */ sigs?: string[]; /** order went out and may still land until this time (ms) */ wait?: number }
 export const ORDER_WAIT_MS = 20_000;
 const KEY = "pco-deposit:", OPEN_MS = 90_000, page = `${Math.random()}`;
@@ -13,7 +15,26 @@ export function keepDeposit(of: string, n: { buys: boolean; amount: bigint; capi
 /** takes the notice of this market's note off the page: set by whoever showed it */
 const told = new Map<string, () => void>();
 export const toldDeposit = (of: string, unsay: () => void): void => { told.set(of, unsay); };
-export const dropDeposit = (of: string): void => { told.get(of)?.(); told.delete(of); try { store()?.removeItem(KEY + of); } catch { /* the same */ } };
+export const unsayDeposit = (of: string): void => { told.get(of)?.(); told.delete(of); };
+export const dropDeposit = (of: string): void => { unsayDeposit(of); try { store()?.removeItem(KEY + of); } catch { /* the same */ } };
+/** the note as it stands now: the returned call puts that back, for a press that wrote over it and never went out */
+export function asItStands(of: string): () => void {
+  let was: string | null = null; try { was = store()?.getItem(KEY + of) ?? null; } catch { /* no store */ }
+  return () => { try { if (was === null) store()?.removeItem(KEY + of); else store()?.setItem(KEY + of, was); } catch { /* the same */ } };
+}
+/** a wallet that says when a press goes out: once it has signed, or, where it sends by itself, once it is asked */
+export function goingOut<W extends { signTransaction?: unknown; signAndSendTransaction?: unknown }>(wallet: W, goes: () => void): W {
+  const wrap = (f: unknown, signsOnly: boolean) => f && (async (...a: unknown[]) => { if (!signsOnly) goes(); const r = await (f as (...a: unknown[]) => Promise<unknown>)(...a); if (signsOnly) goes(); return r; });
+  return { ...wallet, signTransaction: wrap(wallet.signTransaction, true), signAndSendTransaction: wrap(wallet.signAndSendTransaction, false) } as W;
+}
+/** what the history of the seat says of a confirmed deposit. Money is money: after anything else that went through on the seat, none of what is there can be told as that deposit's. "since": something has. Throws when the node asked does not list the deposit yet */
+export async function sinceDeposit(conn: Pick<Connection, "getSignaturesForAddress">, seat: PublicKey, deposit: { sigs: string[]; slot: number }, /** no node that is behind this answers */ atLeast?: bigint): Promise<true | "since"> {
+  const list = await conn.getSignaturesForAddress(seat, { limit: 25, ...(atLeast === undefined ? {} : { minContextSlot: Number(atLeast) }) }, "confirmed");
+  const i = list.findIndex((x) => !x.err && deposit.sigs.includes(x.signature));
+  if ((i < 0 ? list.filter((x) => x.slot > deposit.slot) : list.slice(0, i)).some((x) => !x.err)) return "since";
+  if (i < 0) throw new Error("the node does not list the deposit yet");
+  return true;
+}
 /** the note of an earlier load of this page; one of this load belongs to a press that is still told on the page */
 export function depositLeft(of: string, by = page): DepositNote | null {
   try { const n = JSON.parse(store()?.getItem(KEY + of) ?? "null") as DepositNote | null; return n && n.by !== by && typeof n.at === "number" && (n.wait === undefined || typeof n.wait === "number") && /^\d+$/.test(n.amount) && /^-?\d+$/.test(n.capital) && /^\d*$/.test(n.seq) && (n.sigs === undefined || (Array.isArray(n.sigs) && n.sigs.every((x) => typeof x === "string"))) ? n : null; } catch { return null; }

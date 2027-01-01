@@ -20,7 +20,7 @@ import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
 import type { EnginePlan } from "@/lib/engine/types";
 import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
-import { dropDeposit } from "@/lib/engine/addons/seat/deposit-note";
+import { dropDeposit, goingOut } from "@/lib/engine/addons/seat/deposit-note";
 import { ownWish, waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
 import { ASK_LIMIT, ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { slotsToText } from "@/lib/engine/slot-time";
@@ -80,11 +80,13 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
   const unread = r.data ? r.data.unread : r.error ? 1 : 0;
   if (!ctx || !wallet || (!rows.length && !unread && !said)) return null;
   const act = async (s: Left, step: Step) => {
-    if (!pressed.take()) return; dropDeposit(`${wallet.toBase58()}/${s.address.toBase58()}`); /* as on the trade page: what an earlier load left undone is not said over a new press */ setBusy(s.address.toBase58()); setNow(PREPARING); setSaid(null);
+    if (!pressed.take()) return; setBusy(s.address.toBase58()); setNow(PREPARING); setSaid(null);
     try {
       // what closes all of a position is for the one that stood here at the press, and is read again for every plan
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined);
-      const go = (plan: () => Promise<EnginePlan>) => runPlan({ ctx, ...p.deps(w, wallet), onStatus: setNow }, "Waiting for your wallet…", plan), base = { ctx, pool: s.pool, wallet };
+      /* as on the trade page: what an earlier load left undone is not said over a press that goes out */
+      const signs = goingOut(w, () => dropDeposit(`${wallet.toBase58()}/${s.address.toBase58()}`));
+      const go = (plan: () => Promise<EnginePlan>) => runPlan({ ctx, ...p.deps(signs, wallet), onStatus: setNow }, "Waiting for your wallet…", plan), base = { ctx, pool: s.pool, wallet };
       const { plan, signature } = step === "take" ? await sendLeave(base, go) : await go(async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step](base); });
       // the program may end an asked close without a fill, and that is no error
       const then = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, then, s.forced && !ownWish(s), s.forced && ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(then) } : null;

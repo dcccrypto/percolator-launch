@@ -21,12 +21,13 @@ export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "kno
     if (asked.current.at !== n.at) asked.current = { at: n.at, times: 0, empty: 0 };
     let gone = false, t: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined;
     const look = (ms: number) => { t = setTimeout(() => setTick((x) => x + 1), ms); };
-    /* true: the chain has it; false: no confirmed, error-free transaction, or no signature to ask about; null: it could not be asked */
+    /* true: the chain has it and nothing has gone through on the seat since; "since": it has, and something has; false: no confirmed, error-free transaction, or no signature to ask about; null: it could not be asked */
     const question = n.sigs?.length ? Promise.race([d.confirmed(n.sigs).catch(() => null), new Promise<null>((r) => { late = setTimeout(() => r(null), ANSWER_MS); })]) : Promise.resolve(false); // a node can take a question and never answer it
     void question.then((own) => {
       clearTimeout(late);
       // a press made while this was asked has dropped the note, or put its own there: nothing is said of the old one, and the new one stays
       if (gone || depositLeft(of)?.at !== n.at) return;
+      if (own === "since") { dropDeposit(of); return; } // the money that is there can be somebody else's by now
       const a = asked.current; if (own === false) a.empty ||= performance.now(); else a.empty = 0;
       // "could not be asked" is not "not there", and one empty answer is not the last word: until then the note does not get old
       const sure = own === true || !n.sigs?.length || (own === false && performance.now() - a.empty >= 1_500);
