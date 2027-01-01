@@ -132,6 +132,14 @@ describe("a launch and the lock", () => {
       expect(notesOf(b.store)).toEqual([]);
     }
   });
+  it("(g) ... and another tab filled it meanwhile and it is over: the press names the USDC in the vault, and the stake", async () => {
+    for (const says of [MARKET_ENDED_SIGNED, MARKET_CLOSED]) {
+      Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], openSays: says, enable: { stage: "ready", closed: true } });
+      const b = browser(), r = await b.press({ said: false });
+      expect(r.said).toBe(`${ENDED_FILLED} Withdraw your insurance stake there too.`);
+      expect(notesOf(b.store)).toEqual([]);
+    }
+  });
   it("(h) the stake went in with the price: the press that filled an ended market names it too", async () => {
     for (const together of [true, false]) {
       Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], opened: { stage: "ready", closed: true } });
