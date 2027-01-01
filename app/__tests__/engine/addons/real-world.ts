@@ -7,6 +7,7 @@ import { deploymentFromManifest, companions } from "@percolator/lean";
 import { LeanAdapter } from "@/lib/engine/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { PROGRAM_LOADER, newSharesThere, programDataOf } from "@/lib/engine/addons/views/programs-now";
+import { lockOf } from "@/lib/engine/addons/views/lock";
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world is not in its package, so it has no types here */
 type Any = any;
 export const SDK = process.env.LEAN_SDK, U = 1_000_000n;
@@ -18,11 +19,20 @@ const simulate = (w: Any) => async (tx: VersionedTransaction, o?: { accounts?: {
   const r = w.svm.simulateTransaction(getTransactionDecoder().decode(t.serialize()) as never), ok = typeof r.postAccounts === "function", after = ok ? r.postAccounts() as { address: string; data: Uint8Array }[] : [];
   return { value: { err: ok ? null : "failed", logs: [], accounts: o?.accounts?.addresses.map((k) => { const a = after.find((x) => x.address === k); return a ? { data: [Buffer.from(a.data).toString("base64"), "base64"] } : null; }) } };
 };
+/** for a file whose rows are about a pool made before the program update: it has no creator's lock, such pools are still on devnet, and the programs serve them by the rules of before. From this call on, the pools of the file's worlds carry none. The rows of a file that calls this say nothing about a locked pool: the creator's way out of one is locked-pool-exit.it.test.ts, a stake under its notice is stake-lock.it.test.ts */
+let beforeTheLock = false;
+export const poolsFromBeforeTheLock = (): void => { beforeTheLock = true; };
+function takeTheLockOff(w: Any, cfg: PublicKey): void {
+  const d = w.data(cfg) as Buffer;
+  if (!lockOf(d)) throw new Error("the test world's pool has no lock to take off");
+  d[6]! &= 0x7f; d.fill(0, 200, 232); w.setData(cfg, w.addons.riskController, d);
+}
 /** one market with its pool, three price servers and a node */
-export async function realWorld(kind: "user" | "verified" = "user", price = 100n * U + 37n, /** what the pool of a user market starts with, quote atoms; not given = the world's own amount */ money?: bigint, /** of the trading fee; not given = what FEE_PARTS says (the SDK's test world reads it) */ parts?: 3 | 4) {
+export async function realWorld(kind: "user" | "verified" = "user", price = 100n * U + 37n, /** what the pool of a user market starts with, quote atoms; not given = the world's own amount */ money?: bigint, /** of the trading fee; not given = three, the world's own */ parts?: 3 | 4) {
   const [{ LaunchWorld, ORDERS_DIR }, { OrderDesk }, { stackManifest }] = await Promise.all([at("launch-world"), at("order-desk"), at("manifest")]);
-  const was = process.env.FEE_PARTS; if (parts) process.env.FEE_PARTS = `${parts}`;
-  let w: Any, x: Any; try { w = new LaunchWorld(undefined, ORDERS_DIR); x = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money }); } finally { if (was === undefined) delete process.env.FEE_PARTS; else process.env.FEE_PARTS = was; }
+  const w: Any = new LaunchWorld(undefined, ORDERS_DIR); if (parts === 4) w.fourParts();
+  const x: Any = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money });
+  if (beforeTheLock && kind === "user") takeTheLockOff(w, x.keys.cfg);
   const wallet = Keypair.generate(); w.fund(wallet.publicKey);
   for (let i = 0; i < 5; i++) w.tick(x, price);
   const desk: Any = new OrderDesk(w, x); desk.price = price;

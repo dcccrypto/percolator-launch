@@ -9,7 +9,9 @@ import { STATUS, companions, startWindDown } from "@percolator/lean";
 import { readLiquidity, withdrawPress } from "@/lib/engine/addons/views/lp-withdraw";
 import { freeOf } from "@/lib/engine/addons/views/start-money";
 import { invalidateReads } from "@/lib/engine/poll";
-import { SDK, U, deliver, realWorld, sitDown, walletOf } from "./real-world";
+import { SDK, U, deliver, realWorld, sitDown, walletOf, poolsFromBeforeTheLock } from "./real-world";
+
+poolsFromBeforeTheLock();
 
 const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U, DAY = 216_000n;
 async function world() {

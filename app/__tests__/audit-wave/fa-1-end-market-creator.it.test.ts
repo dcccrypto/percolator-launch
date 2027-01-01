@@ -18,7 +18,9 @@ import { lockLine, readLiquidity, withdrawPress } from "@/lib/engine/addons/view
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
 import { invalidateReads } from "@/lib/engine/poll";
-import { SDK, U, deliver, realWorld, sitDown, walletOf } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, walletOf, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 
 const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U, DAY = 216_000n;
 const say = (t: string) => process.stderr.write(`${t}\n`);

@@ -4,10 +4,11 @@
  * Refresh of the trader and of the vault, so the vault's money is counted after its unsettled result. Run with scripts/real.sh (needs LEAN_SDK and the program files).
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { companions, fundingCfg, readStake, simulateRefresh, type Portfolio } from "@percolator/lean";
+import { companions, readStake, simulateRefresh, type Portfolio } from "@percolator/lean";
 import nacl from "tweetnacl";
 import { SDK, deliver, realWorld } from "../engine/addons/real-world";
 import { planEnter } from "@/lib/engine/addons/seat/plans";
@@ -33,7 +34,7 @@ const SEEDS = Number(process.env.R6_SEEDS ?? 7);
 
 async function world(money: bigint, funding = false, parts?: 3 | 4) {
   const { LaunchWorld } = await import(/* @vite-ignore */ `${SDK}/test/e2e/launch-world.ts`), was = LaunchWorld.prototype.launch;
-  if (funding) LaunchWorld.prototype.launch = function (k: any, s: any, f: any, terms: any, relay: any) { return was.call(this, k, s, f, { ...terms, fundingCfg: fundingCfg(50n, 10_000n) }, relay); };
+  if (funding) LaunchWorld.prototype.launch = function (k: any, s: any, f: any, terms: any, relay: any) { return was.call(this, k, s, f, { ...terms, fundingCfg: FUNDING_CFG }, relay); };
   let s: any; try { s = await realWorld("user", 100n * U, money, parts); } finally { LaunchWorld.prototype.launch = was; }
   const { w, desk, x } = s, pool = x.keys, dex = await s.ctx.lean.client.getDex();
   Object.assign(s.conn, { getBalance: async () => 0 }); vi.spyOn(Date, "now").mockImplementation(() => Number(w.time) * 1000); invalidateReads(); forgetScans();
