@@ -83,6 +83,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
       {res?.error && res.again && <p data-testid="token-search-busy" role="status" className="mt-2 text-soft">Token search is busy. Still searching…</p>}
       {res?.error && !res.again && <p data-testid="token-search-error" role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-warn">{res.error} <Button onClick={() => setTries((n) => n + 1)}>Retry</Button></p>}
       {res?.results?.length === 0 && <p data-testid="token-none" className="mt-2 text-soft">No token found for “{res.q}”.</p>}
+      {res?.results && res.q === query && !res.results.some((t) => t.check.status === "ok" || t.check.later) && <p data-testid="token-none-yet" className="mt-2 text-soft">No token yet? This site does not make one: a market needs a token that already trades on Solana Mainnet.</p>}
       {!!res?.results?.length && (
         <ul data-testid="token-results" className="mt-2 max-h-[30rem] overflow-y-auto rounded-panel border border-line">
           {res.results.map((t) => {

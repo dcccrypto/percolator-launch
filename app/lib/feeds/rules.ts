@@ -249,7 +249,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);
   if (usable.length && !first) no(FEE_UNREAD);
   if (ageHours === null) no(AGE_UNREAD);
-  else if (ageHours < cfg.minAgeHours) no(`This token is too new. Its oldest pool is ${hours(ageHours)} old; a market needs at least ${cfg.minAgeHours} hours.`);
+  else if (ageHours < cfg.minAgeHours) no(`This token is too new. Its oldest pool is ${hours(ageHours)} old; a market needs at least ${cfg.minAgeHours} hours, so it is old enough in ${cfg.minAgeHours - ageHours < 1 ? "less than an hour" : `about ${Math.round(cfg.minAgeHours - ageHours)} h`}.`);
   // what the market starts at: its own first pool's price (none: a reason above says why)
   const price = picked[0]?.priceUsd ?? ref?.priceUsd;
   if (price === undefined) return out;

@@ -43,6 +43,9 @@ describe("token rules", () => {
   it("age: under 24 h refused, under 7 d flagged new, unknown refused", () => {
     const at = (h: number) => run({ pools: [pool({ createdAtMs: NOW - h * HOUR })] });
     expect(at(23.9).reasons[0]).toMatch(/23 hours old.*at least 24 hours/);
+    // when it is old enough is said with it
+    expect(at(1.2).reasons[0]).toBe("This token is too new. Its oldest pool is 1 hour old; a market needs at least 24 hours, so it is old enough in about 23 h.");
+    expect(at(23.9).reasons[0]).toContain("so it is old enough in less than an hour.");
     expect(at(24)).toMatchObject({ status: "ok", flags: ["new"] });
     expect(at(167.9).flags).toContain("new");
     expect(at(168).flags).not.toContain("new");

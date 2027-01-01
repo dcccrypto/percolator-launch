@@ -46,6 +46,7 @@ export function LeanHome() {
             <ButtonLink href="/trade" kind="act" size="l" data-testid="landing-trade">{devnet ? "Start trading with test money" : "Start trading"}</ButtonLink>
             <ButtonLink href="/create" size="l" data-testid="landing-launch">Launch a market</ButtonLink>
           </div>
+          <p data-testid="landing-creator-line" className="mt-3 max-w-[60ch] text-soft">A market you launch pays you a share of its fees when it is traded, and traders can win all of the vault you put into it.</p>
           {devnet ? (
             <p data-testid="landing-devnet-line" className="mt-3 max-w-[60ch] text-soft">
               Test USDC and SOL are free. Nothing here is real money. <Link href="/try" data-testid="landing-try-link" className="-my-2.5 inline-block py-2.5 text-act hover:underline">How to try it</Link>
