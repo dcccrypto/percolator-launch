@@ -225,9 +225,9 @@ html {
 
   /* ─── Semantic Theme Colors ─── */
 
-  --font-sans: var(--font-geist), system-ui, sans-serif; /* words */
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
-  --font-display: var(--font-outfit), system-ui, sans-serif; /* the name, market names, page titles */
+  --font-sans: var(--font-geist-rest), var(--font-geist), system-ui, sans-serif; /* words */
+  --font-mono: var(--font-jetbrains-mono-rest), var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
+  --font-display: var(--font-outfit-rest), var(--font-outfit), system-ui, sans-serif; /* the name, market names, page titles */
 
   /* Custom Animations & Keyframes for Tailwind v4 */
   --animate-shimmer-sweep: shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
