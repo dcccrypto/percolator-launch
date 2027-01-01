@@ -176,12 +176,15 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const lowSol = !!owner && lamports !== undefined && lamports < holds;
   /** the figure Details hold as "You earn" */
   const earns = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split).net : null;
-  /** why the button is off, said in it; what turns it off is `canLaunch` alone */
-  const why = canLaunch || T.busy ? null
+  /** a wallet that signs one step at a time is stopped at a later step without the floor, with the first ones paid: the press's own check (flow.ts) counts `needs` alone */
+  const stepShort = lowSol && !wallet.signAllTransactions;
+  /** why the button is off, said in it; what turns it off is `canLaunch` and `stepShort` */
+  const why = (canLaunch && !stepShort) || T.busy ? null
     : T.offer?.phase === "failed" ? (T.offer.full ? "No room for new tokens now" : "The check did not finish")
     : T.offer?.phase !== "ready" ? "Checking the pool's owners"
     : short ? `Not enough test USDC: you have ${usdc(usdcBalance!)}`
     : problems.length ? "Change the amounts"
+    : stepShort ? "Not enough devnet SOL"
     : mustTick && !ticked ? "Copied name: tick the check" : null;
 
   /** what the button and "You pay" do not say already: too little money is said by them */
@@ -205,7 +208,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!T.busy && half.map((u) => (
         <Notice key={u.record} tone="warn" testid={`launch-unfinished-${u.record}`} className="flex-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made", lock).needs)} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. ${rules.lock ? LOCK_PLAIN : `One open position, however small, keeps it locked in. ${START_STAYS}`}${lock && !u.buffered && u.lockable !== false ? ` ${rules.lock ? "The program holds what you start with in the insurance fund too. Until then it pays traders' losses, so it can get smaller." : HELD_RULE}` : ""}`}{rules.lock ? <> <Help label="the lock">{LOCK_RULE}</Help></> : null}</span></p>
+            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made", lock).needs + (wallet.signAllTransactions ? 0 : SOL_FLOOR_LAMPORTS))} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. ${rules.lock ? LOCK_PLAIN : `One open position, however small, keeps it locked in. ${START_STAYS}`}${lock && !u.buffered && u.lockable !== false ? ` ${rules.lock ? "The program holds what you start with in the insurance fund too. Until then it pays traders' losses, so it can get smaller." : HELD_RULE}` : ""}`}{rules.lock ? <> <Help label="the lock">{LOCK_RULE}</Help></> : null}</span></p>
             <div className="flex gap-2">
               <Button data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
               {u.unsure && <Button kind="quiet" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}
@@ -263,7 +266,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
                   {/* the dial is put away while a launch runs: the vault is said here then */}
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
                   <Fact label="Incl. insurance" sub={`can be lost, like the vault; ${!lock ? "stays in while the market runs, a rule of this site for now" : rules.lock ? "locked in too" : "the program holds it until the market has ended, or 7 days after a public notice"}`}>{usdc(choices.bufAmount)} USDC</Fact>
-                  {!T.busy && ctx.dep?.launcher ? <Fact label="You earn" sub={`per ${dollars(Number(EXAMPLE_OPEN / 1_000_000n))} traders open, before the price moves`}>{earns === null ? (splitRead.error ? "–" : "…") : <span className={earns < 0n ? "text-short" : "text-long"}>{earns < 0n ? `−${cents(-earns)}` : `+${cents(earns)}`}</span>}</Fact> : null}
+                  {!T.busy && ctx.dep?.launcher ? <Fact label="You earn" sub={`per ${dollars(Number(EXAMPLE_OPEN / 1_000_000n))} traders open, most of it into your vault, before the price moves`}>{earns === null ? (splitRead.error ? "–" : "…") : <span className={earns < 0n ? "text-short" : "text-long"}>{earns < 0n ? `−${cents(-earns)}` : `+${cents(earns)}`}</span>}</Fact> : null}
                 </Facts>
                 {/* a locked pool says when in the sentence beside what can be lost (LaunchRisk) */}
                 {!T.busy && !rules.lock && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{`${START_STAYS} ${NO_END}`} <Help label="when it comes back">{`${START_RULE} What is above it you can take out while nobody has a position.`} {lock ? HELD_RULE : STAKE_RULE}</Help></p>}
@@ -273,7 +276,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">{sureHalf ? "Launching here makes a second market and pays again. Finish launch is above." : "Your earlier launch may still arrive: see above. Launching here may make a second market and pay again."}</p>}
               {!wallet.publicKey ? (
                 <div className="flex flex-col [&_button]:min-h-11 [&_button]:w-full"><ConnectButton /></div>
-              ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
+              ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch || stepShort} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
               {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough devnet SOL for setup: you have {(Math.floor(lamports! / 1e6) / 1e3).toFixed(3)}, your wallet needs {terms ? "" : "at least "}{(Math.ceil(holds / 1e6) / 1e3).toFixed(3)}.</p>}
               {!T.busy && (short || lowSol) ? faucet : null}
               {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.error}</p>}

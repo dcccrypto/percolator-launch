@@ -419,7 +419,7 @@ describe("what a creator reads before paying (creator-first-0101)", () => {
   const inSight = () => { const page = screen.getByTestId("launch-panel").cloneNode(true) as HTMLElement; page.querySelectorAll('details, [popover]').forEach((d) => d.remove()); return page.textContent!; };
   it("'You earn' stands in the box of 'You pay', with the figure that Details hold", async () => {
     h.split = SPLIT; await picked(); const net = text("launch-earn-net")!; expect(net).toMatch(/^\+\$\d+\.\d\d$/);
-    expect(text("launch-pay")).toContain(`You earn${net}per $1,000 traders open, before the price moves`); expect(screen.getByTestId("launch-pay").closest("details")).toBeNull();
+    expect(text("launch-pay")).toContain(`You earn${net}per $1,000 traders open, most of it into your vault, before the price moves`); expect(screen.getByTestId("launch-pay").closest("details")).toBeNull();
     fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "3" } }); await tick(1); expect(text("launch-earn-net")).not.toBe(net); expect(text("launch-pay")).toContain(text("launch-earn-net")!);
   });
   it("the fee split is not read: no figure is made up", async () => { await picked(); expect(text("launch-pay")).toContain("You earn–"); expect(text("launch-pay")).not.toMatch(/\+\$\d/); });
@@ -442,6 +442,16 @@ describe("what a creator reads before paying (creator-first-0101)", () => {
     offers.push(() => new Promise<Response>(() => {}));
     await picked({ ctx: { conn: { getBalance: async () => 4_000_000 }, dep: { launcher: {}, pushFeed: {} } } as never });
     await vi.waitFor(() => expect(text("launch-low-sol")).toMatch(/^Not enough devnet SOL for setup: you have 0\.004, your wallet needs at least [\d.]+\.$/));
+  });
+  it("a wallet that signs one step at a time is not let start with too little: a later step would be refused with the first ones paid", async () => {
+    const low = { conn: { getBalance: async () => 4_000_000 }, dep: { launcher: {}, pushFeed: {} } } as never;
+    h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked({ ctx: low }); await tick(20);
+    expect(submit().disabled).toBe(true); expect(submit().textContent).toContain("Not enough devnet SOL");
+  });
+  it("finishing a launch counts the floor too for a wallet that signs one step at a time", async () => {
+    const record = key().toBase58(), market = key().toBase58(), quoted = async () => { h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); return Number(/\+ up to ([\d.]+) SOL setup/.exec(text("launch-finish-costs")!)![1]); };
+    const all = await quoted(); cleanup(); h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t };
+    expect((await quoted()).toFixed(3)).toBe((all + 0.01).toFixed(3));
   });
   it("a search with nothing to pick says that this site makes no token", async () => {
     const NONE = "No token yet? This site does not make one: a market needs a token that already trades on Solana Mainnet.";
