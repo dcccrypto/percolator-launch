@@ -23,7 +23,7 @@ it("comes once the chart stands, and not before", async () => {
   await later(15_000);
   expect(log).toEqual(["own data asked"]);
   chartStands();
-  await later(3_000);
+  await later(400); // no idle moment is waited for while the chart settles
   expect(log).toEqual(["own data asked", "markets", "create", "stake", "portfolio"]);
 });
 

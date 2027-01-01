@@ -7,7 +7,7 @@
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
-import { codeOf, noChart, whenChartStands } from "@/lib/chart-first";
+import { codeOf, mayFetchAhead, noChart, whenChartStands } from "@/lib/chart-first";
 import { prefetchOnIdle } from "@/lib/prefetch-on-idle";
 import { libraryForThisVisit } from "@/lib/tv/ahead";
 import { PageLoading } from "./PageLoading";
@@ -27,7 +27,9 @@ function fetchNextPages() {
   const line = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
   if (asked || line?.saveData || line?.effectiveType?.endsWith("2g")) return;
   asked = true;
-  setTimeout(() => whenChartStands(() => prefetchOnIdle([async () => { for (const load of nextPages) await load().catch(() => {}); }])), 3_000); // a failed one is asked again by the page itself
+  const load = (withinMs?: number) => prefetchOnIdle([async () => { for (const next of nextPages) await next().catch(() => {}); }], withinMs);
+  // what has waited for the chart goes on soon: a chart that settles leaves the browser no idle moment for seconds
+  setTimeout(() => { if (mayFetchAhead()) load(); else whenChartStands(() => load(300)); }, 3_000); // a failed one is asked again by the page itself
 }
 /** the same page, which says when it is on the screen (its own effects, the ones that ask for data, run before this one) */
 const first = <P extends object>(load: Load<P>, at = ""): Load<P> => () => load().then(({ default: Page }) => ({
