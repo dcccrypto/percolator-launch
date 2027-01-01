@@ -5,15 +5,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false, looks: 0 }));
-vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false, slow: false, reads: 0 }));
+vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => { h.reads++; return h.stakes; } }));
 vi.mock("@/lib/engine/addons/launcher/lock", async (o) => ({ ...(await o<object>()), publicHeld: async () => h.held }));
 vi.mock("@/lib/engine/addons/views/opening-stake", async (o) => ({ ...(await o<object>()), readHold: async () => h.hold, readStand: async () => ({ hold: h.hold, later: false }) }));
 vi.mock("@/lib/engine/addons/buffer", async (o) => ({ ...(await o<object>()), readBuffer: async () => ({ money: 200_000_000n, closed: false, withdrawDelaySlots: 150n, cooldownSlots: 0n }), ...Object.fromEntries(["planBufferAsk", "planBufferTake", "planLockedAsk", "planLockedTake"].map((k) => [k, async () => { h.pressed.push(k); return {}; }])) }));
 vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://history.test" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { await plan(); return { signature: "s" }; } }));
-vi.mock("@/lib/engine/addons/seat/plans", () => ({ stakeEndStillPriced: async () => { h.looks++; return h.priced; }, planStakeEnd: async () => { h.pressed.push("planStakeEnd"); return {}; } }));
+vi.mock("@/lib/engine/addons/seat/plans", () => ({ stakeEndStillPriced: async () => (h.slow ? new Promise<boolean>(() => {}) : h.priced), planStakeEnd: async () => { h.pressed.push("planStakeEnd"); return {}; } }));
 import { BufferBlock, BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { useStakeOffered } from "@/components/lean/addons/useStakeRule";
 import type { HeldStake } from "@/lib/engine/addons/buffer";
@@ -31,7 +31,7 @@ const stake = (dollars: bigint, lock?: HeldStake["lock"], asked?: bigint) => { c
 /** a deployment with markets of anybody's: there the site's own rule applies */
 const ours = { ...(ctx as object), dep: { risk: { program: key() } } } as never;
 const show = (c: never = ctx, block = false) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{block ? <BufferBlock ctx={c} wallet={wallet} market={market} balance={500n * U} /> : <BufferPanel ctx={c} wallet={wallet} market={market} />}</SWRConfig>);
-beforeEach(() => { h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; h.priced = false; h.looks = 0; vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
+beforeEach(() => { h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; h.priced = false; h.slow = false; h.reads = 0; vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const settled = () => new Promise((r) => setTimeout(r, 40)), said = async () => (await screen.findByTestId("buffer-locked")).textContent;
 
@@ -71,12 +71,19 @@ describe("a stake in a lock, in the panel", () => {
     v.rerender(of(key())); await screen.findByTestId("buffer-end"); expect(screen.queryByTestId("buffer-end-ask")).toBeNull();
     fireEvent.click(screen.getByTestId("buffer-end")); const yes = screen.getByTestId("buffer-end-yes"); fireEvent.click(yes); fireEvent.click(yes); await settled(); expect(h.pressed).toEqual(["planStakeEnd"]);
   });
-  it("whether a price can still come is a whole plan with a trial run on the chain: asked once in ten minutes, and again after a press", async () => {
+  it("a market that can no longer get a price is offered for ending within a minute", async () => {
     h.stakes = [stake(200n, { ...LOCKED, ends: "end" })]; h.priced = true; vi.useFakeTimers();
     try {
-      show(); await vi.advanceTimersByTimeAsync(3_600_000); expect(h.looks).toBeGreaterThanOrEqual(6); expect(h.looks).toBeLessThanOrEqual(7);
-      h.priced = false; await vi.advanceTimersByTimeAsync(600_000); const before = h.looks; // now it can be ended, and the page offers that
-      fireEvent.click(screen.getByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await vi.advanceTimersByTimeAsync(100); expect(h.pressed).toEqual(["planStakeEnd"]); expect(h.looks).toBe(before + 1);
+      show(); await vi.advanceTimersByTimeAsync(100); expect(screen.queryByTestId("buffer-end")).toBeNull();
+      h.priced = false; await vi.advanceTimersByTimeAsync(60_000); expect(screen.getByTestId("buffer-end").textContent).toBe("End the market");
+    } finally { vi.useRealTimers(); }
+  });
+  it("the stake is read again 1.5 s after a press also where asking about the price takes long", async () => {
+    h.stakes = [stake(200n, { ...LOCKED, ends: "end" })]; vi.useFakeTimers();
+    try {
+      show(); await vi.advanceTimersByTimeAsync(100); const before = h.reads; h.slow = true;
+      fireEvent.click(screen.getByTestId("buffer-end")); fireEvent.click(screen.getByTestId("buffer-end-yes")); await vi.advanceTimersByTimeAsync(1_600);
+      expect(h.pressed).toEqual(["planStakeEnd"]); expect(h.reads).toBe(before + 2); // at once, and 1.5 s later
     } finally { vi.useRealTimers(); }
   });
   it("where the market got no price for a day its creator can end it, and settle one that winds down empty: the stake stays in until then", async () => {
