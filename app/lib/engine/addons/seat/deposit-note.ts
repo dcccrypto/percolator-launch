@@ -27,13 +27,12 @@ export function goingOut<W extends { signTransaction?: unknown; signAndSendTrans
   const wrap = (f: unknown, signsOnly: boolean) => f && (async (...a: unknown[]) => { if (!signsOnly) goes(); const r = await (f as (...a: unknown[]) => Promise<unknown>)(...a); if (signsOnly) goes(); return r; });
   return { ...wallet, signTransaction: wrap(wallet.signTransaction, true), signAndSendTransaction: wrap(wallet.signAndSendTransaction, false) } as W;
 }
-/** what the history of the seat says of a confirmed deposit. Money is money: after anything else that went through on the seat, none of what is there can be told as that deposit's. "since": something has. Throws when the node asked does not list the deposit yet */
-export async function sinceDeposit(conn: Pick<Connection, "getSignaturesForAddress">, seat: PublicKey, deposit: { sigs: string[]; slot: number }, /** no node that is behind this answers */ atLeast?: bigint): Promise<true | "since"> {
-  const list = await conn.getSignaturesForAddress(seat, { limit: 25, ...(atLeast === undefined ? {} : { minContextSlot: Number(atLeast) }) }, "confirmed");
-  const i = list.findIndex((x) => !x.err && deposit.sigs.includes(x.signature));
-  if ((i < 0 ? list.filter((x) => x.slot > deposit.slot) : list.slice(0, i)).some((x) => !x.err)) return "since";
-  if (i < 0) throw new Error("the node is behind that signature");
-  return true;
+/** Has anything else gone through on the seat since a confirmed deposit ("since")? Money is money: after that, none of what is there can be told as that deposit's. Every fill, pay-out and close names the seat. A plain deposit
+ * does not (it names the account that holds the money), so the history need not list the deposit itself. A history that is full of newer entries cannot be read back far enough, and counts as "since" */
+export async function sinceDeposit(conn: Pick<Connection, "getSignaturesForAddress">, seat: PublicKey, deposit: { sigs: string[]; slot: number }, /** no node that is behind this, or behind the deposit, answers */ atLeast?: bigint): Promise<true | "since"> {
+  const list = await conn.getSignaturesForAddress(seat, { limit: 25, minContextSlot: Math.max(deposit.slot, Number(atLeast ?? 0)) }, "confirmed");
+  const newer = (x: { slot: number }) => x.slot >= deposit.slot;
+  return (list.length === 25 && list.every(newer)) || list.some((x) => newer(x) && !x.err && !deposit.sigs.includes(x.signature)) ? "since" : true;
 }
 /** the note of an earlier load of this page; one of this load belongs to a press that is still told on the page */
 export function depositLeft(of: string, by = page): DepositNote | null {
