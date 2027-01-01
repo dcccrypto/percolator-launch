@@ -19,7 +19,7 @@ import type { Press } from "@/lib/engine/press";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
-import { depositUnclear, ENDED_FILLED, openTradingFlow, REFILL_BUSY, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { depositUnclear, moneyWentIn, openTradingFlow, REFILL_BUSY, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { moneyToast } from "@/components/lean/addons/money-toast";
 import { planNotice, planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { planCloseHolders } from "@/lib/engine/addons/views/closing";
@@ -93,7 +93,7 @@ async function told<D extends { onStatus?: (s: string) => void }>(title: string,
   try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(typeof done === "string" ? done : done(r), r.signature); return r; } catch (e) {
     // what cannot be told is not known; and the caller, whose amount box waits for it, always gets the press's own error
     let open: boolean; try { open = !!unclear?.(e); } catch { open = true; }
-    if (open) t.fail(friendlyRpcError(e), null); else if (e instanceof Error && e.message === ENDED_FILLED) t.fail(e.message, true); /* the one refusal after the money went in */ else t.error(e); throw e;
+    if (open) t.fail(friendlyRpcError(e), null); else if (e instanceof Error && moneyWentIn(e.message)) t.fail(e.message, true); /* the one refusal after the money went in */ else t.error(e); throw e;
   }
 }
 /** the creator's page has no other line for it: without the toast a deposit that landed, and one that was refused, both said nothing there */

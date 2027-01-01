@@ -32,9 +32,24 @@ it("a look that could not check every token is tried again after a minute, a who
 /** the look says through its sixth argument that it went on past the first tokens */
 const far = (a: unknown[]) => (a[5] as (() => void) | undefined)?.();
 it("a look that went past the first tokens is not made again for ten minutes, also when some stay unchecked", async () => {
-  let looks = 0; s.look = async (...a) => { looks++; far(a); return part([], ["C"]); };
+  let looks = 0; s.look = async (...a) => { looks++; far(a); return part([row("A", 1)], ["C"]); };
   await ask(); for (let i = 0; i < 9; i++) { await vi.advanceTimersByTimeAsync(61_000); await ask(); } expect(looks).toBe(1);
   await vi.advanceTimersByTimeAsync(61_000 * 2); await ask(); expect(looks).toBe(2);
+});
+it("a list that is empty because tokens were not checked is looked for again after a minute, also after such a look", async () => {
+  let looks = 0; s.look = async (...a) => { looks++; far(a); return part([], ["C"]); };
+  await ask(); await vi.advanceTimersByTimeAsync(30_000); await ask(); expect(looks).toBe(1); // not before the minute is over
+  s.look = async (...a) => { looks++; far(a); return [row("C", 2)]; }; await vi.advanceTimersByTimeAsync(31_000); expect(await ask()).toBe("C 2"); expect(looks).toBe(2);
+});
+it("a first look that fails after going far is made again after a minute", async () => {
+  let looks = 0; s.look = async (...a) => { looks++; far(a); throw new Error("away"); };
+  expect(await ask()).toBe("503"); s.look = async () => { looks++; return [row("C", 2)]; };
+  await vi.advanceTimersByTimeAsync(30_000); expect(await ask()).toBe("503"); expect(looks).toBe(1);
+  await vi.advanceTimersByTimeAsync(31_000); expect(await ask()).toBe("C 2"); expect(looks).toBe(2);
+});
+it("a whole look that finds nothing keeps the ten minutes after going far", async () => {
+  let looks = 0; s.look = async (...a) => { looks++; far(a); return []; };
+  await ask(); for (let i = 0; i < 9; i++) { await vi.advanceTimersByTimeAsync(61_000); await ask(); } expect(looks).toBe(1);
 });
 it("an answer says when not every token was checked", async () => {
   const said = async () => (await (await GET()).json()) as { results: unknown[]; unchecked?: boolean };
