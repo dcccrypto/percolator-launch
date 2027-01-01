@@ -6,6 +6,7 @@
  * never guessed (lib/engine/addons/views/stake.ts).
  */
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { STATUS } from "@percolator/lean";
@@ -23,6 +24,7 @@ import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, useOrderedMarkets } from "../shared";
 import { isOver } from "@/lib/engine/addons/views/market-order";
 import { isOverAt, type MarketItem } from "@/lib/engine/addons/views/read";
+import { unlistedWhy } from "@/lib/engine/addons/views/user-price";
 import { othersMarket } from "@/lib/engine/addons/views/opening-stake";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { DeploymentGate, LoadingBox, LookNote } from "../ui";
@@ -100,7 +102,7 @@ export default function LeanStake() {
   const direct = useSWR(ctx && at ? ["insurance-funds", "linked", linked] : null, () => readFunds(ctx!, [at!]), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false }), alone = direct.data?.funds.some((f) => f.market.toBase58() === linked);
   const row = rows?.find((r) => r.id === open), chosen = row && { v: row.v, id: row.id, name: row.name, ended: row.ended, feeBps: row.it.margins?.tradeFeeBps }, aside = missing ? m.at(linked) : undefined;
   const noFund = !missing ? null : !at ? NO_FUND : direct.data?.unread || (direct.error && !direct.data) ? "The fund in this link could not be read. Trying again." : !direct.data ? "Looking for the fund in this link…" : !alone ? NO_FUND
-    : aside ? `The market in this link is not ${aside.unlisted ? "listed on this site" : "open"}, so its fund takes no stake here. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
+    : aside ? `${aside.unlisted ? unlistedWhy(aside) : "This market is not open."} No stake goes in from this page. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
   const close = () => { setOpen(null); if (linked) { setLinked(null); const u = new URL(window.location.href); u.searchParams.delete("market"); window.history.replaceState(null, "", u.pathname + u.search); } };
   const [q, setQ] = useState(""), sought = q.trim().toLowerCase();
   const found = sought ? rows?.filter((r) => [r.name, r.id, r.mint ?? ""].some((x) => x.toLowerCase().includes(sought))) : undefined;
@@ -133,7 +135,7 @@ export default function LeanStake() {
         <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
           {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
             : <>
-            {noFund ? <p data-testid="stake-no-fund" role="status" className="px-3 pb-3 text-warn">{noFund}</p> : null}
+            {noFund ? <p data-testid="stake-no-fund" role="status" className="px-3 pb-3 text-warn">{noFund}{aside && alone ? <> <Link data-testid="stake-its-page" className="underline" href={`/trade/${linked}`}>See the market&apos;s page</Link></> : null}</p> : null}
             <div className="px-3 pb-2"><SearchField testid="fund-search" label="Search funds by token or market address" placeholder="Token or market address" value={q} onChange={setQ} className="max-w-sm" /></div>
             <DataTable label="Insurance funds" rows={found ?? (away && !small ? full : rows)} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={LOADING_ROWS}
                 foot={away && !sought ? <Button size="s" kind="quiet" className="-ml-2.5" data-testid="fund-small" aria-expanded={small} onClick={() => setSmall((v) => !v)}>{small ? "Hide" : "Show"} {away} {away === 1 ? "fund" : "funds"} with less than $0.01</Button> : undefined}

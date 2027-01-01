@@ -15,7 +15,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { LockAsk, priceWent, type PlainOk } from "@/lib/engine/addons/token-launch/flow";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
-import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, sumsOf, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenLaunchStage, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, numbersOf, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenLaunchStage, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { BusyError, feedGiven, FullError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
@@ -35,7 +35,7 @@ export interface TokenLaunch {
   /** the press that runs is the yes to the question: its stake goes in without the lock */ plain: boolean;
   /** the last press stopped to ask whether the stake goes in without the lock (`error` is the question). `yes` presses again with that; `no` leaves the launch where it is. `made`: there is one to finish; `unpriced`: its market has no price yet; `finish`: it was asked of a Finish launch, so the numbers of the page's own launch have no part in it; `choices`: what the yes sends */ ask: { symbol: string; mint: string; made: boolean; unpriced: boolean; finish: boolean; record: string | null; choices: TokenChoices; yes: () => void; no: () => void } | null;
   /** the question is taken back, and `words` stand in its place */ takeBack: (words: string) => void;
-  /** the yes that stands, by record: the amounts it was said of (`sumsOf`). It stands after a press that stopped for the price alone, for that launch and those amounts, while this page is open. The next Finish tries the lock as every press does, and where it would ask again that yes is the answer */ agreed: ReadonlyMap<string, string>;
+  /** the yes that stands, by record: the numbers it was said of (`numbersOf`). It stands after a press that stopped for the price alone, for that launch and those numbers, while this page is open. The next Finish tries the lock as every press does, and where it would ask again that yes is the answer */ agreed: ReadonlyMap<string, string>;
   /** the market that the last press opened */ opened: string | null; /** ... with its stake outside the lock that the page had said */ plainStake: boolean; reset: () => void;
   unfinished: Unfinished[];
   launch: (choices: TokenChoices, of: Press) => Promise<void>;
@@ -88,11 +88,11 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const { mutate } = useSWRConfig();
   const launch = useCallback(async (choices: TokenChoices, of: Press) => {
     if (!ctx || !me || !wallet.publicKey || !inflight.take()) return;
-    const bound = press(), kept = !of.plainOk && !!of.resume && agreed.get(of.resume) === sumsOf(choices);
+    const bound = press(), kept = !of.plainOk && !!of.resume && agreed.get(of.resume) === numbersOf(choices);
     let now: NonNullable<typeof run> = { busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null };
     const put = (p: Partial<typeof now>) => { now = { ...now, ...p }; setRun(now); };
     put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null, ask: undefined, goingOn: !!of.plainOk && !!of.resume, plain: !!of.plainOk });
-    const stands = (yes: boolean) => { if (!of.resume || (!yes && !agreed.has(of.resume))) return; const m = new Map(agreed); if (yes) m.set(of.resume, sumsOf(choices)); else m.delete(of.resume); setAgreed(m); };
+    const stands = (yes: boolean) => { if (!of.resume || (!yes && !agreed.has(of.resume))) return; const m = new Map(agreed); if (yes) m.set(of.resume, numbersOf(choices)); else m.delete(of.resume); setAgreed(m); };
     if (!of.plainOk) countStep("launch_begun"); // the yes to the question is the same launch
     try {
       const deps = bound.deps(wallet, wallet.publicKey), go = (by: Press) => launchTokenFlow({

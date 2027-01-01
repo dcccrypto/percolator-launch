@@ -43,8 +43,8 @@ export function offeredLiquidity(depthUsd: number | null): bigint {
 
 export interface TokenChoices { spreadBps: bigint; lpAmount: bigint; bufAmount: bigint; /** the highest leverage the creator allows, x100; not set = automatic */ maxLevX100?: bigint }
 const usd = (a: bigint) => (Number(a) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
-/** the vault and the stake of a press, as the question about the lock names them */
-export const sumsOf = (c: Pick<TokenChoices, "lpAmount" | "bufAmount">): string => `${c.lpAmount}:${c.bufAmount}`;
+/** every number that the question about the lock names: the vault, the stake, the spread and the highest leverage */
+export const numbersOf = (c: TokenChoices): string => [c.lpAmount, c.bufAmount, c.spreadBps, c.maxLevX100 ?? "automatic"].join(":");
 /** what is wrong with the creator's choices, in the words the page shows; empty = fine */
 export function choiceProblems(c: TokenChoices, usdc?: bigint | null, /** the loss buffer is in already */ buffered = false, /** a launch that is on its way is finished with what it was begun with */ begun = buffered): string[] {
   const out: string[] = [];

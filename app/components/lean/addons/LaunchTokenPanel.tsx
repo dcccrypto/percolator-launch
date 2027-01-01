@@ -20,7 +20,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { choiceProblems, DEFAULT_BUFFER, MIN_LAUNCH_LIQUIDITY, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, sumsOf, type TokenChoices, type TokenLaunchStage, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choiceProblems, DEFAULT_BUFFER, MIN_LAUNCH_LIQUIDITY, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, numbersOf, type TokenChoices, type TokenLaunchStage, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { LOCK_UNSEEN, FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD, inLock, unpricedEnd } from "@/lib/engine/addons/token-launch/flow";
 import { namedPools } from "@/lib/feeds/by-name";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
@@ -187,8 +187,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const toFinish = (u: { chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => u.chose ? { ...u.chose, lpAmount: atMost(u.chose.lpAmount, u.buffered ? 0n : u.chose.bufAmount) } : { ...choices, lpAmount: atMost(choices.lpAmount, u.buffered ? 0n : choices.bufAmount), spreadBps: BigInt(WILD_SPREAD_BPS), maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
   /** the same, while a question about that launch stands: what its yes sends */
   const finishes = (u: { record: string; chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => (T.ask?.record === u.record ? T.ask.choices : toFinish(u));
-  /** a yes to go without the lock, where that cannot take the stake, stands for that launch with that vault and that stake (useTokenLaunch) */
-  const agreed = (u: { record: string; chose?: TokenChoices | null; buffered?: boolean }): boolean => !u.buffered && T.agreed.get(u.record) === sumsOf(finishes(u));
+  /** a yes to go without the lock, where that cannot take the stake, stands for that launch with the numbers that the question named (useTokenLaunch) */
+  const agreed = (u: { record: string; chose?: TokenChoices | null; buffered?: boolean }): boolean => !u.buffered && T.agreed.get(u.record) === numbersOf(finishes(u));
   /** its SOL, counted as the press counts it (flow.ts): what the steps still to come use, and the floor of lib/tx.ts where a step that makes an account goes out by itself */
   const finishSol = (u: { record: string; stage?: TokenLaunchStage; chose?: TokenChoices | null; buffered?: boolean }): { uses: number; holds: number } => {
     const from = u.stage === "market" || u.stage === "priced" ? u.stage : "made", uses = launchSol(perByte, from, lock).needs;

@@ -15,7 +15,7 @@ import { SWRConfig } from "swr";
 import { LaunchTokenPanel, SUM_AGAIN_MS, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
-import { askNoLock, LaunchPaused, LockAsk, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
+import { askNoLock, LaunchPaused, LockAsk, numbersOf, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
 import { JUST_OPENED, PRICE_GONE, LOCK_UNSEEN, OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { launchSol, solUp } from "@/lib/engine/addons/token-launch/cost";
 import { SOL_FLOOR_LAMPORTS } from "@/lib/sol-floor";
@@ -560,11 +560,17 @@ describe("the lock of the insurance stake", () => {
     it("where the lock takes the stake by then, it goes there and nothing else is sent", async () => {
       waits(); await open(); await tick(20); await agreed(); h.flow.mockResolvedValueOnce({ market: key().toBase58(), record, state: {}, signatures: [] }); await finish(); expect(plainOks()).toEqual([undefined]); expect(h.flow.mock.calls[0]![1]).toMatchObject({ stakeLocked: true });
     });
-    it("the yes was for that stake: with another amount the next Finish asks again", async () => {
-      for (const buf of ["200", "300"]) {
-        waits(); delete (h.unfinished[0] as { launch: { chose?: object } }).launch.chose; h.flow.mockReset(); await picked(); await tick(20); put("launch-buffer", "200"); await agreed(); put("launch-buffer", buf); await tick(10); expect(text("launch-finish-costs")!.includes(SAYS)).toBe(buf === "200");
-        asks(record); h.flow.mockReturnValue(new Promise(() => {})); await finish(); expect(plainOks(), buf).toEqual(buf === "200" ? [undefined, { finish: true }] : [undefined]); expect(!!screen.queryByTestId("launch-ask")).toBe(buf !== "200"); cleanup();
-      }
+    it("the yes was for the numbers that the question named: with another stake, vault, spread or leverage the next Finish asks again", async () => {
+      // a launch whose numbers are not in this browser goes with the page's; its spread is then always the widest (the row below has that one)
+      const typed = async (change: () => void, same: boolean) => {
+        h.flow.mockReset(); waits(); delete (h.unfinished[0] as { launch: { chose?: object } }).launch.chose; await picked(); await tick(20); put("launch-buffer", "200"); put("launch-lp", "900"); put("launch-maxlev", "5"); await tick(10); await agreed(); change(); await tick(20);
+        expect(text("launch-finish-costs")!.includes(SAYS)).toBe(same); asks(record); h.flow.mockReturnValue(new Promise(() => {})); await finish(); expect(plainOks()).toEqual(same ? [undefined, { finish: true }] : [undefined]); expect(!!screen.queryByTestId("launch-ask")).toBe(!same); cleanup();
+      };
+      await typed(() => {}, true); await typed(() => put("launch-buffer", "300"), false); await typed(() => put("launch-lp", "800"), false); await typed(() => put("launch-maxlev", "4"), false);
+    });
+    it("... each of them counts", () => {
+      const c = { lpAmount: 1_000n * U, bufAmount: 50n * U, spreadBps: 100n }, all = [c, { ...c, lpAmount: 999n * U }, { ...c, bufAmount: 51n * U }, { ...c, spreadBps: 101n }, { ...c, maxLevX100: 500n }, { ...c, maxLevX100: 400n }].map(numbersOf);
+      expect(new Set(all).size).toBe(6); expect(numbersOf({ ...c })).toBe(all[0]);
     });
     it("... and for that vault: where the wallet allows a larger one by then, the next Finish asks again", async () => {
       for (const more of [false, true]) {
