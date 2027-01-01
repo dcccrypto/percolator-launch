@@ -156,7 +156,7 @@ describe("the close that anybody may send", () => {
   });
   it("a refusal names what can be the reason on any day, and no sentence here promises a time or that somebody else closes", async () => {
     for (const now of [NOW, NOW + 86_400n]) { seat(1, [100n, 100n]); world.now = now; await expect(plan()).rejects.toThrow(NONE_TAKEN); } expect(NONE_TAKEN).toMatch(/can be too old or too far from the token's, or what is left can be more than the vault takes over/);
-    const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/while there is one that it can close/); expect(LOCK_RULE).toMatch(/no time limit/); expect(CLOSES_YOURS).toMatch(/at the market's price.*can leave some open/); expect(ONLY_DUST).toMatch(/Anybody can clear it/);
+    const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/while there is one that it can close/); expect(LOCK_RULE).toMatch(/no time limit/); expect(CLOSES_YOURS).toMatch(/at the market's price, which can be behind the token's: a win can be smaller then.*can leave some open/); expect(ONLY_DUST).toMatch(/Anybody can clear it/);
     for (const x of [NONE_TAKEN, NOT_ALL_TRIED, ONLY_DUST, WHO_CLOSES, LOCK_RULE, held, CLOSES_YOURS, ...RISK_SECTIONS.flatMap((r) => r.items).filter((i) => /notice/.test(i))]) expect(x).not.toMatch(/keeper|minutes|day after the date|no longer matters/i);
   });
   it("nothing before the date, without a notice, or by a clock that cannot be read: not even a test run", async () => {
