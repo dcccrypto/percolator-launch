@@ -473,7 +473,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     if (!free) throw new LaunchPaused(OTHER_TAB);
     let made: Made;
     try {
-      const looks = async (): Promise<void> => { await noneStopped({ ...d, ctx: listedSince(d, read.slot) }, a, paid, !first); await noneStoppedThere(d, a, new PublicKey(o.feed), async () => read.slot, paid, !first, mine); on("market"); };
+      const looks = async (): Promise<void> => { await noneStoppedThere(d, a, new PublicKey(o.feed), async () => read.slot, paid, !first, mine); on("market"); };
       made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay, { looks })
         .catch((e: unknown) => { throw paid && e instanceof LaunchPaused && e.message === UNKNOWN_FIRST ? new LaunchPaused(UNKNOWN_FIRST + RENT_IN, { cause: e }) : e; });
     } finally { free(); }
