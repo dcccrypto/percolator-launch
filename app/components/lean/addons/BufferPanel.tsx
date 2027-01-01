@@ -109,10 +109,10 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   const worth = mine.reduce((a, s) => a + s.worth, 0n), total = mine.length > 1 && typeof rule.opening === "bigint" ? (rule.opening < worth ? rule.opening : worth) : 0n;
   if (!all.length && !said) return r.error && !r.data ? <p data-testid={`buffer-error-${id}`} className="text-label text-warn">Your stake could not be read. Trying again.</p> : null;
   const press = async (name: string, title: string, s: StakeView, plan: (alone: Alone) => Promise<OutPlan>, done: string, settle?: Settle) => {
-    if (!pressed.take()) { settle?.("failed"); return; } const id = `${name}${s.address.toBase58()}`, agreed = told === id; setBusy(id); setSaid(null); setTold(null);
+    if (!pressed.take()) { settle?.("failed"); return; } const pressKey = `${name}${s.address.toBase58()}`, agreed = told === pressKey; setBusy(pressKey); setSaid(null); setTold(null);
     const t = moneyToast(title);
     try { const r = await sendBufferOut({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, "Waiting for your wallet…", plan, agreed); settle?.("landed"); const said = r?.feesStay ? `${done} ${FEES_STAY}` : done; t.done(said, r?.signature); setSaid({ bad: false, text: said }); if (settle) setOpen(null); }
-    catch (e) { settle?.(outcomeOf(e)); if (e instanceof FeesStayFirst) setTold(id); setSaid({ bad: true, text: t.error(e) }); }
+    catch (e) { settle?.(outcomeOf(e)); if (e instanceof FeesStayFirst) setTold(pressKey); setSaid({ bad: true, text: t.error(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await Promise.all([r.mutate(), mutate(["stake-hold", id, me])]).catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   const mineLabel = typeof title === "string" ? "Worth now" : "Your stake";
