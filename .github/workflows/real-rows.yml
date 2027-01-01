@@ -56,6 +56,7 @@ jobs:
       - name: The program files of devnet, by their hashes
         run: node site/app/scripts/real-rows/fetch.mjs "$GITHUB_WORKSPACE/elf"
       - name: Run the rows
+        id: rows
         working-directory: site/app
         env:
           LEAN_SDK: ${{ github.workspace }}/sdk/lean
@@ -69,4 +70,6 @@ jobs:
           pnpm exec vitest run $files --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/rows.json"
       - name: Every row ran and passed
         if: always()
+        env:
+          ROWS_RAN: ${{ steps.rows.outcome }}
         run: node site/app/scripts/real-rows/check.mjs "$RUNNER_TEMP/rows.json"

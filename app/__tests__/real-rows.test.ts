@@ -37,6 +37,7 @@ describe("the rows are green only when every one of them ran and passed", () => 
     const broken = green(); broken.testResults[1] = file("__tests__/b.it.test.ts", [row("three")], "failed", "a hook failed");
     expect(judge(broken, files).problems).toContain("__tests__/b.it.test.ts: a hook failed");
     expect(judge({ ...green(), success: false }, files).ok).toBe(false);
+    expect(judge(green(), files, "failure").ok).toBe(false);
     expect(judge(null, files)).toMatchObject({ ok: false, passed: 0 });
   });
 });

@@ -4,8 +4,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** `report` as `vitest run --reporter=json` writes it, `files` = { path under app/: rows it must run }. */
-export function judge(report, files) {
+/** `report` as `vitest run --reporter=json` writes it, `files` = { path under app/: rows it must run }, `ran` = how the step that ran them ended (an error outside every row shows only there). */
+export function judge(report, files, ran = "success") {
   const problems = [], counts = {};
   const results = report?.testResults ?? [];
   if (!report) problems.push("no report: the rows did not run");
@@ -19,7 +19,7 @@ export function judge(report, files) {
     if (rows.length !== want) problems.push(`${file}: ${rows.length} rows, the list names ${want} (a row added or taken away goes into real-rows.json in the same change)`);
   }
   for (const r of results) if (!Object.keys(files).some((f) => r.name.replaceAll("\\", "/").endsWith(`/${f}`))) problems.push(`${r.name}: ran and is not in the list`);
-  if (report && report.success !== true && !problems.length) problems.push("the run as a whole did not pass (an error outside the rows: see the log)");
+  if (report && (report.success !== true || ran !== "success") && !problems.length) problems.push("the run as a whole did not pass (an error outside the rows: see the log)");
   const passed = Object.values(counts).reduce((n, c) => n + c.passed, 0), total = Object.values(files).reduce((n, c) => n + c, 0);
   return { ok: problems.length === 0 && passed === total, passed, total, counts, problems };
 }
@@ -28,7 +28,7 @@ function main(path) {
   const list = JSON.parse(readFileSync(new URL("./real-rows.json", import.meta.url), "utf8"));
   let report = null;
   try { report = JSON.parse(readFileSync(path, "utf8")); } catch { /* said by judge */ }
-  const j = judge(report, list.files);
+  const j = judge(report, list.files, process.env.ROWS_RAN || undefined);
   const text = [
     `## Real program rows: ${j.ok ? "GREEN" : "RED"}, ${j.passed} of ${j.total} rows passed`,
     `commit ${process.env.ROWS_HEAD || "unknown"}, percolator-sdk test world ${list.sdk}`,
