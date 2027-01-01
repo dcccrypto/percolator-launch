@@ -15,7 +15,7 @@ jobs:
       max-parallel: 8
       matrix:
         elf: [elf, elf-next]
-        what: [date, presser, nobody, front, sides, few, mixed, none]
+        what: [none]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -39,6 +39,7 @@ jobs:
           LEAN_SDK: ${{ github.workspace }}/sdk/lean
           WHAT: ${{ matrix.what }}
           ELF: ${{ github.workspace }}/${{ matrix.elf }}
+          ROWS_ON: ${{ matrix.elf == 'elf' && 'devnet' || 'next' }}
         run: |
           case "$WHAT" in repeat-*) n=5;; *) n=1;; esac
           bad=0

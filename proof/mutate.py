@@ -16,6 +16,10 @@ M = {
  'few': ('const MOST = 7', 'const MOST = 3'),
  # each seat with the account of the one before it
  'mixed': ('seats: l.map((h) => ({ seat: h.seat, portfolio: h.portfolio }))', 'seats: l.map((h, i) => ({ seat: h.seat, portfolio: l[(i + 1) % l.length]!.portfolio }))'),
+ # only the largest are tried
+ 'later': ('plain = next(MOST), priced = next(MOST_PRICED)', 'plain = next(MOST).slice(0, 0), priced = next(MOST_PRICED).slice(0, 0)'),
+ # both sides together from the date itself on
+ 'early': ('now >= end + LAST_CALL ? paired', 'now >= end ? paired'),
 }
 name, path = sys.argv[1:3]; m = M[name]
 if m:

@@ -67,6 +67,7 @@ jobs:
           LEAN_ADDON_ELF_DIR: ${{ github.workspace }}/elf
           LEAN_ORDERS_ELF_DIR: ${{ github.workspace }}/elf
           LEAN_LOCK_ELF: ${{ github.workspace }}/elf/opening_stake.so
+          ROWS_ON: devnet
         # --retry=0: the config retries three times in CI, and a row that passes on the third try has not passed
         run: |
           files=$(node -p "Object.keys(require('./scripts/real-rows/real-rows.json').files).join(' ')")
@@ -86,6 +87,7 @@ jobs:
           LEAN_ADDON_ELF_DIR: ${{ github.workspace }}/elf-next
           LEAN_ORDERS_ELF_DIR: ${{ github.workspace }}/elf-next
           LEAN_LOCK_ELF: ${{ github.workspace }}/elf-next/opening_stake.so
+          ROWS_ON: next # closing.it.test.ts looks whether it was given that file
         run: |
           files=$(node -p "Object.keys(require('./scripts/real-rows/real-rows.json').next?.files ?? {}).join(' ')")
           if [ -z "$files" ]; then echo "no next programs in the list"; exit 0; fi
