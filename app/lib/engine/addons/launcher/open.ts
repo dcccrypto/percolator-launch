@@ -36,7 +36,7 @@ export function wireSize(t: Transaction): number {
 /** the wallet made a step longer than may be sent. `steps`: which of those it was asked to sign together (0 = the first); null = it gave nothing back, or was asked for one */
 export class TooLong extends Error { override name = "TooLong"; constructor(readonly steps: number[] | null) { super("Transaction too large: the wallet made it longer than may be sent."); } }
 /** what web3.js says inside a wallet that cannot write out what it made, where TOO_LONG's words do not come */
-const OVERFLOW = /offset"? is out of (?:range|bounds)/i;
+export const OVERFLOW = /offset"? is out of (?:range|bounds)/i;
 const fits = (t: Transaction): boolean => !Array.isArray(t?.instructions) || wireSize(t) <= PACKET_DATA_SIZE;
 /** `wallet`, with what it gives back measured before anything else is done with it: a step that is too long is neither signed further nor sent, and neither is any signed with it */
 export function measured<W extends BatchWallet>(wallet: W): W {

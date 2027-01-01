@@ -10,18 +10,18 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, NOW = 1_800_000_000n;
 const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), LPP = k(), me = k(), RELAY = k(), FEED = k();
-const s = vi.hoisted(() => ({ crowd: null as unknown, open: 0n, sims: [] as unknown[], proof: true, fees: 0n, pay: null as null | (() => Promise<unknown>) }));
-vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), planPayoutFirst: () => s.pay!() }));
+const s = vi.hoisted(() => ({ crowd: null as unknown, open: 0n, sims: [] as unknown[], proof: true, fees: 0n, part: 0n, all: 0n, buffer: 50n, pay: null as null | (() => Promise<unknown>) }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), planPayoutFirst: () => s.pay!(), waitingIn: async () => ({ toBuffer: s.part, fees: s.all }) }));
 vi.mock("@/lib/engine/addons/held", async (o) => ({ ...(await o<object>()), readCrowd: async () => s.crowd }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()),
   parseOwnedRiskCfg: () => ({ percolator: P, dex: DEX, market: MKT, lpAuth: me, lpPortfolio: LPP, marketId: 1n }),
   feedProofOf: async () => (s.proof ? { relayCfg: RELAY, feed: FEED, crank: [new TransactionInstruction({ programId: RELAY, keys: [], data: Buffer.from([1]) })] } : undefined) }));
-vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@percolator/lean")>(); return { ...m, parseMarket: (b: Buffer) => ({ buffer: b.readBigUInt64LE(0), status: b[8] }), parsePortfolio: (b: Buffer) => ({ legs: [], capital: b.readBigUInt64LE(0) }), simulateRefresh: (b: { broke?: true }) => (b.broke ? { ok: false, code: 107 } : { ok: true }), companions: { ...m.companions,
+vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@percolator/lean")>(); return { ...m, parseMarket: (b: Buffer) => ({ buffer: b.readBigUInt64LE(0), status: b[8] }), parsePortfolio: (b: Buffer) => ({ legs: b[8] ? [{ market: MKT, rawBasis: 1n }] : [], capital: b.readBigUInt64LE(0) }), companions: { ...m.companions,
   riskController: { ...m.companions.riskController, assertCfgBound: () => {}, parseRiskCfg: (b: Buffer) => ({ rcLong: b.readBigUInt64LE(0), rcShort: 0n }) },
   riskExit: { ...m.companions.riskExit, worthOf: vi.fn((_: unknown, l: { rawBasis: bigint }) => l.rawBasis) },
   poolOrders: { ...m.companions.poolOrders, seatFields: (_: unknown, i: { data: Uint8Array }) => ({ wallet: new PublicKey(i.data.slice(0, 32)), portfolio: new PublicKey(i.data.slice(32, 64)), rcfg: CFG }) } } }; });
 import { NO_SOL_FOR_FEES_MESSAGE } from "@/lib/errorMessages";
-import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, THE_REST, planCloseHolders, readHolders, sendCloseHolders } from "@/lib/engine/addons/views/closing";
+import { ENDED_ALREADY, HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, THE_REST, planCloseHolders, readHolders, opensLine, sendCloseHolders } from "@/lib/engine/addons/views/closing";
 import { clockKept, closingLine, closingOf, lockDate, lockDay, lockedVaultLine } from "@/lib/engine/addons/views/lock";
 import { isOver } from "@/lib/engine/addons/views/market-order";
 import { isOverAt, visibleItems } from "@/lib/engine/addons/views/read";
@@ -36,10 +36,10 @@ import { CLOSES_YOURS, ClosingNotice, Holders } from "@/components/lean/addons/C
 
 const worth = companions.riskExit.worthOf;
 const cfgBytes = (open: bigint, end: bigint | null = NOW) => { const b = Buffer.alloc(472); b.writeBigUInt64LE(open, 0); b[6] = 0x81; b.writeBigUInt64LE(end ?? 0xffffffffffffffffn, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); return b; };
-const people = (n: number) => Array.from({ length: n }, (_, i) => ({ wallet: k(), seat: k(), address: k(), raw: BigInt(n - i) * U, side: undefined as "short" | undefined, broke: undefined as true | undefined }));
-const crowdOf = (l: ReturnType<typeof people>, whole = true) => ({ whole, market: { marketId: 1n, markPrice: 2n * U, rewardAccrued: s.fees, buffer: 50n, status: 0 }, books: [
+const people = (n: number) => Array.from({ length: n }, (_, i) => ({ wallet: k(), seat: k(), address: k(), raw: BigInt(n - i) * U, side: undefined as "short" | undefined }));
+const crowdOf = (l: ReturnType<typeof people>, whole = true) => ({ whole, market: { marketId: 1n, markPrice: 2n * U, rewardAccrued: s.fees, buffer: s.buffer, status: 0 }, books: [
   { address: LPP, book: { owner: RC_PROG, legs: [{ market: MKT, marketId: 1n, rawBasis: 5n * U, sideName: "short" }] } },
-  ...l.map((x) => ({ address: x.address, book: { owner: x.seat, broke: x.broke, legs: [{ market: MKT, marketId: 1n, rawBasis: x.raw, sideName: x.side ?? "long" }] } })) ] });
+  ...l.map((x) => ({ address: x.address, book: { owner: x.seat, legs: [{ market: MKT, marketId: 1n, rawBasis: x.raw, sideName: x.side ?? "long" }] } })) ] });
 const world = { end: NOW as bigint | null, now: NOW as bigint | null, list: people(0), sim: [] as (bigint | "refused" | "AccountNotFound")[] };
 const conn = {
   getAccountInfo: async (key: PublicKey) => { if (!key.equals(SYSVAR_CLOCK_PUBKEY)) return { data: cfgBytes(s.open, world.end), owner: RC_PROG }; if (world.now === null) return null; const b = Buffer.alloc(40); b.writeBigInt64LE(world.now, 32); return { data: b, owner: P }; },
@@ -49,7 +49,7 @@ const conn = {
 const ctx = { conn, lean: { deployment: { programs: { percolator: P }, dex: DEX } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
 const plan = () => planCloseHolders(ctx, { cfgAddress: CFG, wallet: me });
 const seat = (n: number, sim: (bigint | "refused" | "AccountNotFound")[], whole = true) => { world.list = people(n); s.crowd = crowdOf(world.list, whole); s.open = 100n; world.sim = sim; };
-beforeEach(() => { world.end = NOW; world.now = NOW; s.sims = []; s.proof = true; s.fees = 0n; s.pay = null; seat(0, []); });
+beforeEach(() => { world.end = NOW; world.now = NOW; s.sims = []; s.proof = true; s.fees = 0n; s.part = 0n; s.buffer = 50n; s.pay = null; seat(0, []); });
 afterEach(cleanup);
 
 describe("the date", () => {
@@ -184,6 +184,9 @@ describe("the close that anybody may send", () => {
     const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/while there is one that it can close/); expect(LOCK_RULE).toMatch(/no time limit/); expect(CLOSES_YOURS).toMatch(/The market's price can be behind the token's: a win can be smaller then.*can leave some open/); expect(ONLY_DUST).toMatch(/Anybody can clear it/);
     for (const x of [NONE_TAKEN, NOT_ALL_TRIED, ONLY_DUST, WHO_CLOSES, LOCK_RULE, held, CLOSES_YOURS, ...RISK_SECTIONS.flatMap((r) => r.items).filter((i) => /notice/.test(i))]) expect(x).not.toMatch(/keeper|minutes|day after the date|no longer matters/i);
   });
+  it("in a market that has ended already it says that, and not to try again", async () => {
+    seat(1, [100n, 100n]); const c = world.list; s.crowd = { ...(crowdOf(c) as { market: object }), market: { ...(crowdOf(c) as { market: object }).market, status: 1 } }; await expect(plan()).rejects.toThrow(ENDED_ALREADY); expect(ENDED_ALREADY).not.toMatch(/again/); expect(CLOSES_YOURS).toMatch(/press again, as long as the market runs\. Fees waiting here.*up to three.*0\.0023 SOL/);
+  });
   it("nothing before the date, without a notice, or by a clock that cannot be read: not even a test run", async () => {
     seat(2, [0n]); world.now = NOW - 1n; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = NOW; world.end = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); expect(s.sims).toHaveLength(0);
   });
@@ -192,55 +195,85 @@ describe("the close that anybody may send", () => {
 
 describe("the payout of the waiting fees in front", () => {
   const LAUNCHER = k(), payIx = (keys = 3) => new TransactionInstruction({ programId: LAUNCHER, keys: Array.from({ length: keys }, () => ({ pubkey: k(), isSigner: false, isWritable: true })), data: Buffer.from([2]) }), pays = (...list: TransactionInstruction[]) => { s.pay = vi.fn(async () => ({ label: "pay", signers: [], instructions: list })); };
-  const made = (at: PublicKey) => createAssociatedTokenAccountIdempotentInstruction(me, at, k(), k());
-  /** `n` who hold, the one at each place of `broke` owing more than it has; fees wait */
-  const owing = (n: number, broke: number[], sim: (bigint | "refused" | "AccountNotFound")[]) => { s.fees = 5n; seat(n, sim); broke.forEach((i) => { world.list[i]!.broke = true; }); s.crowd = crowdOf(world.list); };
-  const who = (p: { instructions: TransactionInstruction[] }) => { const c = p.instructions.at(-1)!; return world.list.flatMap((x, i) => (c.keys.some((y) => y.pubkey.equals(x.address)) ? [i] : [])); }, paying = (p: { instructions: TransactionInstruction[] }) => p.instructions.some((i) => i.programId.equals(LAUNCHER));
+  const made = (at: PublicKey) => createAssociatedTokenAccountIdempotentInstruction(me, at, k(), k()), real = conn.simulateTransaction;
+  const who = (p: { instructions: TransactionInstruction[] }) => p.instructions.at(-1)!.keys.flatMap((y) => { const i = world.list.findIndex((x) => x.address.equals(y.pubkey)); return i < 0 ? [] : [i]; }), paying = (p: { instructions: TransactionInstruction[] }) => p.instructions.some((i) => i.programId.equals(LAUNCHER));
+  let owe: number[] = [], empty: number[] = [], stays: number[] = [], ends = false, onPay: () => unknown = () => null;
+  /** `n` who hold; those at `owe` take 1 each out of the buffer's 50 when they are closed, and with `ends` the first of them ends the market; those at `empty` end with nothing and owe nobody, those at `stays` the program passes over; fees wait */
+  const market = (n: number, o: { owe?: number[]; empty?: number[]; ends?: boolean; part?: bigint; all?: bigint; buffer?: bigint; onPay?: () => unknown } = {}) => { s.sims = []; s.buffer = o.buffer ?? 50n; s.fees = 5n; s.part = o.part ?? 5n * U; s.all = o.all ?? 30n * U; seat(n, []); owe = o.owe ?? []; empty = o.empty ?? []; stays = []; ends = o.ends ?? false; onPay = o.onPay ?? (() => null); pays(payIx()); };
+  const le = (v: bigint, last = 0) => { const b = Buffer.alloc(9); b.writeBigUInt64LE(v); b[8] = last; return { data: [b.toString("base64"), "base64"] }; };
+  /** the chain, as far as a test run asks it: closes in the order of the transaction until the market ends */
+  const chain = async (tx: unknown, o?: { accounts?: { addresses: string[] } }) => {
+    s.sims.push(tx); const m = (tx as { message: { staticAccountKeys: PublicKey[]; compiledInstructions: { programIdIndex: number; accountKeyIndexes: number[] }[] } }).message;
+    if (m.staticAccountKeys.some((x) => x.equals(LAUNCHER))) { const no = await onPay(); if (no) return { value: { err: no } }; }
+    const inIt = m.compiledInstructions.at(-1)!.accountKeyIndexes.flatMap((a) => { const i = world.list.findIndex((x) => x.address.equals(m.staticAccountKeys[a]!)); return i < 0 ? [] : [i]; }); let buffer = s.buffer, status = 0; const closed: number[] = [];
+    for (const i of inIt) { if (status) break; if (stays.includes(i)) continue; closed.push(i); if (owe.includes(i)) { buffer -= buffer && 1n; if (ends) { buffer = 0n; status = 1; } } }
+    return { value: { err: null, accounts: o!.accounts!.addresses.map((a) => { if (a === CFG.toBase58()) return { data: [cfgBytes(s.open - BigInt(closed.length)).toString("base64"), "base64"] }; if (a === MKT.toBase58()) return le(buffer, status); const i = world.list.findIndex((x) => x.address.toBase58() === a); return le(owe.includes(i) || empty.includes(i) ? 0n : 7n, closed.includes(i) ? 0 : 1); }) } };
+  };
+  beforeEach(() => { conn.simulateTransaction = chain as never; }); afterEach(() => { conn.simulateTransaction = real; });
   /** a press: what each transaction was, and what the sender answers to it in turn */
-  const press = async (answers: (Error | "ok")[], signs = false) => {
-    const sent: { paying: boolean; n: number; alone: boolean }[] = [], said: string[] = [], lean = { ...(ctx.lean as object), isTransientError: () => false, explainError: () => "no" };
-    const sender = async (q: { plan: { instructions: TransactionInstruction[] }; wallet: { signTransaction?: (t: never) => Promise<unknown> } }) => { sent.push({ paying: paying(q.plan), n: who(q.plan).length, alone: q.plan.instructions.length === 1 }); const a = answers.shift() ?? "ok"; if (signs) await q.wallet.signTransaction!({} as never); if (a !== "ok") throw a; return `sig${sent.length}`; };
+  const press = async (answers: (Error | "ok")[], signs = false, passing: number[] = []) => {
+    const gone = new Set<number>(), sent: { paying: boolean; who: number[] }[] = [], said: string[] = [], lean = { ...(ctx.lean as object), isTransientError: (c: number) => passing.includes(c), explainError: () => "no" };
+    const sender = async (q: { plan: { instructions: TransactionInstruction[] }; wallet: { signTransaction?: (t: never) => Promise<unknown> } }) => { sent.push({ paying: paying(q.plan), who: who(q.plan) }); const a = answers.shift() ?? "ok"; if (signs) await q.wallet.signTransaction!({} as never); if (a !== "ok") throw a; who(q.plan).forEach((i) => gone.add(i)); s.crowd = crowdOf(world.list.filter((_, i) => !gone.has(i))); return `sig${sent.length}`; };
     const r = await sendCloseHolders({ ctx: { ...ctx, lean } as never, wallet: { publicKey: me, signTransaction: async (t: unknown) => t } as never, sender: sender as never, sleep: async () => {}, onStatus: (m) => said.push(m) }, "Approve it in your wallet", { cfgAddress: CFG }).catch((e: Error) => e); return { r, sent, said };
   };
-  const code = (n: number) => new Error(`custom program error: 0x${n.toString(16)}`);
-  it("where the buffer has to pay: in front, in the same transaction, with three closes, those who owe first wherever they stand in the list", async () => {
-    owing(9, [5, 8], [40n, 40n]); pays(payIx()); const p = await plan(); expect([p.paying, p.more, p.closes, who(p), p.instructions.length, s.sims.length]).toEqual([true, true, 3, [0, 5, 8], 2, 2]); expect(p.instructions[0]!.programId.equals(LAUNCHER)).toBe(true);
-    owing(3, [1], [40n, 40n]); pays(payIx()); expect((await plan()).more).toBeUndefined();
+  const code = (n: number) => new Error(`custom program error: 0x${n.toString(16)}`), ALL = [0, 1, 2, 3, 4, 5, 6];
+  it("where the buffer has to pay: all those who owe nothing first, seven at a time and without the payout, then the payout with up to three who owe in one transaction", async () => {
+    market(9, { owe: [1, 5] }); const a = await press([]); expect(a.sent).toEqual([{ paying: false, who: [0, 2, 3, 4, 6, 7, 8] }, { paying: true, who: [1, 5] }]); expect(a.r).toMatchObject({ signature: "sig2" });
+    market(3, { owe: [1] }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2] }, { paying: true, who: [1] }]);
+    market(16, { owe: [0, 1] }); expect((await press([])).sent).toEqual([{ paying: false, who: [2, 3, 4, 5, 6, 7, 8] }, { paying: false, who: [9, 10, 11, 12, 13, 14, 15] }]); // two transactions in one press: who owes is left to the next
+    market(3, { owe: [0, 1, 2] }); const p = await plan(); expect([p.paying, p.next, p.closes, p.instructions.length]).toEqual([true, undefined, 3, 2]); expect(p.instructions[0]!.programId.equals(LAUNCHER)).toBe(true);
   });
-  it("the books say nothing of a debt, but the buffer is smaller after the test run, or the market has ended: in front too; one that only ends with nothing left is no reason", async () => {
-    const after = (buffer: bigint, status: number, empty: number[]) => { const sim = conn.simulateTransaction, le = (v: bigint, end = 0) => { const b = Buffer.alloc(9); b.writeBigUInt64LE(v); b[8] = end; return { data: [b.toString("base64"), "base64"] }; }; conn.simulateTransaction = (async (tx: unknown) => { const r = await sim(tx); if (r.value.accounts) (r.value.accounts as unknown[]).push(le(buffer, status), ...world.list.map((_, i) => le(empty.includes(i) ? 0n : 7n))); return r; }) as typeof sim; return () => { conn.simulateTransaction = sim; }; };
-    for (const [buffer, status, inFront] of [[49n, 0, true], [50n, 1, true], [50n, 0, false]] as const) { owing(6, [], [40n, 40n]); pays(payIx()); const back = after(buffer, status, [4]); try { const p = await plan(); expect([buffer, status, !!p.paying, who(p)]).toEqual([buffer, status, inFront, inFront ? [0, 1, 4] : [0, 1, 2, 3, 4, 5]]); } finally { back(); } }
+  it("no fees wait, nobody among the seven owes, one only ends with nothing left, or nothing of the fees is the stakers': seven go, in the order of always, and no payout is asked for", async () => {
+    for (const o of [{ owe: [5] }, {}, { empty: [5] }, { owe: [8] }, { owe: [5], part: 0n }, { owe: [5], all: U - 1n, part: U - 1n }]) { market(9, o); if (!("part" in o) && "owe" in o && o.owe![0] === 5) { s.fees = 0n; s.crowd = crowdOf(world.list); } const p = await plan(); expect([o, who(p), p.next, p.instructions.length]).toEqual([o, ALL, undefined, 1]); expect(s.pay).not.toHaveBeenCalled(); }
   });
-  it("no fees wait, or nobody owes more than they have: no payout is even asked for, and seven go", async () => {
-    owing(9, [5], [40n]); s.fees = 0n; s.crowd = crowdOf(world.list); pays(payIx()); expect([(await plan()).closes, s.pay]).toEqual([7, s.pay]); expect(s.pay).not.toHaveBeenCalled(); owing(9, [], [40n]); expect((await plan()).closes).toBe(7); expect(s.pay).not.toHaveBeenCalled();
+  it("what one owes ends the market: nobody who owes nothing is behind it in any transaction, also where a second who owes shows only when the first is out", async () => {
+    market(6, { owe: [1], ends: true }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2, 3, 4, 5] }, { paying: true, who: [1] }]);
+    market(6, { owe: [1, 3], ends: true }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2, 4, 5] }, { paying: true, who: [1, 3] }]);
+    market(3, { owe: [1], ends: true, buffer: 0n }); expect((await press([])).sent).toEqual([{ paying: false, who: [0, 2] }, { paying: true, who: [1] }]); // nothing in the buffer that could become less: the end of the market says it
+    market(4, { owe: [0, 1, 2, 3], ends: true }); const all = await plan(); expect([all.paying, all.next, who(all)]).toEqual([true, undefined, [0, 1, 2]]); // the market has ended then: no second question
   });
-  it("a payout that there is none of, that cannot be read, that the test run refuses or that is too long: the closes go alone, all seven", async () => {
-    for (const way of ["none", "fails", "refused", "changes nothing", "no answer to the test run", "too long"]) {
-      owing(9, [0], [40n, way === "changes nothing" ? 100n : "refused"]); if (way === "none") s.pay = async () => null; else if (way === "fails") s.pay = async () => { throw new Error("429"); }; else pays(payIx(way === "too long" ? 30 : 3));
-      const sim = conn.simulateTransaction; let n = 0; if (way === "no answer to the test run") conn.simulateTransaction = async (tx) => { if (n++) throw new Error("fetch failed"); return sim(tx); };
-      try { const p = await plan(); expect([way, p.paying, p.closes, paying(p), p.instructions.length]).toEqual([way, undefined, 7, false, 1]); } finally { conn.simulateTransaction = sim; }
+  it("one whom the program does not close now holds nobody up: the others go, then the payout with those who owe", async () => {
+    market(4, { owe: [0] }); stays = [2]; expect((await press([])).sent).toEqual([{ paying: false, who: [1, 2, 3] }, { paying: true, who: [0] }]);
+    market(2, { owe: [0] }); stays = [1]; const p = await plan(); expect([p.paying, p.next, who(p)]).toEqual([true, true, [0]]);
+  });
+  it("more who owe one by one than a press has test runs: as without a payout", async () => { market(20, { owe: [...Array(16).keys()], ends: true }); const p = await plan(); expect([p.paying, p.next, who(p)]).toEqual([undefined, undefined, ALL]); });
+  it("a payout that there is none of, that cannot be read, that the test run refuses or that is too long: the closes go as without it, all seven", async () => {
+    for (const way of ["none", "fails", "refused", "no answer to the test run"]) {
+      market(9, { owe: [...ALL, 7, 8], onPay: () => { if (way === "refused") return "refused"; if (way === "no answer to the test run") throw new Error("fetch failed"); return null; } }); if (way === "none") s.pay = async () => null; else if (way === "fails") s.pay = async () => { throw new Error("429"); };
+      const p = await plan(); expect([way, p.paying, who(p), p.instructions.length]).toEqual([way, undefined, ALL, 1]);
     }
+    market(7, { owe: ALL }); pays(payIx(30)); expect(who(await plan())).toEqual(ALL);
   });
-  it("a node that never answers about the payout holds the closes up for twelve seconds and no longer", async () => {
-    vi.useFakeTimers(); try { owing(9, [0], [40n]); s.pay = () => new Promise(() => {}); let p: Awaited<ReturnType<typeof plan>> | undefined; void plan().then((x) => { p = x; }); await vi.advanceTimersByTimeAsync(11_900); expect(p).toBeUndefined(); await vi.advanceTimersByTimeAsync(200); expect(p!.closes).toBe(7); expect(vi.getTimerCount()).toBe(0); } finally { vi.useRealTimers(); }
+  it("a node that never answers about the payout, or about its test run, holds the closes up for twelve seconds and no longer", async () => {
+    vi.useFakeTimers(); try { for (const silent of ["read", "test run"]) { market(7, { owe: ALL, onPay: () => (silent === "test run" ? new Promise(() => {}) : null) }); if (silent === "read") s.pay = () => new Promise(() => {}); let p: Awaited<ReturnType<typeof plan>> | undefined; void plan().then((x) => { p = x; }); await vi.advanceTimersByTimeAsync(11_900); expect([silent, p]).toEqual([silent, undefined]); await vi.advanceTimersByTimeAsync(200); expect(p!.closes).toBe(7); expect(vi.getTimerCount()).toBe(0); } } finally { vi.useRealTimers(); }
   });
-  it("an account that is there is not made once more, one that is not there is; where little room is left the first who owes goes before whoever presses", async () => {
-    owing(3, [2], [40n, 40n]); const there = k(), not = k(); world.list.push({ ...people(1)[0]!, seat: there }); s.crowd = crowdOf(world.list.slice(0, 3)); pays(made(there), made(not), payIx()); const p = await plan();
-    expect(p.instructions.filter((i) => i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)).map((i) => i.keys[1]!.pubkey.toBase58())).toEqual([not.toBase58()]);
-    owing(3, [2], [40n, 40n]); world.list[0]!.wallet = me; pays(payIx(17)); const q = await plan(); expect([q.paying, q.more, who(q)]).toEqual([true, true, [2]]);
+  it("an account that is there is not made once more; one that is not is made from a dollar of the stakers' on, and the wallet's question says what it costs", async () => {
+    const there = k(), not = k(), set = (part: bigint) => { market(3, { owe: [0, 1, 2], part }); world.list.push({ ...people(1)[0]!, seat: there }); s.crowd = crowdOf(world.list.slice(0, 3)); pays(made(there), made(not), payIx()); };
+    set(U); const p = await plan(); expect([p.paying, p.opens]).toEqual([true, 1]); expect(p.instructions.filter((i) => i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)).map((i) => i.keys[1]!.pubkey.toBase58())).toEqual([not.toBase58()]);
+    set(U); expect((await press([], true)).said).toContain(`Approve it in your wallet ${opensLine(1)}`); set(U - 1n); expect((await plan()).paying).toBeUndefined();
+    market(3, { owe: [0, 1, 2], part: 1n }); pays(made(world.list[0]!.seat), payIx()); expect((await plan()).paying).toBe(true); const b = await press([], true); expect(b.said.some((x) => x.includes("deposit"))).toBe(false);
+  });
+  it("as many beside the payout as fit; whoever presses first among their own kind", async () => {
+    market(4, { owe: [0, 1, 2, 3] }); world.list[3]!.wallet = me; s.crowd = crowdOf(world.list); pays(payIx(17)); const p = await plan(); expect([p.paying, p.next, who(p)]).toEqual([true, true, [3]]);
+    market(4, { owe: [1] }); world.list[3]!.wallet = me; s.crowd = crowdOf(world.list); expect(who(await plan())).toEqual([3, 0, 2]);
   });
   it("the payout is refused before or after the signature: the same press closes without it", async () => {
-    for (const c of [909, 908]) for (const signs of [false, true]) { owing(3, [0], [40n, 40n, 40n]); pays(payIx()); const { r, sent } = await press([code(c)], signs); expect([c, signs, sent]).toEqual([c, signs, [{ paying: true, n: 3, alone: false }, { paying: false, n: 3, alone: true }]]); expect(r).toMatchObject({ signature: "sig2" }); }
-    owing(3, [0], [40n, 40n, 40n]); pays(payIx()); expect((await press([new Error("Transaction too large: 1290 > 1232")], true)).sent.map((x) => x.paying)).toEqual([true, false]); // what the wallet added to it
-    owing(3, [0], [40n, 40n, 40n]); pays(payIx()); const both = await press([code(909), code(1036)]); expect(both.sent).toHaveLength(2); expect(both.r).toBeInstanceOf(Error); // the closes' own no is said
+    for (const c of [909, 908]) for (const signs of [false, true]) { market(3, { owe: [0, 1, 2] }); const { r, sent } = await press([code(c)], signs); expect([c, signs, sent]).toEqual([c, signs, [{ paying: true, who: [0, 1, 2] }, { paying: false, who: [0, 1, 2] }]]); expect(r).toMatchObject({ signature: "sig2" }); }
+    for (const words of ["Transaction too large: 1290 > 1232", 'The value of "offset" is out of range. It must be >= 0 and <= 1231. Received 1232']) { market(3, { owe: [0, 1, 2] }); expect((await press([new Error(words)], true)).sent.map((x) => x.paying)).toEqual([true, false]); } // what the wallet added to it
+    market(3, { owe: [0, 1, 2] }); const both = await press([code(909), code(1036)]); expect(both.sent).toHaveLength(2); expect(both.r).toBeInstanceOf(Error); // the closes' own no is said
+  });
+  it("a refusal that passes is tried six times with the payout, and once more without it", async () => {
+    market(3, { owe: [0, 1, 2] }); const { sent } = await press(Array(20).fill(code(106)), true, [106]); expect(sent.map((x) => x.paying)).toEqual([...Array(6).fill(true), false]);
   });
   it("somebody who declines, and an answer that is not known, are not asked again", async () => {
-    for (const e of ["User rejected the request.", "Transaction sent but the network has not shown it yet"]) { owing(3, [0], [40n, 40n, 40n]); pays(payIx()); const { r, sent } = await press([new Error(e)], true); expect(sent).toHaveLength(1); expect((r as Error).message).toBe(e); }
+    for (const e of ["User rejected the request.", "Transaction sent but the network has not shown it yet"]) { market(3, { owe: [0, 1, 2] }); const { r, sent } = await press([new Error(e)], true); expect(sent).toHaveLength(1); expect((r as Error).message).toBe(e); }
   });
-  it("those who had no place go directly after it, seven at most and without a payout, and the wallet's question says so; declined, the first one stands", async () => {
-    owing(12, [0, 1, 2, 3], [40n, 40n, 40n]); pays(payIx()); const a = await press([]); expect(a.sent).toEqual([{ paying: true, n: 3, alone: false }, { paying: false, n: 7, alone: true }]); expect(a.r).toMatchObject({ signature: "sig2" }); expect(s.pay).toHaveBeenCalledTimes(1);
-    owing(12, [0], [40n, 40n, 40n]); pays(payIx()); const b = await press(["ok", new Error("User rejected the request.")], true); expect(b.r).toMatchObject({ signature: "sig1", plan: { closes: 3 } }); expect(b.said).toContain(THE_REST);
-    owing(12, [], [40n]); expect((await press([])).sent).toEqual([{ paying: false, n: 7, alone: true }]); // no second question without a payout
+  it("what had no place goes directly after it, and the wallet's question says so; declined, the first one stands; the payout is refused in the second: closed without it", async () => {
+    const first = [1, 2, 3, 4, 5, 6, 7]; market(12, { owe: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }); const a = await press([]); expect(a.sent.map((x) => x.who)).toEqual([[0, 1, 2], [3, 4, 5]]); expect(a.r).toMatchObject({ signature: "sig2" });
+    market(8, { owe: [0] }); const b = await press(["ok", new Error("User rejected the request.")], true); expect(b.r).toMatchObject({ signature: "sig1", plan: { closes: 7 } }); expect(b.said).toContain(THE_REST); expect(b.sent[0]!.who).toEqual(first);
+    market(8, { owe: [0] }); expect((await press(["ok", code(909)])).sent).toEqual([{ paying: false, who: first }, { paying: true, who: [0] }, { paying: false, who: [0] }]);
+    market(8, { owe: [0] }); expect((await press([...Array(5).fill(code(106)), "ok", ...Array(20).fill(code(106))], true, [106])).sent).toHaveLength(8); // six approvals, and one for each thing still to do
+    market(12); expect((await press([])).sent).toEqual([{ paying: false, who: ALL }]); // no second question where nobody owes
   });
 });
 
