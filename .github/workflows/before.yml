@@ -1,0 +1,16 @@
+# Throwaway: the new rows on the site of before.
+name: before
+on: { push: { branches: [update1/closing-date-before] } }
+permissions: { contents: read }
+jobs:
+  rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false }
+      - run: npm install -g pnpm@9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: cd app && pnpm exec vitest run __tests__/engine/addons/closing.test.tsx __tests__/engine/addons/creator-lock-ui.test.tsx __tests__/engine/addons/stake-stays.test.tsx __tests__/engine/addons/buffer.test.tsx --reporter=verbose

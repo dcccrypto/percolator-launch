@@ -20,7 +20,6 @@ import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, Empty, Help, 
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, useOrderedMarkets } from "../shared";
 import { isOver } from "@/lib/engine/addons/views/market-order";
-import { isOverAt } from "@/lib/engine/addons/views/read";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
@@ -107,7 +106,7 @@ export default function LeanStake() {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!wallet ? <Notice testid="stake-connect" action={<ConnectButton />}>Connect a wallet to see your stakes.</Notice>
           : !stakes.data && !stakes.error ? <Card title="Your stakes" testid="stake-mine-loading"><Rows n={1} /></Card>
-          : <BufferStakes ctx={ctx} wallet={wallet} balance={account.tokenBalance} named={named} over={(k) => isOverAt(items, k)} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
+          : <BufferStakes ctx={ctx} wallet={wallet} balance={account.tokenBalance} named={named} over={(k) => !!items?.some((x) => x.address.toBase58() === k && isOver(x))} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
         <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
           {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
             : <DataTable label="Insurance funds" rows={away && !small ? full : rows} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={3}

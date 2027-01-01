@@ -15,15 +15,13 @@ import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { Button, Notice, moneyText } from "@/components/lean/kit";
 
-/** beside each button that closes what is left (planCloseHolders): said before the press */
-export const CLOSES_YOURS = "The button closes up to 7 open positions at a time, yours too if you have one here.";
 type Close = ((cfgAddress: PublicKey) => Promise<void>) | undefined;
 
 export const ClosingNotice: FC<{ it: MarketItem; /** a wallet is connected: without one there is nobody to sign */ wallet: boolean; busy: boolean; onClose: Close }> = ({ it, wallet, busy, onClose }) => {
   const c = marketGroup(it) === "ended" ? null : closingOf(it); if (!c) return null; // (a market that has ended by its status says so itself, and op 22 closes nobody there)
   const left = c.ended && !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? STATUS_ACTIVE), cfg = it.riskCfg; // (a status that is not known counts as active, as in MarketItem)
   return (
-    <Notice tone="warn" testid="lean-closing" action={left && wallet && cfg && onClose ? <Button size="s" data-testid="lean-close-left" disabled={busy} onClick={() => void onClose(cfg)}>Close what is left</Button> : undefined}>{closingLine(c)}{left && wallet && cfg && onClose ? ` ${CLOSES_YOURS}` : ""}</Notice>
+    <Notice tone="warn" testid="lean-closing" action={left && wallet && cfg && onClose ? <Button size="s" data-testid="lean-close-left" disabled={busy} onClick={() => void onClose(cfg)}>Close what is left</Button> : undefined}>{closingLine(c)}</Notice>
   );
 };
 
@@ -37,7 +35,7 @@ export const Holders: FC<{ ctx: AddonsContext; cfgAddress: PublicKey; ended: boo
     <div data-testid={`lpw-holders-${id}`} data-count={list.length} className="flex flex-col items-start gap-2">
       <p>{list.length ? `${list.length} open position${list.length === 1 ? "" : "s"}${whole ? "" : " found so far"}:` : whole ? "Nobody has a position now." : "Not everybody's position could be read. This page looks again."}</p>
       {list.length ? <ul className="w-full text-label text-soft">{list.slice(0, SHOWN).map((h) => <li key={h.portfolio.toBase58()} className="flex justify-between gap-2"><span className="fig" title={h.wallet.toBase58()}>{h.wallet.toBase58().slice(0, 4)}…{h.wallet.toBase58().slice(-4)}</span><span>{h.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(h.notional)}</span></span></li>)}{more > 0 ? <li>and {more} more</li> : null}</ul> : null}
-      {list.some((h) => !h.dust) && ended && onClose ? <><Button data-testid={`lpw-close-left-${id}`} disabled={busy} onClick={() => void onClose(cfgAddress)}>Close open positions</Button><p className="text-label text-soft">{CLOSES_YOURS} Each is closed at the program&apos;s price, and what is left of the money behind it stays the trader&apos;s.</p></> : null}
+      {list.some((h) => !h.dust) && ended && onClose ? <><Button data-testid={`lpw-close-left-${id}`} disabled={busy} onClick={() => void onClose(cfgAddress)}>Close open positions</Button><p className="text-label text-soft">Up to 7 at a time. Each is closed at the program&apos;s price, and what is left of the money behind it stays the trader&apos;s.</p></> : null}
     </div>
   );
 };
