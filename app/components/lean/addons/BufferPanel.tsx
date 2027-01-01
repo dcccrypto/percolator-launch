@@ -223,7 +223,7 @@ export const BufferBlock: FC<{ ctx: AddonsContext; wallet: PublicKey | null; mar
     <>
       <p><span data-testid="buffer-total" className="fig text-xl font-medium text-ink">{usd(p.data.money)}</span> <span className="text-soft">in the insurance fund. {explain ? `${STAKE_SAYS} ` : ""}If losses use it up, the market closes.</span></p>
       {p.data.closed && <p data-testid="buffer-shut" className="mt-2 text-warn">{p.data.money === 0n ? "This fund was used up and takes no new stake." : "This market is ending: its fund takes no new stake."}</p>}
-      {over && !p.data.closed && <p data-testid="buffer-over" className="mt-2 text-warn">This market has closed: nothing more can be staked here. A stake that is in can be withdrawn as before.</p>}
+      {over && !p.data.closed && <p data-testid="buffer-over" className="mt-2 text-warn">This market has closed: nothing more can be staked here. A stake that is in can be withdrawn as before. Until it is out, the fund still pays losses of positions left open, up to all of it.</p>}
       {said && !held.length && <p data-testid="buffer-held" className="mt-2 text-soft">{usd(said.amount)} of it is the creator&apos;s opening stake. The program holds it {heldUntil(said)}.</p>}
       {wallet && <BufferPanel ctx={ctx} wallet={wallet} market={market} balance={balance} name={name} over={over} title="Your stake" />}
       {/* the first stake; more of it goes in by the Deposit beside the stake */}
