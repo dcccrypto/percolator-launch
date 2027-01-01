@@ -83,7 +83,9 @@ export function stakeFree(m: { key: PublicKey; account: Account }, cfg: Account,
 const same = (a: Uint8Array, i: number, b: Uint8Array, j: number, n: number): boolean => a.length >= i + n && b.length >= j + n && a.subarray(i, i + n).every((x, k) => x === b[j + k]);
 
 /** a stake in a lock as the chain shows it now */
-export interface Held { lock: Lock; free: Free; market: Market | null; /** its receipt's shares, and of them those that are asked for */ shares: bigint; asked: bigint }
+export interface Held { lock: Lock; free: Free; market: Market | null; /** the creator never made settings for a pool in this market */ unopened: boolean; /** its receipt's shares, and of them those that are asked for */ shares: bigint; asked: bigint }
+/** has the owner of `cfg`'s address made settings for a pool there? An account that only belongs to the program proves nothing: anybody can leave an empty one at any wallet's address (views/opening-stake.ts) */
+export const hasPool = (cfg: Account, risk: PublicKey): boolean => !!cfg?.owner.equals(risk) && [0x50, 0x4c, 0x52, 0x43].every((x, i) => cfg.data[i] === x);
 /**
  * The stakes that these creators have in the locks of these markets: read by address, never from a list of the program's accounts, so nothing is missing because a list came back short.
  * Only a lock that counts for the market that is there now is returned. A read that fails throws: it is not "none".
@@ -99,7 +101,7 @@ export async function readHeld(ctx: AddonsContext, of: readonly { market: Public
     let market: Market | null = null; try { market = account ? parseMarket(Buffer.from(account.data)) : null; } catch { market = null; }
     if (!market || !market.dex.equals(ctx.lean.deployment.dex) || !lockedIn(lock, { key: lock.market, marketId: market.marketId, bufferAuth: market.bufferAuth }, lock.creator) || !ra?.owner.equals(core.insuranceModule)) return [];
     const { shares, pendingWithdrawShares, owner } = parseModuleInsReceipt(Buffer.from(ra.data)); if (!owner.equals(lock.address)) return [];
-    return [{ lock, market, shares, asked: pendingWithdrawShares, free: stakeFree({ key: lock.market, account }, ca, o.controller, now) }];
+    return [{ lock, market, shares, asked: pendingWithdrawShares, unopened: !hasPool(ca, o.controller), free: stakeFree({ key: lock.market, account }, ca, o.controller, now) }];
   });
 }
 /** the markets of our launcher that this wallet made: where its locks can be */

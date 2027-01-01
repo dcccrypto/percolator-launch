@@ -47,13 +47,16 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
 /**
  * a part of a loss buffer. `lock`: the wallet's opening stake, which the program holds (launcher/lock.ts Free). `end`: the date of the notice that was given for its pool, chain time; null = none.
  * `amount`: what went in. `ends`: what stands between it and the end of the market, where nobody else may ever do it (seat/plans.ts planStakeEnd)
+ * `unopened`: the stake is in the lock of a market that was never opened; `endsIn`: slots until its creator may end it, while nobody is in it and it gets no price
  */
-export type HeldStake = Stake & { lock?: Free & { amount: bigint; ends?: StakeEnd }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
+export type HeldStake = Stake & { lock?: Free & { amount: bigint; ends?: StakeEnd }; unopened?: { endsIn?: bigint }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
 export type StakeEnd = "end" | "settle";
 /** nobody has a position in this market or waits for a gain from one */
 export const nobodyIn = (m: Market): boolean => !m.activeLegs && !m.oiLong && !m.oiShort && !m.rawBasisLong && !m.rawBasisShort && m.realizedPool >= m.totalPosPnl;
-/** A market that a whole day brought no price may be ended by who has a stake locked in it; one that winds down with nobody in it may be settled. The keeper settles the markets it serves, and starts no end */
-export const stakeEnd = (m: Market, slot: bigint): StakeEnd | undefined => (m.status === STATUS.ACTIVE ? (slot - m.lastOracleSlot > (m.maxStaleness > endSlots() ? m.maxStaleness : endSlots()) ? "end" : undefined) : m.status === STATUS.WINDDOWN && nobodyIn(m) ? "settle" : undefined);
+/** how old its price must be before who has a stake locked in a market may end it. A whole day. In a market that was never opened and that nobody is in, that day would protect nobody: there the market's own limit is enough, as the program asks of anybody */
+export const endAfter = (m: Market, unopened: boolean): bigint => ((unopened && nobodyIn(m)) || m.maxStaleness > endSlots() ? m.maxStaleness : endSlots());
+/** A market whose price is that old may be ended by who has a stake locked in it; one that winds down with nobody in it may be settled. The keeper settles the markets it serves, and starts no end */
+export const stakeEnd = (m: Market, slot: bigint, unopened = false): StakeEnd | undefined => (m.status === STATUS.ACTIVE ? (slot - m.lastOracleSlot > endAfter(m, unopened) ? "end" : undefined) : m.status === STATUS.WINDDOWN && nobodyIn(m) ? "settle" : undefined);
 /** the loss buffers `owner` has a part of, its opening stakes in their locks included. One that losses have used up is worth nothing and still has the rent of its receipt in it */
 export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: Unread = () => {}): Promise<HeldStake[]> {
   const { insuranceModule, percolator: core } = ctx.lean.deployment.programs, conn = scanning(ctx.conn), keys = { core, dex: ctx.lean.deployment.dex, insuranceModule };
@@ -64,8 +67,10 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
   const read = async (key: PublicKey, held?: Held): Promise<HeldStake[]> => {
     try {
       const { stake } = await readStake(conn, keys, key); if (!held) return [stake];
-      const ends = held.market && held.free.at !== "free" ? stakeEnd(held.market, stake.pool.slot) : undefined;
-      return [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) } }];
+      const m = held.market, ends = m && held.free.at !== "free" ? stakeEnd(m, stake.pool.slot, held.unopened) : undefined;
+      // said before it is due: only of a market that the shorter wait is for
+      const endsIn = held.unopened && !ends && m?.status === STATUS.ACTIVE && nobodyIn(m) ? m.lastOracleSlot + endAfter(m, true) + 1n - stake.pool.slot : undefined;
+      return [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) }, ...(held.unopened ? { unopened: endsIn === undefined ? {} : { endsIn } } : {}) }];
     } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; }
   };
   const out = await Promise.all([...at.map((key) => read(key)), ...locks.map((l) => read(l.lock.receipt, l))]);
