@@ -106,6 +106,36 @@ it("a payout that cannot be read: the first press sends nothing and says what wa
   await press("buffer-take");
   await waitFor(() => expect(saidNow()).toBe(TOLD)); expect(h.sent.length).toBe(1);
 });
+// what a second press agrees to: no more waiting than was said, the same amount, and within 2 minutes
+const waits = (fees: bigint) => { h.waiting = { resolved: false, fees, toBuffer: fees }; };
+const toldThen = async (fees = 5n * U, id = "buffer-take") => { running(); h.refuse = 0; h.payout = new Error(FEE_ACCOUNT_SILENT); waits(fees); show(); await press(id); await waitFor(() => expect(saidNow()).toContain("wait in this market")); };
+const again = async (id = "buffer-take") => { await press(id); await waitFor(() => expect(saidNow()).not.toBe("")); await new Promise((r) => setTimeout(r, 40)); };
+it.each([["$0.02", 20_000n, 500n * U, "$500.00 of fees"], ["$5.00, a cent over what was named", 5n * U, 5_510_000n, "$5.51 of fees"]] as const)("told of %s and more waits at the second press: it is said again and nothing is sent", async (_, first, then, sum) => {
+  await toldThen(first); waits(then); await again();
+  expect(h.sent).toEqual([]); expect(saidNow()).toContain(sum);
+  await again(); await waitFor(() => expect(h.sent.length).toBe(1)); // the new sum is agreed to by one more press
+});
+it.each([["$5.00", 5n * U, 5_500_000n], ["$0.02", 20_000n, 120_000n], ["under a cent", 9_999n, 110_000n]] as const)("told of %s, and no more than was named waits at the second press: it goes", async (_, first, then) => {
+  await toldThen(first); waits(then); await press("buffer-take");
+  await waitFor(() => expect(saidNow()).toContain(FEES_STAY)); expect(h.sent).toEqual([["step", "step"]]);
+});
+it.each([[120_000, 1], [120_001, 0]] as const)("a second press %i ms later: sent %i times", async (later, sent) => {
+  const now = vi.spyOn(Date, "now"), from = 1_800_000_000_000; now.mockReturnValue(from);
+  await toldThen(); now.mockReturnValue(from + later); await again();
+  expect(h.sent.length).toBe(sent); now.mockRestore();
+});
+it("told for one amount to ask for, another typed: it is said again and nothing is sent", async () => {
+  h.stakes = [stake()]; h.payout = new Error(FEE_ACCOUNT_SILENT); waits(5n * U); show();
+  const type = (v: string) => fireEvent.change(screen.getByTestId("buffer-out-amount"), { target: { value: v } });
+  await press("buffer-ask"); type("1"); await press("buffer-out-submit"); await waitFor(() => expect(saidNow()).toContain("wait in this market"));
+  type("100"); await again("buffer-out-submit"); expect(h.sent).toEqual([]);
+  await again("buffer-out-submit"); await waitFor(() => expect(h.sent.length).toBe(1));
+});
+it("told, and the stake is no longer the one it was told for: it is said again and nothing is sent", async () => {
+  await toldThen(); h.stakes = [{ ...stake({ unlock: 900n }), address: (h.stakes[0] as StakeView).address, receipt: { shares: 99n * U } }];
+  await new Promise((r) => setTimeout(r, 1_700)); await again(); // the page reads the stake again 1.5 s after a press
+  expect(h.sent).toEqual([]);
+});
 it("told, and the payout can be read at the second press: it goes in front and nothing stays", async () => {
   running(); h.refuse = 0; h.payout = new Error("429 Too Many Requests");
   show(); await press("buffer-take"); await waitFor(() => expect(saidNow()).toBe(TOLD));
