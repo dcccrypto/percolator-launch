@@ -20,7 +20,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choiceProblems, DEFAULT_BUFFER, MIN_LAUNCH_LIQUIDITY, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD, inLock } from "@/lib/engine/addons/token-launch/flow";
 import { namedPools } from "@/lib/feeds/by-name";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
@@ -125,7 +125,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     if (typeof window === "undefined") return;
     if (pushed.current) { pushed.current = false; window.history.back(); } else window.history.replaceState(null, "", window.location.pathname);
   };
-  const [lpTyped, setLp] = useState<string | null>(null), lp = lpTyped ?? amount(offeredLiquidity(token?.liquidityUsd ?? null)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
+  const [lpTyped, setLp] = useState<string | null>(null), lp = lpTyped ?? amount(token && token.liquidityUsd === null ? MIN_LAUNCH_LIQUIDITY : offeredLiquidity(token?.liquidityUsd ?? null)), /* a pool sum that was not read: the smallest vault is offered, and LaunchSettings says why */ [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
   // one fee split for every new market
   const split = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;

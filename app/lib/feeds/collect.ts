@@ -11,7 +11,6 @@ import { counted, RULES, SERVERS_SIDE_USD, type PoolFact, type TokenFacts } from
 import { depthLiquidity, poolFee, readTicks, tickArrayKeys, TICK_SLICE, type Fee, type Tick } from "./depth";
 import { getGeckoConfig } from "@/lib/gecko-fetch";
 import { readU64LE } from "@/lib/u64le";
-import { CLOCK_KEY, oracleOf, swapsBegun } from "./pool-clock";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
@@ -58,7 +57,7 @@ const POOL_STATE = [247, 237, 227, 245, 215, 195, 222, 70], POOL = [241, 154, 10
 const over0 = (d: Buffer, o: number, n = 16): boolean => d.subarray(o, o + n).some((x) => x !== 0);
 /**
  * The pools a price server can read (keeper pushfeed/sources/pool.ts, which decides it): kind of account, exact sizes, and `open` = swaps are on and there is liquidity at the
- * price (from when a pool's swaps are let: pool-clock.ts). A pool that fails here would give a paid-for feed that never gets a price, or a price that moves for nothing.
+ * price. A pool that fails here would give a paid-for feed that never gets a price, or a price that moves for nothing.
  */
 export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; sizes: number[]; kind?: number[]; open?: (d: Buffer) => boolean; /** a concentrated pool: where it states its liquidity and the root of its price, and how many bits of the first are a fraction */ near?: [number, number, bigint] }> = {
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], sizes: [653], kind: WHIRLPOOL, open: (d) => over0(d, 49), near: [49, 65, 0n] },
@@ -445,26 +444,18 @@ export const daySwing = (pool: string, mint: string, f: Fetch = fetch, now = Dat
  */
 export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false, /** whose question it is, and which part of the token service's allowance it uses */ by: { who?: string; share?: DexShare; /** its feed runs: the chain has a newer word on it than a kept answer */ now?: boolean; /** the pools' prices may be this old at most (ms) */ ttl?: number } = {}): Promise<TokenFacts[]> {
   // `partial` (search only): one token whose own lookups fail is reported "could not be checked" instead of failing the whole list
-  const unchecked = new Set<string>(), busy = new Set<string>();
+  const unchecked = new Set<string>(), busy = new Set<string>(), /** its list of pools was not read: no sum is told */ short = new Set<string>();
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); if (e.busy) busy.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
     // the pools first: what that service's allowance turns away takes no place in the line for the names
-    pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now, by.ttl), []),
+    pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now, by.ttl).catch((e: unknown) => { short.add(mint); throw e; }), []),
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f, { share: by.now || by.share === "launch" || !by.who ? "first" : "rest", who: by.who }), [])).find((t) => t.id === mint),
   })));
-  // the chain's clock only where there is a pool whose start it could be held against
-  const accounts = await mainnetAccounts([...(rows.some((r) => r.pairs.length) ? [CLOCK_KEY] : []), ...rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)])], f, (a) => a);
-  const beside = rows.flatMap((r) => r.pairs.flatMap((p) => oracleOf(p.pool, accounts.get(p.pool) ?? null) ?? []));
-  // a failed read is "cannot check now" of the tokens that need it, never of the whole list
-  let unread: UpstreamError | undefined;
-  const oracles = beside.length ? await mainnetAccounts(beside, f, (a) => a).catch((e) => { if (!partial || !(e instanceof UpstreamError)) throw e; unread = e; return new Map<string, Account | null>(); }) : new Map<string, Account | null>();
+  const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);
   const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {
     const account = accounts.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
-    if (!dex) return [];
-    const oracle = oracleOf(c.pool, account), begun = swapsBegun(c.pool, account!, accounts.get(CLOCK_KEY), oracle ? oracles.get(oracle) : undefined);
-    if (begun === null) { const e = new UpstreamError("mainnet RPC: a pool's start that cannot be read"); if (!partial) throw e; unchecked.add(mint); if (unread?.busy) busy.add(mint); }
-    return begun ? [{ c, dex, account: account!, sideUsd: usdSide({ account: account!, c }), fee: poolFee(dex, account!.data) }] : [];
+    return dex ? [{ c, dex, account: account!, sideUsd: usdSide({ account: account!, c }), fee: poolFee(dex, account!.data) }] : [];
   }));
   // a failed tick read is "cannot check now": never a refusal, and never a pass on what lies at the price alone
   await lookCloser(found, f).catch((e) => {
@@ -477,7 +468,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
       verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, organicVolume24hUsd: jup?.organicVolume24hUsd ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
-      busy: busy.has(mint), unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
+      busy: busy.has(mint), unchecked: unchecked.has(mint), sumShort: short.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));
 }

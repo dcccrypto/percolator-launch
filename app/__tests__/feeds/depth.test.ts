@@ -91,7 +91,6 @@ function holed(form: keyof typeof DISC, ticks: [number, bigint][], quoteFirst = 
   const w = new World(), dex = form === "rl" ? "rl" : "wp", mint = key(), pool = key(), sol = QUOTES.SOL.mint;
   const data = poolData(dex, quoteFirst ? sol : mint, quoteFirst ? mint : sol, [TOKEN, 1n << 64n]);
   data.writeUInt16LE(SPACING, dex === "wp" ? 41 : 235);
-  if (dex === "wp") data.writeUInt16LE(SPACING, 43); // the fee tier's number: the spacing again in a pool with a fixed fee
   w.add({ mint, pools: [{ dex, address: pool, account: { owner: programOf(dex), data }, liq: 150_000 }] });
   for (const [k, a] of arrays(form, pool, ticks)) w.accounts.set(k, a);
   return { w, mint, pool };

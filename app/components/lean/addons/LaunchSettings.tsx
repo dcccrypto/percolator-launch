@@ -114,6 +114,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
         </div>
       </div>
       {/* its place is kept also while there is nothing to warn of: nothing moves when it comes under a hand that turns the dial */}
+      {depthUsd === null && !busy && <p data-testid="launch-depth-unread" role="note" className="mt-3 text-warn">What this token&apos;s pools hold could not be read, so {Number(MIN_LAUNCH_LIQUIDITY / U)} USDC is offered. With more than they can carry, a stranger can push the price and take from your vault.</p>}
       {pays !== undefined && !busy && <p data-testid={thin ? "launch-thin" : undefined} role={thin ? "note" : undefined} aria-hidden={thin ? undefined : true} className={`mt-3 text-warn ${thin ? "" : "invisible"}`}>Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
     </>
   );
