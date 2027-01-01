@@ -19,7 +19,7 @@ type Of = Pick<MarketItem, "asset" | "markPrice" | "mint"> & Partial<Pick<Market
 const get = async <T,>(u: string): Promise<T> => { const r = await fetch(u); if (!r.ok) throw new Error(`HTTP ${r.status}`); return (await r.json()) as T; };
 const OFTEN = { refreshInterval: 60_000, dedupingInterval: 30_000, revalidateOnFocus: false, keepPreviousData: true };
 
-export function useIndexStats(): { /** the first answer is still on its way: a bar, not a dash */ pending: boolean; sparkOf: (it: Of) => SparkLine | null; forMarket: (it: Of) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
+export function useIndexStats(): { /** the first answer is still on its way: a bar, not a dash */ pending: boolean; /** what was traded is not answered yet: an order by it would change once more */ volumePending: boolean; sparkOf: (it: Of) => SparkLine | null; forMarket: (it: Of) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
   const { data, error } = useSWR("/api/lean/index-stats", get<{ stats?: Record<string, IndexStats | null>; tokens?: Record<string, number>; lines?: Record<string, SparkLine>; volume?: Record<string, number | null> | null }>, OFTEN);
   const { data: day } = useSWR("/api/lean/day", get<{ markets?: Record<string, OwnDay> | null } | null>, OFTEN);
   const ownOf = useCallback((it: Of): OwnDay | null => (it.address ? day?.markets?.[it.address.toBase58()] ?? null : null), [day]);
@@ -45,5 +45,5 @@ export function useIndexStats(): { /** the first answer is still on its way: a b
     if (!own) return ours && outside ? outside.map(([x, y]): SparkLine[number] => [x, y, 1]) : outside;
     return own.change24h !== null ? own.line : joinLines(outside, own.line);
   }, [data, ownOf, outsideOf, ours]);
-  return { pending: !data && !error && !day?.markets, forMarket, volumeOf, sparkOf };
+  return { pending: !data && !error && !day?.markets, volumePending: !data && !error, forMarket, volumeOf, sparkOf };
 }
