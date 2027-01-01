@@ -436,7 +436,7 @@ describe("what a creator reads before paying (creator-first-0101)", () => {
   const inSight = () => { const page = screen.getByTestId("launch-panel").cloneNode(true) as HTMLElement; page.querySelectorAll('details, [popover]').forEach((d) => d.remove()); return page.textContent!; };
   it("'You earn' stands in the box of 'You pay', with the figure that Details hold", async () => {
     h.split = SPLIT; await picked(); const net = text("launch-earn-net")!; expect(net).toMatch(/^\+\$\d+\.\d\d$/);
-    expect(text("launch-pay")).toContain(`You earn${net}per $1,000 traders open, most of it into your vault, before the price moves`); expect(screen.getByTestId("launch-pay").closest("details")).toBeNull();
+    expect(text("launch-pay")).toContain(`You earn${net}per $1,000 traders open, mostly into your vault`); expect(text("launch-pay")).toContain("Counted before the price moves."); expect(screen.getByTestId("launch-pay").closest("details")).toBeNull();
     fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "3" } }); await tick(1); expect(text("launch-earn-net")).not.toBe(net); expect(text("launch-pay")).toContain(text("launch-earn-net")!);
   });
   it("the fee split is not read: no figure is made up", async () => { await picked(); expect(text("launch-pay")).toContain("You earn–"); expect(text("launch-pay")).not.toMatch(/\+\$\d/); });
