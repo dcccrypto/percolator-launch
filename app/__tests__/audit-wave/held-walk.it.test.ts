@@ -214,7 +214,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
       }
       const step = o.steps.includes("end") && R.chance(0.8) ? "end" : R.chance(0.85) ? o.steps[0] : R.pick(o.steps); if (o.wait && o.wait > 0n && (soon === null || o.wait < soon)) soon = o.wait;
       if (!step) { log.push(`${p.name}: nothing${o.wait !== undefined ? `, end in ${o.wait}` : ""}`); continue; }
-      const was = has(p), why = await press(p, step), got = has(p) - was; add(`${p.name.split(" ")[0]} ${step}${why ? `: ${why.slice(0, 90)}` : ""}`); log.push(`${p.name} ${o.how} ${step}${got ? ` +${got}` : ""}${why ? `: ${why}` : ""}`);
+      const was = has(p), why = await (async () => { const c = people.find((q) => q.name === "creator")!, was = has(c), f = w.exists(x.market) ? (market().rewardAccrued as bigint) : 0n, why_ = await press(p, step), d = has(c) - was; if (p !== c && d) process.stdout.write(`CREATORGOT ${name} | ${p.name} ${step} | d ${d} | waiting ${f} -> ${w.exists(x.market) ? market().rewardAccrued : -1}\n`); return why_; })(), got = has(p) - was; add(`${p.name.split(" ")[0]} ${step}${why ? `: ${why.slice(0, 90)}` : ""}`); log.push(`${p.name} ${o.how} ${step}${got ? ` +${got}` : ""}${why ? `: ${why}` : ""}`);
       if (/^REFUSED|^paid/.test(why) || (!alive && /^Nothing can be withdrawn/.test(why))) bad.push(`${p.name} ${step}: ${why}`); if (!why) did = true; if (p.name === "buffer" && step === "pay" && !why) gone.add("buffer"); if (sc.buffer && step === "pay" && owed.short) owed = { ...owed, short: true };
     }
     still = did || soon !== null ? 0 : still + 1; w.warp(!did && soon !== null ? soon : R.pick([5n, 80n, 2_000n, DAY / 4n])); // the page said how long: they come back then

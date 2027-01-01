@@ -19,10 +19,10 @@ const simulate = (w: Any) => async (tx: VersionedTransaction, o?: { accounts?: {
   return { value: { err: ok ? null : "failed", logs: [], accounts: o?.accounts?.addresses.map((k) => { const a = after.find((x) => x.address === k); return a ? { data: [Buffer.from(a.data).toString("base64"), "base64"] } : null; }) } };
 };
 /** one market with its pool, three price servers and a node */
-export async function realWorld(kind: "user" | "verified" = "user", price = 100n * U + 37n, /** what the pool of a user market starts with, quote atoms; not given = the world's own amount */ money?: bigint, /** of the trading fee; not given = what FEE_PARTS says (the SDK's test world reads it) */ parts?: 3 | 4) {
+export async function realWorld(kind: "user" | "verified" = "user", price = 100n * U + 37n, /** what the pool of a user market starts with, quote atoms; not given = the world's own amount */ money?: bigint, /** of the trading fee; not given = three, the world's own */ parts?: 3 | 4) {
   const [{ LaunchWorld, ORDERS_DIR }, { OrderDesk }, { stackManifest }] = await Promise.all([at("launch-world"), at("order-desk"), at("manifest")]);
-  const was = process.env.FEE_PARTS; if (parts) process.env.FEE_PARTS = `${parts}`;
-  let w: Any, x: Any; try { w = new LaunchWorld(undefined, ORDERS_DIR); x = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money }); } finally { if (was === undefined) delete process.env.FEE_PARTS; else process.env.FEE_PARTS = was; }
+  const w: Any = new LaunchWorld(undefined, ORDERS_DIR); if (parts === 4) w.fourParts(); // the SDK's test world splits in three unless told here
+  const x: Any = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money });
   if (process.env.ROWS_POOL === "before" && x.keys) { const d = w.data(x.keys.cfg) as Buffer; d[6]! &= 0x7f; d.fill(0, 200, 232); w.setData(x.keys.cfg, w.addons.riskController, d); }
   const wallet = Keypair.generate(); w.fund(wallet.publicKey);
   for (let i = 0; i < 5; i++) w.tick(x, price);
