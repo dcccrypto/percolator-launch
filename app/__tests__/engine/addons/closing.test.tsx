@@ -19,15 +19,18 @@ vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@per
   riskExit: { ...m.companions.riskExit, worthOf: vi.fn((_: unknown, l: { rawBasis: bigint }) => l.rawBasis) },
   poolOrders: { ...m.companions.poolOrders, seatFields: (_: unknown, i: { data: Uint8Array }) => ({ wallet: new PublicKey(i.data.slice(0, 32)), portfolio: new PublicKey(i.data.slice(32, 64)), rcfg: CFG }) } } }; });
 import { NO_SOL_FOR_FEES_MESSAGE } from "@/lib/errorMessages";
-import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, NONE_TAKEN_LATE, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, planCloseHolders, readHolders } from "@/lib/engine/addons/views/closing";
-import { closingLine, closingOf, lockDate, lockDay, lockedVaultLine } from "@/lib/engine/addons/views/lock";
+import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, planCloseHolders, readHolders } from "@/lib/engine/addons/views/closing";
+import { clockKept, closingLine, closingOf, lockDate, lockDay, lockedVaultLine } from "@/lib/engine/addons/views/lock";
 import { isOver } from "@/lib/engine/addons/views/market-order";
+import { isOverAt, visibleItems } from "@/lib/engine/addons/views/read";
+import { LOCK_RULE, WHO_CLOSES } from "@/lib/engine/addons/views/start-money";
+import { RISK_SECTIONS } from "@/components/lean/app/pages/LeanEarnRiskText";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { ownerNotices } from "@/lib/engine/addons/views/owner-notices";
 import { lockLine, lpWays } from "@/lib/engine/addons/views/lp-withdraw";
 import { underText } from "@/lib/engine/addons/seat/words";
 import { stageLine } from "@/lib/engine/addons/views/enable";
-import { ClosingNotice, Holders } from "@/components/lean/addons/ClosingParts";
+import { CLOSES_YOURS, ClosingNotice, Holders } from "@/components/lean/addons/ClosingParts";
 
 const worth = companions.riskExit.worthOf;
 const cfgBytes = (open: bigint, end: bigint | null = NOW) => { const b = Buffer.alloc(472); b.writeBigUInt64LE(open, 0); b[6] = 0x81; b.writeBigUInt64LE(end ?? 0xffffffffffffffffn, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); return b; };
@@ -56,6 +59,13 @@ describe("the date", () => {
   it("traders read it before it comes; after it nothing opens, whatever else is wrong with the price", () => {
     expect(closingLine({ end: NOW, ended: false })).toBe(`This market closes on ${lockDate(NOW)}. If you have a position, close it and take your profit before then: after that date a win may not be paid in full. From then on nobody can open here, and anybody may close the positions that are left.`); expect(closingLine({ end: NOW, ended: true })).toMatch(/close it now: .* a win is paid in full/); expect(openBlockLine({ lock: { end: NOW, now: NOW - 1n } })).toBeNull();
     expect(openBlockLine({ lock: { end: NOW, now: NOW }, priceCheck: "old" })).toBe(closingLine({ end: NOW, ended: true }));
+  });
+  it("one read without the clock goes by that of the read before; what was over stays over", () => {
+    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } }); expect(over(null)).toEqual({ end: NOW, ended: false, unread: true }); expect(over(NOW)?.ended).toBe(true); expect(over(null)).toEqual({ end: NOW, ended: true }); expect(clockKept({}, null)).toBeNull();
+  });
+  it("a market on no list, as one whose vault its creator has emptied, is over all the same", () => {
+    const it_ = (o: object) => ({ address: MKT, status: 0, creator: k(), trading: { stage: "no-liquidity" }, lock: { end: NOW, now: NOW }, ...o }) as never, k_ = MKT.toBase58(), shown = (o: object) => visibleItems([it_(o)], me);
+    expect(shown({})).toEqual([]); expect([isOverAt(shown({}), k_), isOverAt(shown({ lock: { end: NOW, now: NOW - 1n } }), k_), isOverAt([it_({})], k_), isOverAt([], k_), isOverAt(undefined, k_)]).toEqual([true, false, true, false, false]);
   });
   it("a clock that was not read: the date is said, and neither before nor after it", () => {
     const c = closingOf({ lock: { end: NOW, now: null } })!; expect(c).toEqual({ end: NOW, ended: false, unread: true }); expect(closingLine(c)).toMatch(/^The closing date of this market is /); expect(closingLine(c)).not.toMatch(/closes on|closed on|close it/i); expect(closingLine(c)).toMatch(/take your profit before then: after that date a win may not be paid in full/);
@@ -127,8 +137,8 @@ describe("the close that anybody may send", () => {
     seat(60, Array(40).fill(100n)); const random = vi.spyOn(Math, "random"), first = async (r: number) => { s.sims = []; world.sim = Array(40).fill(100n); random.mockReturnValue(r); await expect(plan()).rejects.toThrow(NOT_ALL_TRIED); return s.sims.slice(5).map((x) => { const m = (x as { message: { staticAccountKeys: PublicKey[]; compiledInstructions: unknown[] } }).message; return { priced: m.compiledInstructions.length === 4, who: world.list.findIndex((y) => m.staticAccountKeys.some((z) => z.equals(y.address))) }; }); };
     try { const a = await first(0), b = await first(0.6); expect(a.some((x) => x.priced)).toBe(true); expect(a.some((x) => !x.priced)).toBe(true); expect(b).not.toEqual(a); } finally { random.mockRestore(); }
   });
-  it("whoever presses is not among those closed while others are left, and is when nobody else is", async () => {
-    seat(3, [10n]); world.list[0]!.wallet = me; const p = await plan(); expect([p.closes, seats(p)]).toEqual([2, 2]); expect(p.instructions[0]!.keys.some((x) => x.pubkey.equals(world.list[0]!.address))).toBe(false);
+  it("whoever presses is closed with the others, on the first day and later: who wins there can not close only those who lose", async () => {
+    for (const now of [NOW, NOW + 86_400n]) for (const mine of [0, 2]) { seat(3, [10n]); world.now = now; world.list[0]!.side = "short"; world.list[mine]!.wallet = me; s.crowd = crowdOf(world.list); const p = await plan(); expect([p.closes, seats(p)]).toEqual([3, 3]); expect(p.instructions[0]!.keys.some((x) => x.pubkey.equals(world.list[mine]!.address))).toBe(true); }
     seat(1, [0n]); world.list[0]!.wallet = me; expect((await plan()).closes).toBe(1);
   });
   it("units worth no contract are not tried, and are not said to wait for a price", async () => {
@@ -141,8 +151,10 @@ describe("the close that anybody may send", () => {
     const at = async (now: bigint) => { seat(12, [10n]); world.list.slice(7).forEach((x) => { x.side = "short"; }); s.crowd = crowdOf(world.list); world.now = now; const p = await plan(); return world.list.flatMap((x, i) => (p.instructions[0]!.keys.some((y) => y.pubkey.equals(x.address)) ? [i] : [])); };
     expect(await at(NOW + 86_399n)).toEqual([0, 1, 2, 3, 4, 5, 6]); expect(await at(NOW + 86_400n)).toEqual([0, 1, 7, 8, 9, 10, 11]);
   });
-  it("once the day after the date is over the distance is no reason any more", async () => {
-    seat(1, [100n, 100n]); world.now = NOW + 86_399n; await expect(plan()).rejects.toThrow(NONE_TAKEN); world.sim = [100n, 100n]; world.now = NOW + 86_400n; await expect(plan()).rejects.toThrow(NONE_TAKEN_LATE); expect(NONE_TAKEN_LATE).not.toMatch(/close enough|From a day after/);
+  it("a refusal names what can be the reason on any day, and no sentence here promises a time or that somebody else closes", async () => {
+    for (const now of [NOW, NOW + 86_400n]) { seat(1, [100n, 100n]); world.now = now; await expect(plan()).rejects.toThrow(NONE_TAKEN); } expect(NONE_TAKEN).toMatch(/can be too old or too far from the token's, or what is left can be more than the vault takes over/);
+    const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/with the button here/);
+    for (const x of [NONE_TAKEN, NOT_ALL_TRIED, ONLY_DUST, WHO_CLOSES, LOCK_RULE, held, CLOSES_YOURS, ...RISK_SECTIONS.flatMap((r) => r.items).filter((i) => /notice/.test(i))]) expect(x).not.toMatch(/keeper|minutes|day after the date|no longer matters/i);
   });
   it("nothing before the date, without a notice, or by a clock that cannot be read: not even a test run", async () => {
     seat(2, [0n]); world.now = NOW - 1n; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = NOW; world.end = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); expect(s.sims).toHaveLength(0);
@@ -155,7 +167,7 @@ describe("the pages", () => {
   const show = (it_: never, wallet = true) => { cleanup(); render(<ClosingNotice it={it_} wallet={wallet} busy={false} onClose={press} />); return screen.queryByTestId("lean-close-left"); };
   it("the trade page says the date; the button is there after it, for any wallet, while somebody holds", () => {
     expect(show(item(NOW - 1n))).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).toMatch(/^This market closes on /);
-    expect(show(item(NOW, 0n))).toBeNull(); expect(show(item(NOW), false)).toBeNull(); fireEvent.click(show(item(NOW))!); expect(press).toHaveBeenCalledWith(CFG);
+    expect(show(item(NOW, 0n))).toBeNull(); expect(show(item(NOW), false)).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).not.toContain(CLOSES_YOURS); show(item(NOW)); expect(screen.getByTestId("lean-closing").textContent).toContain(CLOSES_YOURS); fireEvent.click(show(item(NOW))!); expect(press).toHaveBeenCalledWith(CFG);
     expect(show({ ...(item(NOW) as object), status: 1 } as never)).toBeNull(); expect(screen.queryByTestId("lean-closing")).toBeNull(); // it says itself that it has ended
     cleanup(); render(<ClosingNotice it={{ address: MKT } as never} wallet busy={false} onClose={press} />); expect(screen.queryByTestId("lean-closing")).toBeNull();
   });

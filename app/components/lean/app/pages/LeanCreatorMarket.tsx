@@ -183,7 +183,7 @@ export default function LeanCreatorMarket() {
           : gone && wallet && ctx ? (
             <Card pad testid="creator-closed">
               <p className="text-soft">{gone.lock ? "This market is closed. Money left in its vault may still be paid, but not before 7 days after the creator's public notice." : "This market is closed. Money left in its vault may still be paid: press Withdraw to find out."}</p>
-              <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} title="Insurance fund" />
+              <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} title="Insurance fund" over />
               {gone.riskCfg && gone.lpAuth?.equals(wallet) ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={gone.riskCfg} wallet={wallet} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} onNotice={lm.giveNotice} onCloseLeft={lm.closeLeft} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} /> : null}
             </Card>
           ) : !m.items ? (m.error || m.addonsError ? <Notice tone="warn" testid="creator-error">The market could not be read. Trying again.</Notice> : <Card testid="creator-loading"><Rows n={3} /></Card>)

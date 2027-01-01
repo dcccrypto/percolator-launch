@@ -43,10 +43,9 @@ export const NOT_CLOSED_YET = "This market has not reached its closing date yet.
 export const NOBODY_LEFT = "Nobody has a position here any more. Nothing was sent.";
 export const HOLDERS_UNREAD = "The positions here could not all be read. Try again in a moment. Nothing was sent.";
 export const NOT_ALL_TRIED = "The program closes none of the positions that were tried right now, and there are more here than one press can try. Press again to try others. Nothing was sent.";
-export const ONLY_DUST = "What is left here is too small to be closed as a position. Our keeper clears it. Nothing was sent.";
-/** once the day after the date is over the distance is no reason any more */
-export const NONE_TAKEN_LATE = "The program closes none of them right now, because the price on chain is too old, or because what is left is more than the vault can take over at once; our keeper makes it smaller. Try again in a minute. Nothing was sent.";
-export const NONE_TAKEN = "The program closes none of them right now: the price on chain is too old, or not close enough to the token's yet. Try again in a minute. From a day after the closing date the distance no longer matters. Nothing was sent.";
+export const ONLY_DUST = "What is left here is too small to be closed as a position. Nothing was sent.";
+/** the test run says no more than that none was closed: why is the program's own rule, and that can change with an update of it, so each reason is a "can" */
+export const NONE_TAKEN = "The program closes none of them right now. The price on chain can be too old or too far from the token's, or what is left can be more than the vault takes over at once. Try again in a minute. Nothing was sent.";
 
 const openIn = (cfg: Uint8Array): bigint => { const c = companions.riskController.parseRiskCfg(Buffer.from(cfg)); return c.rcLong + c.rcShort; };
 /** positions in one transaction: 7 fit without a lookup table, fewer with the price update in front */
@@ -80,8 +79,8 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
   if (end === null || now === null || now < end) throw new Error(NOT_CLOSED_YET);
   const [{ list: all, whole }, proof] = await Promise.all([holdersOf(ctx, pool), feedProofOf(ctx, pool.market, pool)]);
   if (!all.length) throw new Error(whole ? NOBODY_LEFT : HOLDERS_UNREAD);
-  // whoever presses keeps the choice when to close their own, unless nobody else is left
-  const real = all.filter((h) => !h.dust), others = real.filter((h) => !h.wallet.equals(a.wallet)), some = others.length ? others : real, list = now >= end + LAST_CALL ? paired(some) : some;
+  // (whoever presses is closed with the others, and the page says so: were theirs left out, the vault would take the place of those they win from)
+  const real = all.filter((h) => !h.dust), list = now >= end + LAST_CALL ? paired(real) : real;
   if (!list.length) throw new Error(whole ? ONLY_DUST : HOLDERS_UNREAD);
   if (!proof) throw new Error(HOLDERS_UNREAD);
   const before = openIn(data), close = (l: readonly Holder[]) => PO.closeUnder(pool, { relayCfg: proof.relayCfg, source: proof.feed, seats: l.map((h) => ({ seat: h.seat, portfolio: h.portfolio })) });
@@ -96,5 +95,5 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
     if (after !== null && after < before) return { label: "close open positions", signers: [], instructions, closes: l.length };
   }
   if (tries.length > TRIES) throw new Error(NOT_ALL_TRIED);
-  throw new Error(now >= end + LAST_CALL ? NONE_TAKEN_LATE : NONE_TAKEN);
+  throw new Error(NONE_TAKEN);
 }
