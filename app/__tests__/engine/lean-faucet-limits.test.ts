@@ -1,7 +1,8 @@
 // @vitest-environment node
 // Faucet limits that hold across serverless instances (no shared memory): memo-tagged grants on chain + the wallet's own balance.
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { Keypair, PublicKey, type Connection, type Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, type Connection, type Transaction } from "@solana/web3.js";
+import { seedAddress } from "@/lib/feeds/pushfeed";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 import { claim, callerTag, durableVerdict, memoFor, grantOfMemo, readHistory, resetFaucetLimiter, resetGlobalCap, resetIpCap, MEMO_PROGRAM_ID, type SigInfo } from "@/app/api/lean/faucet/core";
@@ -119,6 +120,15 @@ describe("durable faucet limits", () => {
     for (let i = 0; i < 8; i++) res.push(await claim(c, key, wal(), mint.toBase58(), m.send, NOW + i, { durable: true, ip: "198.51.100.77" }));
     expect(res.filter((r) => r.ok).length).toBe(5);
     expect(m.send).toHaveBeenCalledTimes(5);
+    expect(res[7]).toMatchObject({ error: expect.stringContaining("You can claim again in about 24 h,") }); // the first of the five ages out a day after it
+  });
+
+  it("an address whose tickets of the day are all taken is told the hours to the next day, which starts at 00:00 UTC", async () => {
+    const tag = callerTag("198.51.100.88", key), mine = new Set(Array.from({ length: 5 }, (_, i) => seedAddress(key.publicKey, `fc:${tag}:${Math.floor(NOW / (24 * HOUR))}:${i}`).toBase58()));
+    const c = { ...(conn() as object), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => (mine.has(k.toBase58()) ? { data: Buffer.alloc(1), owner: SystemProgram.programId, lamports: 1_000_000, executable: false } : null)) } as unknown as Connection;
+    const m = capture(), r = await claim(c, key, wal(), mint.toBase58(), m.send, NOW, { durable: true, ip: "198.51.100.88" });
+    expect(r).toMatchObject({ ok: false, status: 429, error: expect.stringContaining("You can claim again in about 16 h at the earliest,") });
+    expect(m.send).not.toHaveBeenCalled();
   });
 
   it("a wallet that already holds half a grant or more is not granted again, on any instance; below half it can claim", async () => {

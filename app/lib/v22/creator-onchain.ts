@@ -37,6 +37,7 @@ import { LAUNCH_WAIT_SLOTS, NEVER_CONNECTED_FALLBACK_SLACK_SLOTS, classifyLastGo
 import { parseWrapperConfigV17 } from "./sdk/slab";
 import { staleResolveStatusV22 } from "./stale-resolve";
 import { HEADER_KIND_OFF, KIND_VAULT_LP_STATE, VAULT_LP_STATE_ACCOUNT_LEN, VS } from "@/lib/limits/constants";
+import { MAX_TX_VERSION } from "@/lib/tx-version";
 
 const PF_MARKET_OFF = 16;
 const PF_OWNER_OFF = 116;
@@ -200,7 +201,7 @@ interface SigInfo {
 
 /** Wrapper instruction tags in a transaction that touch the slab. Null when the transaction cannot be read. */
 async function tagsAt(connection: Pick<Connection, "getTransaction">, programId: PublicKey, slab: PublicKey, signature: string): Promise<number[] | null> {
-  const tx = await connection.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+  const tx = await connection.getTransaction(signature, { maxSupportedTransactionVersion: MAX_TX_VERSION, commitment: "confirmed" });
   if (!tx || tx.meta?.err) return null;
   const msg = tx.transaction.message;
   const keys = msg.getAccountKeys({ accountKeysFromLookups: tx.meta?.loadedAddresses });

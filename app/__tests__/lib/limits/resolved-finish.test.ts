@@ -26,7 +26,7 @@ import {
   stepNeeded,
   type FinishItem,
 } from "@/lib/limits/resolved-finish";
-import { KEEPER_SWEEP_MARGIN_MS, SLOT_MS, finishFeeSol, relativePhrase, resolvedPayoutEta } from "@/lib/limits/resolved-eta";
+import { KEEPER_SWEEP_MARGIN_MS, finishFeeSol, relativePhrase, resolvedPayoutEta } from "@/lib/limits/resolved-eta";
 import type { ExitIxContext } from "@/lib/limits/resolved-exit-ixs";
 import { afterLegsShift, blankMarket, blankPortfolio } from "../../helpers/v22-fixtures";
 import { marketOffsets } from "@/lib/v22/market-offsets";
@@ -299,7 +299,7 @@ describe("AC1: a time, never a slot", () => {
   const now = new Date("2026-09-30T12:00:00Z");
   it("the owners' window left + the sweep margin, formatted in the viewer's zone", () => {
     const e = resolvedPayoutEta({ untilSlot: 1_000_000n + 216_000n, nowSlot: 1_000_000n, now, locale: "en-GB", timeZone: "UTC" });
-    expect(e.at.getTime()).toBe(now.getTime() + 216_000 * SLOT_MS + KEEPER_SWEEP_MARGIN_MS);
+    expect(e.at.getTime()).toBe(now.getTime() + 216_000 * 400 + KEEPER_SWEEP_MARGIN_MS);
     expect(e.label).toMatch(/Thu 1 Oct/);
     expect(e.relative).toBe("in about 24 hours");
     expect(e.label).toContain("12:10");

@@ -46,7 +46,7 @@ describe("4: the creator's page", () => {
   const show = (worth: bigint) => { render(<Result sent={[]} pool={worth} worth={worth} lpPortfolio={lp} launcher={launcher} fees={12_800_000n} />); return (id: string) => screen.getByTestId(`creator-result-${id}`).textContent; };
   it("\"You put in\" is the creator's own money; the vault's part of the fees is what the vault earned", () => {
     h.events = [row(38_400_000n, { via_cpi: true, parent_program: launcher }), row(20_000n * U)];
-    const at = show(20_305_200_000n); expect(at("put")).toBe("$20,000.00"); expect(at("pool")).toBe("+$305.20"); expect(at("net")).toBe("+$318.00");
+    const at = show(20_305_200_000n); expect(at("put")).toBe("$20,000.00"); expect(at("pool")).toBe("+$305.20"); expect(at("net")).toBe("$318.00");
   });
   it("control: what the owner puts in later counts, also out of a shared wallet's program, and what was taken out", () => {
     h.events = [row(100n * U, {}, "collateral_withdraw"), row(500n * U, { via_cpi: true, parent_program: other }), row(300n * U), row(20_000n * U)];
