@@ -12,11 +12,11 @@ import type { EnginePlan } from "@/lib/engine/types";
 import { planWireSize } from "@/lib/engine/addons/views/enable";
 import { forgetScans } from "@/lib/engine/scan";
 import { invalidateReads } from "@/lib/engine/poll";
-import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
+import { SDK, U, deliver, inFourParts, realWorld, sitDown } from "./real-world";
 
 describe.skipIf(!SDK)("the split of the trading fee", () => {
   it.each([["four parts", true], ["three parts", false]] as const)("a claim pays what the page says; a deposit into the buffer comes after a payout (%s)", async (_name, FOUR) => {
-    const s = await realWorld("user", 100n * U, 50_000n * U, FOUR ? 4 : 3), { w, x, ctx } = s, creator = x.creator as Keypair, at = (k: Keypair) => getAssociatedTokenAddressSync(w.mint.publicKey, k.publicKey), of = (k: Keypair): bigint => (w.exists(at(k)) ? w.tokens(at(k)) : 0n);
+    const make = () => realWorld("user", 100n * U, 50_000n * U), s = FOUR ? await inFourParts(make) : await make(), { w, x, ctx } = s, creator = x.creator as Keypair, at = (k: Keypair) => getAssociatedTokenAddressSync(w.mint.publicKey, k.publicKey), of = (k: Keypair): bigint => (w.exists(at(k)) ? w.tokens(at(k)) : 0n);
     const fresh = () => { invalidateReads(); forgetScans(); }, waits = (): bigint => w.market(x.market).rewardAccrued, pool = () => w.portfolio(x.keys.lpPortfolio).capital as bigint, buffer = () => w.market(x.market).buffer as bigint;
     const read = async () => { fresh(); return (await readEarnings(ctx, [x.record])).get(x.market.toBase58())!; };
     const send = (list: TransactionInstruction[], keys: Keypair[]) => { const r = deliver(w, keys)(list, []) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); };

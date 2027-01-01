@@ -23,6 +23,7 @@ export async function realWorld(kind: "user" | "verified" = "user", price = 100n
   const [{ LaunchWorld, ORDERS_DIR }, { OrderDesk }, { stackManifest }] = await Promise.all([at("launch-world"), at("order-desk"), at("manifest")]);
   const was = process.env.FEE_PARTS; if (parts) process.env.FEE_PARTS = `${parts}`;
   let w: Any, x: Any; try { w = new LaunchWorld(undefined, ORDERS_DIR); x = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money }); } finally { if (was === undefined) delete process.env.FEE_PARTS; else process.env.FEE_PARTS = was; }
+  if (process.env.ROWS_POOL === "before" && x.keys) { const d = w.data(x.keys.cfg) as Buffer; d[6]! &= 0x7f; d.fill(0, 200, 232); w.setData(x.keys.cfg, w.addons.riskController, d); }
   const wallet = Keypair.generate(); w.fund(wallet.publicKey);
   for (let i = 0; i < 5; i++) w.tick(x, price);
   const desk: Any = new OrderDesk(w, x); desk.price = price;
