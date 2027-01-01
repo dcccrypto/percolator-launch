@@ -238,3 +238,15 @@ it("an opening stake, somebody else paid out first: the press sends the step onc
   fireEvent.click(await screen.findByTestId("buffer-take"));
   await waitFor(() => expect(h.sent).toEqual([["payout", "step", "step"], ["step", "step"]]));
 });
+// fees come in with every trade: leaving must not hang on how fast they do between two presses
+it.each([["$0.02 and $0.20 more at each press", 20_000n, 200_000n], ["$5.00 and 12 % more at each press", 5n * U, 600_000n], ["$5.00 and 40 % more at each press", 5n * U, 2n * U]] as const)("%s: the fourth press goes", async (_, first, more) => {
+  await toldThen(first);
+  for (const n of [1n, 2n]) { waits(first + n * more); await again(); expect(h.sent).toEqual([]); } // asked again, twice, with what waits then
+  waits(first + 3n * more); await press("buffer-take");
+  await waitFor(() => expect(saidNow()).toContain("of fees waiting")); expect(h.sent).toEqual([["step", "step"]]);
+});
+it("the third question in a row says how far its yes goes, and more than that is said again", async () => {
+  await toldThen(5n * U); waits(8n * U); await again(); expect(saidNow()).toContain("if more than $8.80 waits by then");
+  waits(12n * U); await again(); expect(saidNow()).toContain("Up to $12.00 of them would be yours"); expect(saidNow()).toContain("if more than $24.00 waits by then");
+  waits(24_010_000n); await again(); expect(h.sent).toEqual([]); expect(saidNow()).toContain("if more than $48.02 waits by then");
+});
