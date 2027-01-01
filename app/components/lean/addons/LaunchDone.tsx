@@ -2,6 +2,7 @@
 
 /** The market that was just opened: which token it is, what the creator put in, what a trader can do there now and next, what the creator earns, a link to share, and what to do next. */
 import { FC, useState, type ReactNode } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { parseMarket } from "@percolator/lean";
@@ -78,6 +79,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
           <a data-k="button" data-testid="done-share-x" className={buttonCls("plain", "l", true)} href={post} target="_blank" rel="noopener noreferrer">Post on X</a>
           {canShare ? <Button size="l" full data-testid="done-share" onClick={() => void navigator.share({ title: `${l.symbol} market on Percolator`, url: link }).catch(() => {})}>Share</Button> : null}
         </div>
+        <p className="mt-3 text-soft"><Link href={`/stake?market=${market}`} data-testid="done-stake" className="-my-2.5 inline-block py-2.5 text-act underline">Holders can stake</Link> in its insurance fund. They can lose their stake.</p>
       </Card>
 
       <details data-testid="done-details" className="rounded-panel bg-panel px-3 sm:px-5">
