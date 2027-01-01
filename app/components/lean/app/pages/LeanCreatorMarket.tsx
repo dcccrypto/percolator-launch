@@ -57,8 +57,8 @@ export function useSameMoment(worth: bigint | null | undefined, pool: bigint | n
 }
 
 /** what the market made its owner, as one figure: what the vault made or lost (from the chain's own record of what went in and came out) and the fees. What of it is not paid yet is said under it */
-export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null; /** of `fees`, what is still to be claimed */ claimable?: bigint; /** what traders paid into the vault when they opened */ spread?: bigint | null; /** what traders hold open against the vault now, both sides at the market's price; not given = not known */ open?: bigint | null }> = (p) => {
-  const { sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n, claimable = 0n, open } = p;
+export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null; /** of `fees`, what is still to be claimed */ claimable?: bigint; /** what traders paid into the vault when they opened */ spread?: bigint | null; /** what traders hold open against the vault now, both sides at the market's price; not given = not known */ open?: bigint | null; /** the market has ended: its last price stands, and nothing changes with it any more */ ended?: boolean }> = (p) => {
+  const { sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n, claimable = 0n, open, ended = false } = p;
   const [late, setLate] = useState(false);
   const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED }, late ? 3_000 : undefined);
   const missing = !!events.rows && behind(events.rows, sent);
@@ -76,7 +76,7 @@ export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: r
         <Stat label={lost ? "You lost so far" : "You made so far"} help="Your fees, and what your vault made or lost. A stake of yours in the insurance fund is not counted."><span data-testid="creator-result-net" className={`fig text-price font-semibold ${toneOf(net) === "long" ? "text-long" : toneOf(net) === "short" ? "text-short" : ""}`}>{money(lost ? -net : net)}</span></Stat>
         <Stat label="In the vault"><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(pool ?? worth)}</span></Stat>
       </div>
-      {open === 0n ? null : <p data-testid="creator-result-moves" className="mt-2 text-ink">Changes with the price while {typeof open === "bigint" && open >= 10_000n ? <><span className="fig">{moneyText(open)}</span> of trades are</> : "trades are"} open.</p>}
+      {open === 0n || ended ? null : <p data-testid="creator-result-moves" className="mt-2 text-ink">Changes with the price while {typeof open === "bigint" && open >= 10_000n ? <><span className="fig">{moneyText(open)}</span> of trades are</> : "trades are"} open.</p>}
       {typeof net === "bigint" && unpaid >= 10_000n ? <p data-testid="creator-result-unpaid" className="mt-2 text-soft">Counted in it and not paid yet: <span className="fig">{moneyText(unpaid)}</span>.</p> : null}
       <Facts className="mt-3">
         <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
@@ -126,13 +126,14 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
     <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:content-start lg:items-start">
       <div className={col}>
         {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox ctx={ctx} item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} status={lm.status} /> : <Notice tone="warn">{stageLine(it.trading, over)}</Notice>}</div> : null}
-        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} claimable={earned?.claimable ?? 0n} spread={paid} open={held ? worthOf(held.long, mark) + worthOf(held.short, mark) : null} /> : null}
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} claimable={earned?.claimable ?? 0n} spread={paid} open={held ? worthOf(held.long, mark) + worthOf(held.short, mark) : null} ended={ended} /> : null}
         <Card testid="creator-pool" pad className={lp ? "max-lg:order-3" : "max-lg:order-1"}>
           <PoolMeter size="l" title="Vault" pool={pool} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
-          {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
+          {/* an ended market's last price stands */}
+          {lpSigned !== null && !ended ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
