@@ -15,7 +15,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 /** what each send carried, by the program data of its instructions; `refuse`: so many sends are refused with `no` (909: somebody else has just paid the fees out); `asks`: the wallet is asked before the answer */
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (d: { wallet?: { signTransaction?: (x: unknown) => Promise<unknown> } }, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map((ix) => (ix.programId.equals(payer) ? "payout" : "step"))); if (h.asks) await d.wallet?.signTransaction?.({}); if (h.refuse) { h.refuse--; throw new Error(h.no); } return { signature: "s" }; } }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
-import { FEES_STAY, NEEDS_PAYOUT, PAID_MEANWHILE, planBufferAdd, planBufferAsk, planBufferClose, planBufferTake, planLockedAsk, planLockedTake, sendBufferAdd, sendBufferOut, type Alone } from "@/lib/engine/addons/buffer";
+import { FEES_STAY, HELD_BY_FEES, NEEDS_PAYOUT, PAID_MEANWHILE, planBufferAdd, planBufferAsk, planBufferClose, planBufferTake, planLockedAsk, planLockedTake, sendBufferAdd, sendBufferOut, type Alone } from "@/lib/engine/addons/buffer";
 import { FEE_ACCOUNT_SILENT } from "@/lib/engine/addons/launcher/fee-account";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), U = 1_000_000n;
@@ -52,12 +52,20 @@ it.each([["ask", () => planBufferAsk(ctx, at)], ["take", () => planBufferTake(ct
   expect((await plan()).instructions.some((ix) => ix.programId.equals(payer))).toBe(false);
 });
 const PAYOUT_FAILS = [["the node does not answer for the creator's account", new Error(FEE_ACCOUNT_SILENT)], ["the node refuses for rate", new Error("429 Too Many Requests")], ["no account can take the creator's part", "none"]] as const;
-const WAYS = [["ask", () => planBufferAsk(ctx, at)], ["take", () => planBufferTake(ctx, at)], ["close", () => planBufferClose(ctx, at)]] as const;
-const stakeFor = (name: string) => stake({ ...(name === "take" ? { unlock: 900n } : {}), ...(name === "close" ? { cash: 0n } : {}) });
+const WAYS = [["ask", () => planBufferAsk(ctx, at)], ["take", () => planBufferTake(ctx, at)]] as const;
+const stakeFor = (name: string) => stake(name === "take" ? { unlock: 900n } : {});
 it.each(WAYS.flatMap(([name, plan]) => PAYOUT_FAILS.map(([why, payout]) => [name, why, plan, payout] as const)))("%s, %s: the step goes alone and the plan says that the fees stay", async (name, _, plan, payout) => {
   h.stakes = [stakeFor(name)]; h.payout = payout; h.waiting = { resolved: false, fees: 5n * U, toBuffer: U };
   const p = await plan();
   expect(p.feesStay).toBe(true); expect(p.first).toBeUndefined(); expect(p.instructions.some((ix) => ix.programId.equals(payer))).toBe(false);
+});
+it.each(PAYOUT_FAILS)("close of a used-up stake, %s: a part of the waiting fees is its own, so the program would keep it: nothing is sent, and it says why", async (_, payout) => {
+  h.stakes = [stake({ cash: 0n })]; h.payout = payout; h.waiting = { resolved: false, fees: 5n * U, toBuffer: U };
+  await expect(planBufferClose(ctx, at)).rejects.toThrow(HELD_BY_FEES);
+});
+it("close of a used-up stake whose part of the waiting fees is under one atom: it goes alone", async () => {
+  h.stakes = [{ ...stake({ cash: 0n }), receipt: { shares: 1n } }]; h.payout = new Error(FEE_ACCOUNT_SILENT); h.waiting = { resolved: false, fees: 5n * U, toBuffer: U };
+  expect(await planBufferClose(ctx, at)).toMatchObject({ feesStay: true });
 });
 it("a silent payout holds a way out for 12 s and no longer", async () => {
   h.stakes = [stakeFor("take")]; h.payout = "silent"; h.waiting = { resolved: false, fees: 5n * U, toBuffer: U }; vi.useFakeTimers();

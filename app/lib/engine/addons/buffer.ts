@@ -93,6 +93,8 @@ const PAID_ALREADY = 909;
 export const PAID_MEANWHILE = "The fees waiting in this market were paid out a moment ago, so this was not sent. Press again.";
 /** said with a way out that went without the payout in front */
 export const FEES_STAY = "The fees waiting in this market could not be paid out first. They stay in the market, and none of them is in this.";
+/** the program keeps a receipt's shares while a part of the waiting fees is theirs */
+export const HELD_BY_FEES = "Fees still wait in this market and could not be paid out just now: the SOL of your receipt can come back once they are. Nothing was sent.";
 export const NEEDS_PAYOUT = "What your stake here is worth is in the fees that wait in this market, and they could not be paid out just now. Nothing was sent.";
 /** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
 export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
@@ -117,16 +119,17 @@ export type Alone = boolean | "refused";
 const PART_MS = 8_000, PAYOUT_MS = 12_000;
 /**
  * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. The way out does not hang on
- * that payout: one that cannot be read or made is left out and the plan says `feesStay`. `worthNothing`: also a stake with nothing behind it can take this step
+ * that payout: one that cannot be read or made is left out and the plan says `feesStay`. `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares
  */
-async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: Alone, step: (now: StakeView) => Promise<EnginePlan>, worthNothing = false): Promise<OutPlan> {
+async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: Alone, step: (now: StakeView) => Promise<EnginePlan>, closing = false): Promise<OutPlan> {
   // the market as it was read together with the stake: one state of the chain
   const waits = (part: boolean) => waitingIn(ctx, s.pool.market, s.pool.marketId, read?.account(s.pool.market), part);
   const w = await within(waits(true), PART_MS).catch(() => waits(false));
   let left = alone === "refused";
   const pay = alone || !w?.fees ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
-  const stays = !pay && left && !!w?.fees, hangs = !worthNothing && s.pool.money === 0n;
+  const stays = !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
   if (stays && hangs) throw new Error(NEEDS_PAYOUT);
+  if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
   const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n }));
   if (!pay) return stays ? { ...plan, feesStay: true } : plan;
   const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
