@@ -7,6 +7,8 @@ import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 
 const CFG_SIZE = 472, LOCK_BIT = 0x80, MARK_A = 0x31765f4b434f4c50n, MARK_B = 0xd3a97c1e5b60f284n, NEVER = 0xffffffffffffffffn;
 export const NOTICE_SECS = 604_800n;
+/** said before a press of "Close what is left" (op 22): the price on chain is taken, and with little margin left nothing may remain */
+export const CAN_TAKE_ALL = "If yours is at or near liquidation, you can lose all that is left of it.";
 /** null: a pool without a lock. `end`: chain time in seconds; null: no notice given yet. A DataView: a browser's Buffer has no BigInt reads */
 export function lockOf(cfg: Uint8Array): { end: bigint | null } | null {
   if (cfg.length !== CFG_SIZE || !(cfg[6] & LOCK_BIT)) return null;
@@ -25,9 +27,16 @@ export const noticeIx = (program: PublicKey, a: { cfg: PublicKey; creator: Publi
 export const lockDate = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 /** "8 January": where the year and the hour have no room */
 export const lockDay = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long" });
-const clocks = new WeakMap<object, bigint>();
-/** the chain's clock as `conn` showed it, the latest one: a read without it, or from a node that is behind, does not turn back what was over */
-export const clockKept = (conn: object, read: bigint | null): bigint | null => { const was = clocks.get(conn) ?? null, now = read === null || (was !== null && was > read) ? was : read; if (now !== null) clocks.set(conn, now); return now; };
+const clocks = new WeakMap<object, { shown: bigint; kept: bigint | null; last: bigint }>();
+/** the chain's clock as `conn` showed it. A time that two reads in a row have reached is kept: a node that is behind does not turn it back. One read alone is shown but not kept, so one from a node that is ahead is gone with the next good one.
+ *  A read without the clock goes by the one before */
+export const clockKept = (conn: object, read: bigint | null): bigint | null => {
+  const was = clocks.get(conn);
+  if (read === null) return was?.shown ?? null;
+  const both = was ? (was.last < read ? was.last : read) : null, before = was?.kept ?? null, kept = both !== null && (before === null || both > before) ? both : before;
+  const shown = kept !== null && kept > read ? kept : read;
+  clocks.set(conn, { shown, kept, last: read }); return shown;
+};
 /** the closing date of a market, once its creator gave notice; `ended`: by the chain's clock of that read. `unread`: that clock is not known, so nothing is said of before or after. null: no lock, or no notice yet */
 export function closingOf(it: { lock?: { end: bigint | null; now?: bigint | null } }): { end: bigint; ended: boolean; unread?: true } | null {
   const l = it.lock; return !l || l.end === null ? null : { end: l.end, ended: l.now != null && l.now >= l.end, ...(l.now == null ? { unread: true as const } : {}) };

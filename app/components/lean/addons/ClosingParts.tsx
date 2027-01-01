@@ -7,7 +7,7 @@ import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { readHolders } from "@/lib/engine/addons/views/closing";
-import { closingLine, closingOf } from "@/lib/engine/addons/views/lock";
+import { CAN_TAKE_ALL, closingLine, closingOf } from "@/lib/engine/addons/views/lock";
 import { STATUS_ACTIVE } from "@/lib/engine/addons/views/limits";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
@@ -16,7 +16,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { Button, Notice, moneyText } from "@/components/lean/kit";
 
 /** beside each button that closes what is left (planCloseHolders): said before the press */
-export const CLOSES_YOURS = "The button closes up to 7 open positions at a time, yours with them if you have one here. Each closes at the market's price, which can be behind the token's: a win can be smaller then. The program can leave some open: then press again.";
+export const CLOSES_YOURS = `The button closes up to 7 open positions at a time, yours with them if you have one here. Each closes at the market's price, which can be behind the token's: a win can be smaller then, or a loss larger. ${CAN_TAKE_ALL} The program can leave some open: then press again.`;
 type Close = ((cfgAddress: PublicKey) => Promise<void>) | undefined;
 
 export const ClosingNotice: FC<{ it: MarketItem; /** a wallet is connected: without one there is nobody to sign */ wallet: boolean; busy: boolean; onClose: Close }> = ({ it, wallet, busy, onClose }) => {
