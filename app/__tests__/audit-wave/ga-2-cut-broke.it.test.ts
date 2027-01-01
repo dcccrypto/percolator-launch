@@ -11,7 +11,9 @@ import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { refuseEnd } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
 import type { EnginePlan } from "@/lib/engine/types";
-import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 const { riskController: RC } = companions, PRICE = 100n * U;
 const say = (t: string) => process.stderr.write(`${t}\n`);
 afterEach(() => { invalidateReads(); __clearProofsForTest(); vi.restoreAllMocks(); });

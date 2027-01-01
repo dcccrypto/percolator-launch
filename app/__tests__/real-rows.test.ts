@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { judge } from "../scripts/real-rows/check.mjs";
+import { judge, unlisted } from "../scripts/real-rows/check.mjs";
 import { programFile } from "../scripts/real-rows/fetch.mjs";
 import list from "../scripts/real-rows/real-rows.json";
 import { STAKE_LOCK_BUILD } from "@/lib/engine/addons/views/programs-now";
@@ -59,8 +59,13 @@ describe("a program file is taken only by its hash", () => {
 describe("the list", () => {
   const app = join(__dirname, "..");
   it("names files that are there, and no file twice", () => {
-    for (const f of Object.keys(list.files)) expect(existsSync(join(app, f)), f).toBe(true);
+    for (const f of Object.keys({ ...list.files, ...list.elsewhere })) expect(existsSync(join(app, f)), f).toBe(true);
+    expect(Object.keys(list.files).filter((f) => f in list.elsewhere)).toEqual([]);
     expect(new Set(list.programs.map((p) => p.name)).size).toBe(list.programs.length);
+  });
+  it("names every file that holds rows on the real programs, in the job or beside it with the reason", () => {
+    expect(unlisted(app, list)).toEqual([]);
+    expect(unlisted(app, { files: {}, elsewhere: {} }).length).toBe(Object.keys(list.files).length + Object.keys(list.elsewhere).length);
   });
   it("is run with no retry: the config retries three times in CI, and a row that passes on a later try has not passed", () => {
     expect(readFileSync(join(app, "..", ".github", "workflows", "real-rows.yml"), "utf8")).toMatch(/pnpm exec vitest run \$files --retry=0 /);

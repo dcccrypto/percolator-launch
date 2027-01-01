@@ -27,7 +27,9 @@ import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
-import { SDK, U, deliver, realWorld, sitDown, walletOf, type RealWorld } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, walletOf, type RealWorld, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 
 const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U, DAY = 216_000n, WALKS = Number(process.env.WALKS ?? 24), SEED = Number(process.env.SEED ?? 1), ONLY = process.env.SCENE;
 const say = (t: string) => { process.stderr.write(`${t}\n`); };
@@ -190,6 +192,13 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
       return "";
     } catch (e) { return refused.length ? `REFUSED ${refused.join()}` : whyNot(e); }
   };
+  /** a loss buffer's press pays the waiting fees out first: the creator's share of them (three parts: what the protocol's 20 % and the buffer's 12 % leave) reaches their wallet then. No other press of somebody else brings them anything */
+  const creator = people.find((q) => q.name === "creator")!; let feesToCreator = 0n;
+  const pressAndCount = async (p: Person, step: string): Promise<string> => {
+    const was = has(creator), waiting = p.name === "buffer" && w.exists(x.market) ? (market().rewardAccrued as bigint) : 0n, why = await press(p, step), came = has(creator) - was;
+    if (p !== creator && came) { const share = waiting - (waiting * 2_000n) / 10_000n - (waiting * 1_200n) / 10_000n; if (came !== share) bad.push(`creator: ${came} came at the press of ${p.name} (${step}), their share of the fees is ${share}`); feesToCreator += came; }
+    return why;
+  };
   /** would the gain of this account be paid if everybody who can settle did? Then the end of the market is neither needed nor to be announced */
   const payable = (a: PublicKey): boolean => {
     let m = new Map([[t.id, market()]]); for (const k of [pool.lpPortfolio as PublicKey, ...t.accounts]) if (!k.equals(a) && w.exists(k)) { const r = simulateRefresh(t.book(k), m, w.slot); if (r.ok) m = r.markets; }
@@ -214,7 +223,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
       }
       const step = o.steps.includes("end") && R.chance(0.8) ? "end" : R.chance(0.85) ? o.steps[0] : R.pick(o.steps); if (o.wait && o.wait > 0n && (soon === null || o.wait < soon)) soon = o.wait;
       if (!step) { log.push(`${p.name}: nothing${o.wait !== undefined ? `, end in ${o.wait}` : ""}`); continue; }
-      const was = has(p), why = await press(p, step), got = has(p) - was; add(`${p.name.split(" ")[0]} ${step}${why ? `: ${why.slice(0, 90)}` : ""}`); log.push(`${p.name} ${o.how} ${step}${got ? ` +${got}` : ""}${why ? `: ${why}` : ""}`);
+      const was = has(p), why = await pressAndCount(p, step), got = has(p) - was; add(`${p.name.split(" ")[0]} ${step}${why ? `: ${why.slice(0, 90)}` : ""}`); log.push(`${p.name} ${o.how} ${step}${got ? ` +${got}` : ""}${why ? `: ${why}` : ""}`);
       if (/^REFUSED|^paid/.test(why) || (!alive && /^Nothing can be withdrawn/.test(why))) bad.push(`${p.name} ${step}: ${why}`); if (!why) did = true; if (p.name === "buffer" && step === "pay" && !why) gone.add("buffer"); if (sc.buffer && step === "pay" && owed.short) owed = { ...owed, short: true };
     }
     still = did || soon !== null ? 0 : still + 1; w.warp(!did && soon !== null ? soon : R.pick([5n, 80n, 2_000n, DAY / 4n])); // the page said how long: they come back then
@@ -226,7 +235,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
   for (const p of people) { const a = p.name === "creator" ? pool.lpPortfolio as PublicKey : p.seat && w.exists(p.seat.address) ? p.seat.account : null; if (!a) continue; const b = t.book(a), more = b.capital + b.totalLockedMm; if (more > 0n) bad.push(`${p.name}: an outsider finds ${more} more`); }
   // ---- exactly what was worked out: where all can pay, or where the market had ended already (then nothing depends on who comes first), and nobody took the buffer out from under it
   const exact = sc.state !== "alive" && (!owed.short || (started !== 0 && !sc.buffer)); add(exact ? "amounts compared" : "amounts depend on who comes first");
-  if (exact) for (const p of people) { if (p.name === "buffer") continue; const want = owed.of(p.name === "creator" ? pool.lpPortfolio : p.seat!.account), got = has(p) - had.get(p.name)!; if (got !== want) bad.push(`${p.name}: got ${got}, owed ${want}`); }
+  if (exact) for (const p of people) { if (p.name === "buffer") continue; const want = p.name === "creator" ? owed.of(pool.lpPortfolio) + feesToCreator : owed.of(p.seat!.account), got = has(p) - had.get(p.name)!; if (got !== want) bad.push(`${p.name}: got ${got}, owed ${want}`); }
   const bads = [...new Set(bad)]; say(`${bad.length ? "BAD " : "ok  "}${name}: ${sc.seats.length} seats, ${sc.empty} empty, pool ${sc.pool}, to ${sc.via ? `${sc.via} and then ` : ""}${sc.to}, ${sc.state}${sc.cut ? ", cut" : ""}${sc.hidden ? ", off the list" : ""}${sc.buffer ? `, buffer ${sc.buffer}` : ""}; ${size.most} bytes, ${size.units} units | ${log.join(" | ").slice(0, bad.length ? 6_000 : 700)}${bad.length ? `\n     -> ${bads.join("\n     -> ")}` : ""}`);
   return { bad, count };
 }

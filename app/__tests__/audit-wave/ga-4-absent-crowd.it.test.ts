@@ -17,7 +17,9 @@ import { refuseEnd } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
 import { settleFirst } from "./settle-first";
 import type { EnginePlan } from "@/lib/engine/types";
-import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U;
 async function world(pool?: bigint) {
   const s = await realWorld("user", PRICE, pool), { w, x, desk, ctx, wallet } = s, me = wallet.publicKey, base = { ctx, pool: x.keys, wallet: me }, core = w.programs.percolator;

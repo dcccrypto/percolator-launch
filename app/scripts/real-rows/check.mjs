@@ -1,8 +1,16 @@
 // Reads vitest's JSON report of the rows in real-rows.json and fails unless every one of them ran and passed: a row that was skipped is not a row that passed.
 //   node check.mjs <report.json>
-import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { appendFileSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/** The files under `app/__tests__` that hold rows on the real programs (by name, or by skipping without the SDK's test world) and are in neither of the list's two parts: nothing would ever run them, or say so */
+export function unlisted(app, list) {
+  const known = { ...list.files, ...list.elsewhere };
+  return readdirSync(join(app, "__tests__"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && /\.tsx?$/.test(e.name))
+    .map((e) => join(e.parentPath, e.name)).filter((p) => /\.it\.test\.tsx?$/.test(p) || /\.skipIf\(!(SDK|process\.env\.LEAN_SDK)\b/.test(readFileSync(p, "utf8")))
+    .map((p) => relative(app, p).replaceAll("\\", "/")).filter((f) => !(f in known)).sort();
+}
 
 /** `report` as `vitest run --reporter=json` writes it, `files` = { path under app/: rows it must run }, `ran` = how the step that ran them ended (an error outside every row shows only there). */
 export function judge(report, files, ran = "success") {
@@ -29,6 +37,7 @@ function main(path) {
   let report = null;
   try { report = JSON.parse(readFileSync(path, "utf8")); } catch { /* said by judge */ }
   const j = judge(report, list.files, process.env.ROWS_RAN || undefined);
+  for (const f of unlisted(fileURLToPath(new URL("../../", import.meta.url)), list)) { j.ok = false; j.problems.push(`${f}: holds rows on the real programs and is not in real-rows.json`); }
   const text = [
     `## Real program rows: ${j.ok ? "GREEN" : "RED"}, ${j.passed} of ${j.total} rows passed`,
     `commit ${process.env.ROWS_HEAD || "unknown"}, percolator-sdk test world ${list.sdk}`,

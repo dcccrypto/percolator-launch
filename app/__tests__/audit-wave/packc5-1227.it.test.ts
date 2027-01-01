@@ -5,8 +5,9 @@
  * not. Other lives: LIVES_SEEDS=4,5,6. Run with scripts/real.sh.
  */
 /* eslint-disable */
+import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
 import { afterEach, expect, it, vi } from "vitest";
-import { companions, fundingCfg, simulateRefresh } from "@percolator/lean";
+import { companions, simulateRefresh } from "@percolator/lean";
 import { afterFill, owedAfter } from "@/lib/engine/addons/seat/after-fill";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { countedOf, freeOf, owedOf } from "@/lib/engine/addons/seat/free";
@@ -28,7 +29,7 @@ const SEEDS = (process.env.LIVES_SEEDS ?? "101,303,404").split(",").map(Number);
 const POOLS = [[1_500n, false], [20_000n, true], [6_000n, true]] as const;
 it.skipIf(!process.env.LEAN_SDK).each(SEEDS.flatMap((s, i) => [[s, POOLS[i % 3]![0], POOLS[i % 3]![1]] as const]))("lives, seed %s, pool %s, funding %s", async (seed, money, funding) => {
   const { LaunchWorld } = await import(/* @vite-ignore */ `${process.env.LEAN_SDK}/test/e2e/launch-world.ts`), orig = (LaunchWorld.prototype as any).launch;
-  if (funding) (LaunchWorld.prototype as any).launch = function (k: any, s: any, id: any, terms: any, r: any) { return orig.call(this, k, s, id, { ...terms, fundingCfg: fundingCfg(50n, 10_000n) }, r); };
+  if (funding) (LaunchWorld.prototype as any).launch = function (k: any, s: any, id: any, terms: any, r: any) { return orig.call(this, k, s, id, { ...terms, fundingCfg: FUNDING_CFG }, r); };
   let s: Awaited<ReturnType<typeof world>>; try { s = await world(100n * U, money * U); } finally { (LaunchWorld.prototype as any).launch = orig; }
   const r = rnd(seed), n = { open: 0, add: 0, part: 0, flip: 0, close: 0, owedClose: 0, free: 0, refused: 0, nearLiq: 0, owedBefore: 0 }, off: string[] = [], bad = (w: string, said: any, real: any, st: string) => { const line = `OFF ${w} | said ${said} real ${real} | ${st}`; off.push(line); };
   const D = Number(process.env.LIVES_DIV ?? 12), A = []; for (let i = 0; i < 5; i++) { const t = await s.trader(); await t.put(BigInt(60 + Math.floor(r() * Number(money) / D)) * U); A.push(t); }

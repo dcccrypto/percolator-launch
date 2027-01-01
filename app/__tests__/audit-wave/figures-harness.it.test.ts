@@ -5,12 +5,13 @@
  * may be none. Another seed: FIGURES_SEED.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
 import { writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
-  PORTFOLIO_SIZE, STATUS, claimable, companions, fundingCfg, insInitPool,
+  PORTFOLIO_SIZE, STATUS, claimable, companions, insInitPool,
   readStake, simulateRefresh,
 } from "@percolator/lean";
 import nacl from "tweetnacl";
@@ -122,7 +123,7 @@ async function makeWorld(opts: {
     const patchedTerms = {
       ...terms,
       maxOi: F.userMaxOi(cap, opts.price),
-      ...(opts.withFunding ? { fundingCfg: fundingCfg(50n, 10_000n) } : {}),
+      ...(opts.withFunding ? { fundingCfg: FUNDING_CFG } : {}),
     };
     return origLaunch.call(this, kind, source, feedId, patchedTerms, relay);
   };

@@ -15,7 +15,9 @@ import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
 import { settleFirst } from "./settle-first";
-import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 
 const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U;
 const forget = () => { invalidateReads(); __clearProofsForTest(); forgetScans(); };
