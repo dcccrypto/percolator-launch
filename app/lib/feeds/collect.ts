@@ -11,6 +11,7 @@ import { counted, RULES, SERVERS_SIDE_USD, type PoolFact, type TokenFacts } from
 import { depthLiquidity, poolFee, readTicks, tickArrayKeys, TICK_SLICE, type Fee, type Tick } from "./depth";
 import { getGeckoConfig } from "@/lib/gecko-fetch";
 import { readU64LE } from "@/lib/u64le";
+import { CLOCK_KEY, oracleOf, swapsBegun } from "./pool-clock";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
@@ -57,7 +58,7 @@ const POOL_STATE = [247, 237, 227, 245, 215, 195, 222, 70], POOL = [241, 154, 10
 const over0 = (d: Buffer, o: number, n = 16): boolean => d.subarray(o, o + n).some((x) => x !== 0);
 /**
  * The pools a price server can read (keeper pushfeed/sources/pool.ts, which decides it): kind of account, exact sizes, and `open` = swaps are on and there is liquidity at the
- * price. A pool that fails here would give a paid-for feed that never gets a price, or a price that moves for nothing.
+ * price (from when a pool's swaps are let: pool-clock.ts). A pool that fails here would give a paid-for feed that never gets a price, or a price that moves for nothing.
  */
 export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; sizes: number[]; kind?: number[]; open?: (d: Buffer) => boolean; /** a concentrated pool: where it states its liquidity and the root of its price, and how many bits of the first are a fraction */ near?: [number, number, bigint] }> = {
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], sizes: [653], kind: WHIRLPOOL, open: (d) => over0(d, 49), near: [49, 65, 0n] },
@@ -452,10 +453,15 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now, by.ttl), []),
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f, { share: by.now || by.share === "launch" || !by.who ? "first" : "rest", who: by.who }), [])).find((t) => t.id === mint),
   })));
-  const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);
+  const accounts = await mainnetAccounts([CLOCK_KEY, ...rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)])], f, (a) => a);
+  const beside = rows.flatMap((r) => r.pairs.flatMap((p) => oracleOf(p.pool, accounts.get(p.pool) ?? null) ?? []));
+  const oracles = beside.length ? await mainnetAccounts(beside, f, (a) => a) : new Map<string, Account | null>();
   const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {
     const account = accounts.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
-    return dex ? [{ c, dex, account: account!, sideUsd: usdSide({ account: account!, c }), fee: poolFee(dex, account!.data) }] : [];
+    if (!dex) return [];
+    const oracle = oracleOf(c.pool, account), begun = swapsBegun(c.pool, account!, accounts.get(CLOCK_KEY), oracle ? oracles.get(oracle) : undefined);
+    if (begun === null) { const e = new UpstreamError("mainnet RPC: a pool's start that cannot be read"); if (!partial) throw e; unchecked.add(mint); }
+    return begun ? [{ c, dex, account: account!, sideUsd: usdSide({ account: account!, c }), fee: poolFee(dex, account!.data) }] : [];
   }));
   // a failed tick read is "cannot check now": never a refusal, and never a pass on what lies at the price alone
   await lookCloser(found, f).catch((e) => {
