@@ -55,7 +55,7 @@ export const OUR_REPOS: readonly Repo[] = [
   { name: "percolator-lean", what: "The programs and their proofs.", url: `${LEAN}/tree/${ADDONS_BRANCH}` },
   { name: "percolator-launch", what: "This site.", url: "https://github.com/dcccrypto/percolator-launch/tree/longtail/ux-1226" },
   { name: "percolator-oracle-keeper", what: "The price and keeper robots.", url: "https://github.com/dcccrypto/percolator-oracle-keeper/tree/19e953430d5f4c46f5bcab99daad39ab327c839b" },
-  { name: "percolator-indexer", what: "The public data below.", url: "https://github.com/dcccrypto/percolator-indexer/tree/b99be257f8d01a906b7612a1372d67feb861efdd" },
+  { name: "percolator-indexer", what: "The public data above.", url: "https://github.com/dcccrypto/percolator-indexer/tree/b99be257f8d01a906b7612a1372d67feb861efdd" },
   { name: "percolator-sdk", what: "The TypeScript client this site uses.", url: "https://github.com/dcccrypto/percolator-sdk/tree/5c0a34859f2932f9e60a9ed1b6e28558e86845f9/lean" },
   { name: "percolator-infra", what: "Hosting.", url: "https://github.com/dcccrypto/percolator-infra" },
 ];
