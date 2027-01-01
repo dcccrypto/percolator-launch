@@ -3,9 +3,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { judge } from "../scripts/real-rows/check.mjs";
-import { programFile } from "../scripts/real-rows/fetch.mjs";
+import { judge, nextOf } from "../scripts/real-rows/check.mjs";
+import { nextFile, programFile } from "../scripts/real-rows/fetch.mjs";
 import list from "../scripts/real-rows/real-rows.json";
 import { STAKE_LOCK_BUILD } from "@/lib/engine/addons/views/programs-now";
 
@@ -56,6 +57,25 @@ describe("a program file is taken only by its hash", () => {
   });
 });
 
+describe("the rows on the next programs", () => {
+  const file = Buffer.from("the next program"), pin = { name: "p", url: "", len: file.length, sha256: createHash("sha256").update(file).digest("hex") };
+  it("a file of the next update is taken only by its hash and length", () => {
+    expect(nextFile(pin, gzipSync(file))).toEqual(file);
+    expect(() => nextFile(pin, gzipSync(Buffer.from("The next program")))).toThrow(/^p: another file/);
+    expect(() => nextFile({ ...pin, len: 1 }, gzipSync(file))).toThrow(/^p: another file/);
+  });
+  it("are judged by their own list, and the programs named are devnet's with the next ones in their place", () => {
+    const l = nextOf({ files: { a: 1, b: 2 }, programs: [{ name: "p", sha256: "old" }, { name: "q", sha256: "same" }], next: { name: "update", files: { b: 2 }, programs: [pin] } });
+    expect(l.files).toEqual({ b: 2 });
+    expect(l.programs.map((p: { name: string; sha256: string; next?: string }) => [p.name, p.sha256, p.next])).toEqual([["q", "same", undefined], ["p", pin.sha256, "update"]]);
+  });
+  const next = (list as { next?: { files: Record<string, number>; programs: { name: string; sha256: string; url: string }[] } }).next;
+  it.skipIf(!next)("the list's own: files of the first run with the same number of rows, programs that devnet runs in another build, each from a fixed commit", () => {
+    for (const [f, n] of Object.entries(next!.files)) expect((list.files as Record<string, number>)[f], f).toBe(n);
+    for (const p of next!.programs) { const live = list.programs.find((q) => q.name === p.name); expect(live, p.name).toBeTruthy(); expect(p.sha256).not.toBe(live!.sha256); expect(p.url).toMatch(/^https:\/\/raw\.githubusercontent\.com\/dcccrypto\/percolator-lean\/[0-9a-f]{40}\//); }
+  });
+});
+
 describe("the list", () => {
   const app = join(__dirname, "..");
   it("names files that are there, and no file twice", () => {
@@ -63,7 +83,7 @@ describe("the list", () => {
     expect(new Set(list.programs.map((p) => p.name)).size).toBe(list.programs.length);
   });
   it("is run with no retry: the config retries three times in CI, and a row that passes on a later try has not passed", () => {
-    expect(readFileSync(join(app, "..", ".github", "workflows", "real-rows.yml"), "utf8")).toMatch(/pnpm exec vitest run \$files --retry=0 /);
+    expect(readFileSync(join(app, "..", ".github", "workflows", "real-rows.yml"), "utf8")).toMatch(/pnpm exec vitest run \$files --retry=0 [^]*pnpm exec vitest run \$files --retry=0 /);
   });
   it("holds the opening-stake build that the page expects", () => {
     expect(list.programs.find((p) => p.name === "opening_stake")).toMatchObject({ len: STAKE_LOCK_BUILD.bytes, sha256: STAKE_LOCK_BUILD.sha256 });
