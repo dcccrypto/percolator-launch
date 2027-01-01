@@ -4,6 +4,7 @@ import { STATUS, companions, discoverReceipts, listAccounts, noOlderThan, parseI
 import nacl from "tweetnacl";
 import { readAgain, type AddonFlowDeps, type AddonsContext } from "../context";
 import { scanAccounts } from "../../scan";
+import { within } from "../../within";
 import { RECORD_MAGIC, isOurs, ourCfgs } from "../launcher/reads";
 import { isEmptyLock, lockedIn, readLock, stakeLockOf } from "../launcher/lock";
 import { marketCostsMore } from "../launcher/token-costs";
@@ -36,14 +37,20 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(locked ? { locked } : {}), ...(lockReady ? { lockReady } : {}), ...(taken ? { taken } : {}), ...(receipt && got && asksOut(got.data) ? { leaving: true } : {}), ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }
+export const LIST_MS = 15_000;
 /**
  * The same chain, whose lists are asked for as of `slot` or later: the app's RPC proxy keeps some lists for 15 s (lean-gpa-programs.ts), and a question that names a slot has an answer of its own.
- * A node that has not reached the slot says so and is asked again (the SDK's listAccounts: 40 times, 250 ms apart), a busy one as for every read of a press (readAgain). Then the read fails
+ * A node that has not reached the slot says so and is asked again (the SDK's listAccounts: 40 times, 250 ms apart), a busy one as for every read of a press (readAgain). A list is waited
+ * for LIST_MS with all of that in it. Then the read fails, and no list of this look is asked any more
  */
 export function listedSince(d: Pick<AddonFlowDeps, "onStatus" | "sleep" | "stopped"> & { ctx: AddonsContext }, slot: number | bigint): AddonsContext {
-  const conn = d.ctx.conn, floored = Object.create(conn) as typeof conn;
+  const conn = d.ctx.conn; let over = false;
+  const node = conn as unknown as { getProgramAccounts: (program: PublicKey, o?: object) => Promise<unknown> };
+  const floored = Object.create(conn, { getProgramAccounts: { value: (program: PublicKey, o?: object) => (over ? Promise.reject(new Error("This look is over.")) : node.getProgramAccounts(program, o)) } }) as typeof conn;
   noOlderThan(floored, BigInt(slot));
-  return { ...d.ctx, conn: Object.create(conn, { getProgramAccounts: { value: (program: PublicKey, o?: { filters?: Parameters<typeof listAccounts>[2] }) => readAgain(d, () => listAccounts(floored, program, o?.filters ?? [])) } }) as typeof conn };
+  const asks = { sleep: d.sleep, stopped: () => over || !!d.stopped?.(), onStatus: (s: string) => { if (!over) d.onStatus?.(s); } };
+  const list = (program: PublicKey, o?: { filters?: Parameters<typeof listAccounts>[2] }) => within(readAgain(asks, () => listAccounts(floored, program, o?.filters ?? [])), LIST_MS).catch((e: unknown) => { over = true; throw e; });
+  return { ...d.ctx, conn: Object.create(conn, { getProgramAccounts: { value: list } }) as typeof conn };
 }
 /**
  * The token launches of this wallet that the chain shows with its money in them and no price, or a price and no market opened (the caller looks at the risk controller). Read from the launcher's
@@ -128,8 +135,10 @@ export const CLAIM_MS = 45_000, CLAIM_SETTLE_MS = 150;
 /** is a note of `at` younger than `ms`? One from the future is old: the computer's clock was set back since, and waiting for it could take hours */
 export const isFresh = (at: number, now: number, ms: number): boolean => now - at < ms && at - now < 1_000;
 type Locks = { request: (name: string, o: { ifAvailable: true }, f: (lock: unknown) => Promise<void>) => Promise<unknown> };
-/** null = another tab is at it. Else: call it to let go */
-export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: string, now: () => number, sleep: (ms: number) => Promise<void>, locks: Locks | null = (typeof navigator === "undefined" ? undefined : (navigator as unknown as { locks?: Locks }).locks) ?? null): Promise<(() => void) | null> {
+/** call it to let go. `still`: is the launch still this tab's? Asked right before a market goes to the wallet, and asking renews the claim */
+export type Claim = (() => void) & { still: () => boolean };
+/** null = another tab is at it */
+export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: string, now: () => number, sleep: (ms: number) => Promise<void>, locks: Locks | null = (typeof navigator === "undefined" ? undefined : (navigator as unknown as { locks?: Locks }).locks) ?? null): Promise<Claim | null> {
   const k = `percolator:launching:v1:${wallet.toBase58()}:${mint}`, me = `${Math.random().toString(36).slice(2)}`;
   const theirs = (): boolean => { const [who, at] = (store.get(k) ?? "").split(":"); return !lock && !!who && who !== me && isFresh(Number(at), now(), CLAIM_MS); };
   let free = () => {}, lock = false;
@@ -139,9 +148,13 @@ export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: 
     if (!got) return null;
   }
   if (theirs()) { free(); return null; }
-  store.set(k, `${me}:${now()}`); if (!lock) await sleep(CLAIM_SETTLE_MS); // two that wrote at once: the later word stands. With the browser's lock held there is no second one
+  store.set(k, `${me}:${now()}`);
+  const kept = store.get(k) !== null, mine = (): boolean => !!store.get(k)?.startsWith(`${me}:`); // a store that keeps nothing says nothing of another tab
+  if (!lock) await sleep(CLAIM_SETTLE_MS); // two that wrote at once: the later word stands. With the browser's lock held there is no second one
   if (theirs()) { free(); return null; }
-  return () => { if (store.get(k)?.startsWith(`${me}:`)) store.remove(k); free(); };
+  // by its note alone a claim gets old after CLAIM_MS, and what comes before the wallet can take longer: another tab may then have taken it, and may have let it go again
+  const still = (): boolean => { if (lock) return true; if (kept && !mine()) return false; store.set(k, `${me}:${now()}`); return true; };
+  return Object.assign(() => { if (mine()) store.remove(k); free(); }, { still });
 }
 
 /** the rent of a token's price feed is on its way (or waits for the wallet): until this block it is not paid a second time */

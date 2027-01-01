@@ -203,7 +203,7 @@ const lockRefused = (e: unknown): boolean => e instanceof EngineRefusal && e.cod
  * The market with its loss buffer: its empty accounts first, then everything that makes it a market in one transaction. `from`: a launch whose accounts are there already. `apart`: the stake has a transaction of its own after it. `again`: the lock was made ready once more already.
  * `looks`: the last questions before money goes out. What the transactions are made of is read beside them: nothing is signed, sent or written down until they have passed, and their no ends those reads too.
  */
-async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey, relay: PublicKey, feed: PublicKey) => Promise<EnginePlan>, from: Keypair | null, { apart = false, again = false, looks }: { apart?: boolean; again?: boolean; looks?: () => Promise<void> } = {}): Promise<Made> {
+async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey, relay: PublicKey, feed: PublicKey) => Promise<EnginePlan>, from: Keypair | null, { apart = false, again = false, looks, still }: { apart?: boolean; again?: boolean; looks?: () => Promise<void>; still?: () => boolean } = {}): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, relay = from ?? Keypair.generate(), keys: LaunchKeys = launchKeys(relay), record = keys.record.publicKey, market = keys.market.publicKey;
   const note: PendingLaunch = { record: record.toBase58(), market: market.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
     chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) }, ...(a.stakeLocked ? { saidLocked: true as const } : {}) };
@@ -217,9 +217,10 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   built.catch(() => {}); // awaited below; where `looks` say no, theirs is the word
   try { await looks?.(); } catch (e) { no = true; throw e; }
   const [all, test] = await built, plans = all.filter((p): p is EnginePlan => p !== null), at = all[0] ? 1 : 0;
+  if (still && !still()) throw new LaunchPaused(OTHER_TAB); // nothing is awaited from here to the note of the launch
   let batch: SignedBatch | undefined; const signatures: string[] = [], done = (sure: boolean): Made => ({ record, market, relay, signatures, batch, sure, locked: !!lock });
   /** once more from the accounts that are there: without the lock, with the stake after the market, or with the lock made ready again */
-  const once_ = async (e: TokenLaunchEnv, how: { apart?: boolean; again?: boolean }): Promise<Made> => { const m = await createMarket(d, e, a, feed, maxOi, openPlan, relay, how); return { ...m, signatures: [...signatures, ...m.signatures] }; }, unlocked: TokenLaunchEnv = { ...env, lock: undefined };
+  const once_ = async (e: TokenLaunchEnv, how: { apart?: boolean; again?: boolean }): Promise<Made> => { const m = await createMarket(d, e, a, feed, maxOi, openPlan, relay, { ...how, still }); return { ...m, signatures: [...signatures, ...m.signatures] }; }, unlocked: TokenLaunchEnv = { ...env, lock: undefined };
   /** sends plan `i`; a wallet that can sign several together signs all that come after it as well */
   const from_ = (i: number): AddonFlowDeps["sender"] => (together ? signAndSendFirst(d, plans.slice(i + 1), (b) => { batch = b; }, i === 0 ? test : undefined) : d.sender);
   if (!from) {
@@ -242,7 +243,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
         if (!there) {
           dropPending(d.store, bookOf(d), creator, note.record);
           // a wallet that signs all at once can refuse for one that comes later in the batch, and then nothing has left: the launch starts again as the market step goes on below, with the stake after the market, and where that is too long still, without the lock
-          if (lock && together && tooLong(e)) return createMarket(d, apart ? unlocked : env, a, feed, maxOi, openPlan, null, { apart: !apart, again });
+          if (lock && together && tooLong(e)) return createMarket(d, apart ? unlocked : env, a, feed, maxOi, openPlan, null, { apart: !apart, again, still });
           throw e;
         }
       }
@@ -473,8 +474,9 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     if (!free) throw new LaunchPaused(OTHER_TAB);
     let made: Made;
     try {
-      const looks = async (): Promise<void> => { await noneStopped({ ...d, ctx: listedSince(d, read.slot) }, a, paid, !first); await noneStoppedThere(d, a, new PublicKey(o.feed), async () => read.slot, paid, !first, mine); on("market"); };
-      made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay, { looks })
+      const unchecked = (e: unknown): never => { throw e instanceof LaunchPaused ? e : new LaunchPaused((first ? UNCHECKED : byFinish(UNCHECKED)) + (paid ? RENT_IN : ""), { cause: e }); };
+      const looks = async (): Promise<void> => { await noneStopped({ ...d, ctx: listedSince(d, read.slot) }, a, paid, !first).catch(unchecked); await noneStoppedThere(d, a, new PublicKey(o.feed), async () => read.slot, paid, !first, mine); on("market"); };
+      made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay, { looks, still: free.still })
         .catch((e: unknown) => { throw paid && e instanceof LaunchPaused && e.message === UNKNOWN_FIRST ? new LaunchPaused(UNKNOWN_FIRST + RENT_IN, { cause: e }) : e; });
     } finally { free(); }
     ({ record, relay, batch } = made); signatures.push(...made.signatures); feedAt = new PublicKey(o.feed);
