@@ -179,7 +179,7 @@ describe.skipIf(!SDK)("close what is left, on the real programs", () => {
     const sol = t.w.lamportsOf(two.publicKey) as bigint; t.sendAs(two)(q.instructions); expect(t.state()).toEqual(b); expect(sol - (t.w.lamportsOf(two.publicKey) as bigint)).toBe(5_010n);
   }, T);
   it("the seven largest wait for the price and two small ones have little margin left: the same press goes on to those two, and what they lose the vault has", async () => {
-    const t = await world([...Array(7)].map(() => L(300)).concat(S(150, 130), S(150, 130))), by = t.wallet, far = 220n * U, small = [7, 8]; t.at(t.notice()); t.tick(PRICE, 2);
+    const t = await world([L(300), S(300), L(300), S(300), L(300), S(300), L(300), S(150, 130), S(150, 130)]), by = t.wallet, far = 220n * U, small = [7, 8]; t.at(t.notice()); t.tick(PRICE, 2);
     // first nobody goes: the mark is far behind, and all have enough behind them. Then the shorts' is used up
     let a = t.state(), p: Awaited<ReturnType<typeof t.press>> = { ...NOTHING, said: null }, refused = 0;
     for (let i = 0; i < 200 && !p.sent; i++) { t.tick(far, 1, 10n); if ((t.w.mark(t.x) as bigint) < 140n * U) continue; a = t.state(); p = await t.press(by); if (!p.sent) { refused++; expect(p).toEqual({ ...NOTHING, said: NONE_TAKEN }); expect(t.state()).toEqual(a); } }
