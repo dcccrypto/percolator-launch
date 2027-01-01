@@ -16,6 +16,7 @@ vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAc
 import { MAGIC, MODULE_INS_RECEIPT_SIZE, companions } from "@percolator/lean";
 import { JUST_OPENED, NOT_FINISHED, OPEN_ELSEWHERE, OPEN_UNTOLD, OTHER_TAB, UNCHECKED, UNKNOWN_FIRST, launchTokenFlow } from "@/lib/engine/addons/token-launch/flow";
 import { claimLaunch, keepPending, stoppedOnChain, CLAIM_MS, CLAIM_SETTLE_MS } from "@/lib/engine/addons/token-launch/state";
+import { browserLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { DEFAULT_BUFFER, DEFAULT_LIQUIDITY } from "@/lib/engine/addons/token-launch/terms";
 
 const R = 1_000, KEPT_MS = 15_000, k = () => Keypair.generate().publicKey;
@@ -170,6 +171,20 @@ describe("the lists of a press's looks", () => {
       expect(scans(w)).toBe(1 + asks);
       expect(w.seen.wallet).toBe(0);
     });
+  /** from the price on, every list answers after `ms`: the launcher's records and then the wallet's receipts, in turn */
+  const slowLists = (w: ReturnType<typeof world>, ms: number) => {
+    const conn = w.ctx.conn as unknown as { getProgramAccounts: (...q: unknown[]) => Promise<unknown> }, was = conn.getProgramAccounts;
+    h.atLive = () => { conn.getProgramAccounts = async (...q) => { await new Promise((r) => setTimeout(r, ms)); return was(...q); }; };
+  };
+  it("the lists of one look have 15 s between them", async () => {
+    const w = world(); w.recs.add("priced"); h.stage = "no-risk"; slowLists(w, 9 * R);
+    expect(await w.launch(undefined, 200 * R)).toBe(UNCHECKED);
+    expect(w.seen.wallet).toBe(0);
+  });
+  it("... and what they leave of it is enough", async () => {
+    const w = world(); w.recs.add("priced"); h.stage = "no-risk"; slowLists(w, 5 * R);
+    expect(await w.launch(undefined, 200 * R)).toMatch(/rejected/);
+  });
   it("the slot named is the one read at the press, and after the price the one the price was read at", async () => {
     const w = world(); w.recs.add("ended"); const from = slotNow();
     expect(await w.launch()).toMatch(/rejected/);
@@ -218,21 +233,40 @@ describe("the lists of a press's looks", () => {
 
 /** a browser with no lock of its own (state.ts claimLaunch): the press asks for its claim once more right before the wallet */
 describe("the claim of a press, by its note", () => {
-  const otherTab = (w: ReturnType<typeof world>, then: (free: () => void) => void = () => {}) => () => { setTimeout(() => { void claimLaunch(w.notes, w.me, w.mint, Date.now, (ms) => new Promise<void>((r) => setTimeout(r, ms)), null).then((free) => then(free!)); }, CLAIM_MS + 3 * R); };
+  type Tab = ReturnType<typeof browserLaunchStore>;
+  /** a tab of one browser: the page's own store, over the localStorage that all its tabs have */
+  const tab = (w: ReturnType<typeof world>): Tab => {
+    const page = browserLaunchStore(), localStorage = { getItem: (x: string) => w.store.get(x) ?? null, setItem: (x: string, v: string) => void w.store.set(x, v), removeItem: (x: string) => void w.store.delete(x) };
+    const inIt = <T,>(f: () => T): T => { const g = globalThis as { window?: unknown }; g.window = { localStorage }; try { return f(); } finally { delete g.window; } };
+    return { get: (x) => inIt(() => page.get(x)), set: (x, v) => inIt(() => page.set(x, v)), remove: (x) => inIt(() => page.remove(x)) };
+  };
+  /** this press has a tab's store, and `other` is a second tab */
+  const two = () => { const w = world(), mine = tab(w); Object.assign(w.notes, mine); return { w, other: tab(w) }; };
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  const claim = (w: ReturnType<typeof world>, store: Tab) => claimLaunch(store, w.me, w.mint, Date.now, wait, null);
   const notes = (w: ReturnType<typeof world>) => [...w.store.keys()].filter((x) => x.startsWith("percolator:token-launch"));
   beforeEach(() => { vi.stubGlobal("navigator", {}); });
-  for (const [what, then] of [["holds it", undefined], ["has let it go again", (free: () => void) => free()]] as const)
+  for (const [what, lets] of [["holds it", false], ["has let it go again", true]] as const)
     it(`a press whose claim another tab took over, and ${what}, stops before the wallet`, async () => {
-      const w = world(); w.slowPlans(CLAIM_MS + 8 * R);
-      h.atLive = otherTab(w, then);
+      const { w, other } = two(); w.slowPlans(CLAIM_MS + 8 * R);
+      h.atLive = () => { setTimeout(() => { void claim(w, other).then((free) => { if (lets) free!(); }); }, CLAIM_MS + 3 * R); };
       expect(await w.launch(undefined, 400 * R)).toBe(OTHER_TAB);
       expect(w.seen.wallet).toBe(0);
       expect(notes(w)).toEqual([]);
     });
   it("one whose claim is old and that nobody took over goes on", async () => {
-    const w = world(); w.slowPlans(CLAIM_MS + 8 * R);
+    const { w } = two(); w.slowPlans(CLAIM_MS + 8 * R);
     expect(await w.launch(undefined, 400 * R)).toMatch(/rejected/);
     expect(w.seen.wallet).toBeGreaterThan(0);
+  });
+  it("asked again, an old claim is a new one: another tab is kept out", async () => {
+    const { w, other } = two(), out = claim(w, tab(w)); await w.run(R); const free = (await out)!;
+    await w.run(CLAIM_MS); expect(free.still()).toBe(true);
+    const second = claim(w, other); await w.run(R); expect(await second).toBeNull();
+  });
+  it("one that was let go is free for the next tab", async () => {
+    const { w, other } = two(), first = claim(w, tab(w)); await w.run(R); (await first)!();
+    const second = claim(w, other); await w.run(R); expect(await second).toBeTruthy();
   });
   it("one with a store that keeps nothing goes on", async () => {
     const w = world(); w.notes.get = () => null;
