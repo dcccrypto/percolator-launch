@@ -28,8 +28,8 @@ export const noticeIx = (program: PublicKey, a: { cfg: PublicKey; creator: Publi
 export const lockDate = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 /** "8 January": where the year and the hour have no room */
 export const lockDay = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long" });
-/** how many of the latest reads are looked through for a second one that reached a time */
-const LATEST = 6;
+/** how many of the latest reads are looked through for a second one that reached a time: enough for a node behind that answers every other read, and no more, since a node ahead holds for as long */
+const LATEST = 4;
 const clocks = new WeakMap<object, { shown: bigint; kept: bigint | null; latest: bigint[] }>();
 /** the chain's clock as `conn` showed it. A time that two reads in a row have reached is kept (the same answer again is one read: the RPC proxy may repeat it): a node that is behind does not turn it back.
  *  A time that two different ones of the last `LATEST` reads have reached holds too, while they are among those: a node that is behind may answer every other read. One read alone is shown but not kept, so one

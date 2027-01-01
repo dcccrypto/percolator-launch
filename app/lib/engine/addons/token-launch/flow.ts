@@ -101,6 +101,8 @@ export const inLock = (text: string): string => text
   .replace(/, or withdraw (your|its) stake in your portfolio/, ": $1 stake is locked in it").replace(", or launch again here and withdraw your insurance stake in your portfolio", ", or launch again here: your insurance stake can be withdrawn once that market has ended and is settled")
   .replace(/((?:W|w)ithdraw (?:your insurance stake|it) in your portfolio)\./, "$1 once that market has ended and is settled.");
 const stakeIn = (st: Pick<TokenLaunchState, "locked"> | null | undefined, text: string): string => (st?.locked ? inLock(text) : text);
+/** said after ENDED_FILLED of the insurance stake: one in a lock stays until the market has ended and is settled */
+const stakeAfter = (locked?: boolean): string => (locked ? " Your insurance stake can be withdrawn once this market has ended and is settled." : " Withdraw your insurance stake in your portfolio too.");
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
   983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 973: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",
@@ -434,7 +436,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   let plainStake: true | undefined = st.buffered && !st.locked && (st.lockReady || !!note?.saidLocked) ? true : undefined;
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
-  const finish = (state: TradingState & { closed?: boolean }): TokenLaunchResult => { forget(); if (state.closed) throw new Error(ENDED_FILLED + (st.buffered ? " Withdraw your insurance stake there too." : "")); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
+  const finish = (state: TradingState & { closed?: boolean }): TokenLaunchResult => { forget(); if (state.closed) throw new Error(ENDED_FILLED + (st.buffered ? stakeAfter(st.locked) : "")); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
   if (st.stage === "closed") { forget(); throw new Error(st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine()); }
   if (record && st.stage === "none") {
     if (note && (await settle(d, note)) === "gone") { forget(); throw new Error("Your last launch did not reach the network and no market was made. You can launch again."); }

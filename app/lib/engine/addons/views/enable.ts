@@ -231,8 +231,8 @@ export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read =
 
 /** the market ended while the wallet asked: nothing was sent (#4255) */
 export const MARKET_ENDED_SIGNED = "This market ended while your wallet asked, so nothing was sent.";
-/** the market ended after the money went in: it is in the vault, and the portfolio is where it comes out (#4255) */
-export const ENDED_FILLED = "This market ended while you were opening it. Your USDC is in its vault: take it out in your portfolio.";
+/** the market ended after the money went in: it is in the vault (#4255). A vault of a launched market is locked, and pays after its creator's notice */
+export const ENDED_FILLED = "This market ended while you were opening it. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there.";
 /** whether the market has ended by now (closed: resolved, wound down, or its pool's date came). A read that fails or is late, 2 seconds at the most, says false: a slow node never stops an opening */
 export async function endedNow(d: Pick<AddonFlowDeps, "ctx" | "wallet">, market: PublicKey, read: Read = readEnableChain): Promise<boolean> {
   const s = await orUndefined(new Promise<EnableChain>((ok) => ok(read(d.ctx, market, d.wallet.publicKey))), 2_000);
