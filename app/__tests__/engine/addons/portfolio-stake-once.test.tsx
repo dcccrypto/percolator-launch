@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
+import { keepTimers } from "../helpers/late-timers";
 import { Keypair } from "@solana/web3.js";
 
 const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: 0, ctx: null as unknown, me: null as unknown, wallet: 0n as bigint | null, readAt: 0, answer: (async () => ({ signature: "s" })) as () => Promise<unknown> }));
@@ -32,8 +33,9 @@ const reads = async (wallet: bigint, stakes: unknown[], /** when the wallet was 
 const later = (ms: number) => { vi.setSystemTime(Date.now() + ms); };
 /** opens the page with $50 in the wallet and that stake, and takes what can be taken */
 const take = async (s: unknown) => { h.stakes = [s]; v = render(page()); const b = await screen.findByTestId("buffer-take"); await waitFor(() => expect(total()).toContain("$250.00")); fireEvent.click(b); await waitFor(() => expect(h.pressed).toBe(1)); await act(async () => { await new Promise((r) => setTimeout(r, 40)); }); };
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); cache = new Map(); tick = 0; const U0 = key(); Object.assign(h, { pressed: 0, wallet: 50n * U, readAt: Date.now(), me: U0, answer: async () => ({ signature: "s" }), ctx: { conn: {}, dep: { risk: { program: key() } }, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex: key() } } } }); });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+let putAway = () => {};
+beforeEach(() => { putAway = keepTimers(); vi.useFakeTimers({ toFake: ["Date"] }); cache = new Map(); tick = 0; const U0 = key(); Object.assign(h, { pressed: 0, wallet: 50n * U, readAt: Date.now(), me: U0, answer: async () => ({ signature: "s" }), ctx: { conn: {}, dep: { risk: { program: key() } }, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex: key() } } } }); });
+afterEach(() => { putAway(); cleanup(); vi.useRealTimers(); });
 
 describe("a stake of $200 withdrawn into a wallet with $50", () => {
   it("both reads are still the old ones: $250, and the stake is said to be on its way", async () => {

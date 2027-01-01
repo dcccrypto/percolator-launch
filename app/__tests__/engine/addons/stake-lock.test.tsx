@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
+import { keepTimers } from "../helpers/late-timers";
 import { Keypair } from "@solana/web3.js";
 
 const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false as boolean | "unread", slow: false, reads: 0, hang: false }));
@@ -40,8 +41,9 @@ const show = (c: never = ctx, block = false) => render(<SWRConfig value={{ provi
 const here = { ...(ctx as object), dep: { launcher: { cfg: key(), older: [key()] } } } as never;
 const books = () => (here as unknown as { dep: { launcher: { cfg: ReturnType<typeof key>; older: ReturnType<typeof key>[] } } }).dep.launcher;
 const began = (cfg = books().cfg) => keepPending(browserLaunchStore(), cfg, wallet, { record: key().toBase58(), market: market.toBase58(), mint: key().toBase58(), symbol: "TROLL", relay: Array<number>(32).fill(7), at: 1, until: null });
-beforeEach(() => { window.localStorage.clear(); h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; h.priced = false; h.slow = false; h.reads = 0; h.hang = false; __slotSecondsForTest(); vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+let putAway = () => {};
+beforeEach(() => { putAway = keepTimers(); window.localStorage.clear(); h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; h.priced = false; h.slow = false; h.reads = 0; h.hang = false; __slotSecondsForTest(); vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
+afterEach(() => { putAway(); cleanup(); vi.unstubAllGlobals(); });
 const settled = () => new Promise((r) => setTimeout(r, 40)), said = async () => (await screen.findByTestId("buffer-locked")).textContent;
 
 describe("a stake in a lock, in the panel", () => {
