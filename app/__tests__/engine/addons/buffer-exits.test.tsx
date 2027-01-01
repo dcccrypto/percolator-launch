@@ -95,6 +95,10 @@ it("a payout too long to go with the step, and refused: the step goes alone", as
   expect(await sendBufferOut(desk(), "x", take)).toMatchObject({ feesStay: true });
   expect(h.sent.length).toBe(2); expect(h.sent[1]).toEqual(["step", "step"]);
 });
+it("a wallet with too little SOL for the accounts that the payout opens: the step goes alone", async () => {
+  running(); h.no = "Transaction simulation failed: insufficient funds for rent";
+  expect(await sendBufferOut(desk(), "x", take)).toMatchObject({ feesStay: true }); expect(h.sent[1]).toEqual(["step", "step"]);
+});
 it("somebody else was first: nothing is said about fees that stay", async () => {
   running(); expect((await sendBufferOut(desk(), "x", take)).feesStay).toBeUndefined(); expect(h.sent.length).toBe(2);
 });
