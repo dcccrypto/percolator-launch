@@ -101,6 +101,8 @@ it("another market was made at the address since: what is held for the old one i
   expect((await waitingIn(ctx(), marketKey, 1n, account, false))!.atEnd!.kept).toBe(40n * U);
 });
 it("the market is gone and nothing is held, or its config does not keep: nothing waits", async () => {
+  set(true, 40n * U);
+  expect(await waitingIn(ctx(), marketKey, 1n, undefined, false)).toBeNull(); // not read is not gone
   set(true, 0n);
   expect(await waitingIn(ctx(), marketKey, 1n, null, false)).toBeNull();
   set(false, 0n); invalidateReads();

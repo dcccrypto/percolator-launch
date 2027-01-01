@@ -190,6 +190,7 @@ async function heldForGone(ctx: AddonsContext, market: PublicKey, marketId: bigi
 export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; atEnd?: AtEnd }
 /** from the market's account as it was read. null: the market with this number is not there and nothing of it is held. `part`: also work out the buffer's part, which takes the launch records */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
+  if (a === undefined) return null; // the market was not read: nothing is said about it, and not that it is gone
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return heldForGone(ctx, market, marketId);
   const m = parseMarket(Buffer.from(a.data));
   if (m.marketId !== marketId) return heldForGone(ctx, market, marketId);
