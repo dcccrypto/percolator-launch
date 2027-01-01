@@ -9,7 +9,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 import { page, seatDesk } from "../engine/helpers/trade-page";
 
-const h = vi.hoisted(() => ({ path: "/trade", desk: null as unknown, got: [] as unknown[] }));
+const h = vi.hoisted(() => ({ path: "/trade", desk: null as unknown, off: null as unknown, sent: 0, got: [] as unknown[] }));
 vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../engine/helpers/trade-page")).provider());
 vi.mock("@/hooks/useWalletCompat", async () => (await import("../engine/helpers/trade-page")).walletCompat());
 vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../engine/helpers/trade-page")).chart());
@@ -18,7 +18,7 @@ vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ p
 vi.mock("@/hooks/useTokenChart", () => ({ useTokenChart: () => ({ candles: [] }) }));
 vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));
-vi.mock("@/hooks/lean/addons/useSeat", async (o) => ({ ...(await o<object>()), useSeat: (_: unknown, it: unknown) => { h.got.push(it); return h.desk; } }));
+vi.mock("@/hooks/lean/addons/useSeat", async (o) => ({ ...(await o<object>()), useSeat: (_: unknown, it: unknown) => { h.got.push(it); return it ? h.desk : h.off; } }));
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
@@ -37,7 +37,9 @@ const typed = () => (screen.getByTestId("seat-money") as HTMLInputElement).value
 beforeEach(() => {
   vi.useFakeTimers(); vi.stubGlobal("fetch", vi.fn(async () => new Response("{}"))); vi.stubGlobal("matchMedia", (q: string) => ({ matches: /max-width/.test(q), media: q, addEventListener() {}, removeEventListener() {} }));
   __forgetTypedForTest(); localStorage.clear(); h.got = []; view = undefined as never; page.wallet = me; h.path = `/trade/${A.toBase58()}`; window.history.replaceState(null, "", h.path);
-  h.desk = seatDesk({ lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U } });
+  h.sent = 0; const trade = async () => { h.sent++; return true; };
+  h.off = seatDesk({ trade, view: undefined, mayTrade: false, knows: false, lane: { alive: 0, away: false, slot: null, prices: [], capUsd: null, minUsd: null } }); // what the real desk is without a market
+  h.desk = seatDesk({ trade, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U } });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
@@ -46,6 +48,7 @@ it("the first list gets too old before the live one is here: the sheet stays ope
   await show(saved(MAX_TOTAL_AGE_MS + 1_000));
   expect(screen.queryByTestId("lean-look-market")).toBeNull(); expect(sheetOpen()).toBe(true); expect(typed()).toBe("25");
   expect(h.got.at(-1)).toBeNull(); expect(screen.getByTestId("lean-updating").textContent).toMatch(/Prices from 41/);
+  const b = screen.getByTestId("seat-submit") as HTMLButtonElement; expect([b.textContent, b.disabled]).toEqual(["Reading your wallet", true]); fireEvent.click(b); await later(0); expect(h.sent).toBe(0);
   await show({ items: live }); expect(sheetOpen()).toBe(true); expect(typed()).toBe("25"); expect((h.got.at(-1) as MarketItem).address.equals(A)).toBe(true); expect(screen.queryByTestId("lean-updating")).toBeNull();
 });
 it("a wallet connects and for a moment there is no list at all: the sheet stays", async () => {
@@ -64,7 +67,11 @@ it("not for ever: after twenty seconds without a live list it is the page to loo
 it("reads that fail are no pause: the page to look at only comes at once, as before", async () => {
   await show(saved(5_000)); await openSheet(); await show({ ...saved(6_000), failing: true }); expect(screen.getByTestId("lean-look-market")).toBeTruthy(); expect(h.got.at(-1)).toBeNull();
 });
-it("a page that never stood, and another market, are not held", async () => {
-  await show(saved(MAX_TOTAL_AGE_MS + 1_000)); expect(screen.getByTestId("lean-look-market")).toBeTruthy();
+it("the page opens with a list that is a little too old: the sheet can be opened and filled in at once, nothing can be ordered, and the live list takes it over", async () => {
+  await show(saved(MAX_TOTAL_AGE_MS + 1_000)); await openSheet(); expect(sheetOpen()).toBe(true); expect(screen.getByTestId("lean-updating")).toBeTruthy(); expect(h.got.every((x) => x === null)).toBe(true);
+  fireEvent.click(screen.getByTestId("seat-submit")); await later(0); expect(h.sent).toBe(0); await show({ items: live }); expect(sheetOpen()).toBe(true); expect(typed()).toBe("25");
+});
+it("a list from longer ago, and another market, are not held", async () => {
+  await show(saved(120_000)); expect(screen.getByTestId("lean-look-market")).toBeTruthy();
   await show({ items: live }); h.path = `/trade/${B.toBase58()}`; window.history.replaceState(null, "", h.path); await show({ items: undefined }); expect(screen.getByTestId("lean-trade-loading")).toBeTruthy();
 });

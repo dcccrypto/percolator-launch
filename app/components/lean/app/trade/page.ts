@@ -66,6 +66,8 @@ function useAt(ctx: AddonsContext | null, address: string | null): There | "unre
 
 /** a page that stands stays this long while its market is read anew (a wallet has just connected, or the first list has got too old before the live one is here): an open order sheet and what was typed stay. After that the market is shown to look at only */
 export const HOLD_MS = 20_000;
+/** a page that opens with a list younger than this, but too old to trade from, stands the same way from the start: the order sheet can be opened and filled in while the live list is read */
+export const STANDS_FROM_MS = 120_000;
 
 /** an adapter that is not there this long after the page started is not coming soon */
 const UNANSWERED_MS = 2_000;
@@ -105,7 +107,8 @@ export function useTradePage(marketProp?: string) {
   // the market this page stands with, in place of none at all or of one to look at only. It says nothing about the wallet, and the desk below gets no market meanwhile: nothing can be ordered from it
   const stood = useRef<MarketItem | null>(null), gap = it === undefined || (lookOnly && !!it); if (!gap) stood.current = it ?? null;
   // where reads fail or nothing answers, nothing is held: the page says so at once, as it always did
-  const same = gap && !broken && !!stood.current && (want ?? stood.current.address.toBase58()) === stood.current.address.toBase58(), tooLong = useAfter(same, HOLD_MS);
+  const young = !!it && m.earlyAt !== undefined && Date.now() - m.earlyAt < STANDS_FROM_MS;
+  const same = gap && !broken && (young || (!!stood.current && (want ?? stood.current.address.toBase58()) === stood.current.address.toBase58())), tooLong = useAfter(same, HOLD_MS);
   const hold = useMemo(() => (same && !tooLong ? toLookAt([it ?? stood.current!])[0]! : null), [same, tooLong, it]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
