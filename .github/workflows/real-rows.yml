@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1]
     env:
       ROWS_HEAD: ${{ github.sha }}
     steps:
@@ -48,7 +48,6 @@ jobs:
       - name: Run
         working-directory: site/app
         env:
-          ROWS_POOL: before
           LEAN_SDK: ${{ github.workspace }}/sdk/lean
           LEAN_ELF_DIR: ${{ github.workspace }}/elf
           LEAN_ADDON_ELF_DIR: ${{ github.workspace }}/elf
@@ -56,9 +55,9 @@ jobs:
           LEAN_LOCK_ELF: ${{ github.workspace }}/elf/opening_stake.so
         run: |
           mkdir -p "$RUNNER_TEMP/r"
-          files="__tests__/audit-wave/held-walk.it.test.ts __tests__/audit-wave/packc4-pages-1227.it.test.ts __tests__/audit-wave/r6-figures-1227.it.test.ts __tests__/engine/addons/one-split.it.test.ts __tests__/engine/addons/stake-lock.it.test.ts __tests__/engine/addons/settled-press.it.test.ts __tests__/engine/addons/payout-account.it.test.ts"
+          files="__tests__/audit-wave/held-walk.it.test.ts __tests__/audit-wave/figures-harness.it.test.ts __tests__/engine/addons/locked-pool-exit.it.test.ts"
           start=$(date +%s)
-          pnpm exec vitest run $files --shard=${{ matrix.shard }}/4 --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/r/rows.json" > "$RUNNER_TEMP/r/log.txt" 2>&1 || true
+          pnpm exec vitest run $files --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/r/rows.json" > "$RUNNER_TEMP/r/log.txt" 2>&1 || true
           echo "seconds $(( $(date +%s) - start ))"
           tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/r.tar" r
           openssl cms -encrypt -binary -aes256 -in "$RUNNER_TEMP/r.tar" -outform DER -out "$RUNNER_TEMP/r.enc" scripts/real-rows/explore.pem

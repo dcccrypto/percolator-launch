@@ -11,12 +11,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
-  PORTFOLIO_SIZE, STATUS, claimable, companions, fundingCfg, insInitPool,
+  PORTFOLIO_SIZE, STATUS, claimable, companions, insInitPool,
   readStake, simulateRefresh,
 } from "@percolator/lean";
 import nacl from "tweetnacl";
 
-import { deliver, realWorld } from "../engine/addons/real-world";
+import { deliver, realWorld, poolsFromBeforeTheLock } from "../engine/addons/real-world";
 import { planEnter, planLeave } from "@/lib/engine/addons/seat/plans";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { countedOf, freeOf, owedOf } from "@/lib/engine/addons/seat/free";
@@ -50,6 +50,8 @@ import { rentSol } from "@/lib/rent";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
+
+poolsFromBeforeTheLock();
 
 const po = companions.poolOrders;
 const RC = companions.riskController;

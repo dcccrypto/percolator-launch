@@ -12,7 +12,9 @@ import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { refuseEnd } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
-import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 
 const { riskController: RC } = companions;
 const PRICE = 100n * U;

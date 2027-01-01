@@ -8,7 +8,7 @@ import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { companions, fundingCfg, readStake, simulateRefresh, type Portfolio } from "@percolator/lean";
+import { companions, readStake, simulateRefresh, type Portfolio } from "@percolator/lean";
 import nacl from "tweetnacl";
 import { SDK, deliver, realWorld } from "../engine/addons/real-world";
 import { planEnter } from "@/lib/engine/addons/seat/plans";

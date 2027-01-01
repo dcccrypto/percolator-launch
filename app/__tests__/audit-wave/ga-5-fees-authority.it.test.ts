@@ -14,7 +14,9 @@ import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { refuseEnd } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
 import type { EnginePlan } from "@/lib/engine/types";
-import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 const { riskController: RC } = companions, PRICE = 100n * U;
 const say = (...a: unknown[]) => { process.stderr.write(a.map(String).join(" ") + "\n"); };
 

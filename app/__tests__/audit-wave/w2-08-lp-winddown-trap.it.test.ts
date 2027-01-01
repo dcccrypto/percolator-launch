@@ -15,11 +15,13 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearDeadLeg, refreshPortfolio, resolveMarket, startWindDown, companions } from "@percolator/lean";
-import { realWorld, sitDown, SDK, U } from "../engine/addons/real-world";
+import { realWorld, sitDown, SDK, U, poolsFromBeforeTheLock } from "../engine/addons/real-world";
 import { readLiquidity, planLpWithdraw } from "@/lib/engine/addons/views/lp-withdraw";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
+
+poolsFromBeforeTheLock();
 
 const RC = companions.riskController;
 const PRICE = 100n * U;

@@ -20,7 +20,9 @@ import { __clearProofsForTest, readLimitsInput } from "@/lib/engine/addons/views
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
 import type { EnginePlan } from "@/lib/engine/types";
-import { SDK, U, deliver, realWorld } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 
 const po = companions.poolOrders, PRICE = 100n * U, abs = (v: bigint) => (v < 0n ? -v : v);
 async function world(pool: bigint, parts?: 4) {
@@ -102,13 +104,13 @@ describe.skipIf(!SDK)("the creator's page", () => {
     const t = await world(10_000n * U), a = t.trader(); await a.put(4_000n * U); const rows: MoneyEvent[] = [{ kind: "market_created", subject: null, amount: null }]; let got = 0n;
     for (const [qty, buys] of [[16n * U, true], [32n * U, false]] as const) { const cfg = (await a.limits()).cfg, f = await a.order(qty, buys); expect(f.ok).toBe(true); got += (abs(px(f.logs) - PRICE) * qty) / U; rows.unshift(kept(f.logs, qty, buys)); expect(abs(paidIn(rows, cfg)! - got)).toBeLessThan(10n); }
   }, 60_000);
-  it("a market that is settled pays nothing into its insurance fund any more: what is said to wait for the vault is what a claim pays it", async () => {
+  it("a market that is settled: a claim pays the insurance fund its part too, and the vault what is said to wait for it", async () => {
     const t = await world(20_000n * U, 4), { w, x, ctx } = t, core = w.programs.percolator, creator = x.creator as Keypair, a = t.trader(), staker = t.person(); await a.put(3_000n * U);
     await t.go(planBufferAdd(ctx, { market: x.market, owner: staker.publicKey, amount: 500n * U }), staker); expect((await a.order(20n * U, true)).ok).toBe(true);
     const all = () => w.market(x.market).rewardAccrued as bigint, run = await t.earnings(); expect(run.liquidityWaits).toBe(all() - (all() * 2_000n) / 10_000n - 2n * ((all() * 1_600n) / 10_000n)); // it runs: the fund gets its 16 %
     w.warp(217_000n); w.send([startWindDown(core, { market: x.market })]).must(); await t.go(planClear({ ctx, pool: x.keys, wallet: a.wallet.publicKey }), a.wallet);
     const st = await readLiquidity(ctx, { cfgAddress: x.keys.cfg, wallet: creator.publicKey }); await t.go(planLpWithdraw(ctx, { owner: creator.publicKey, st, amount: st.book!.capital }), creator); w.send([resolveMarket(core, { market: x.market })]).must(); expect([STATUS.ACTIVE, STATUS.WINDDOWN]).not.toContain(w.market(x.market).status);
-    const e = await t.earnings(), vault = t.vault().capital, fund = w.market(x.market).buffer; expect(e.claimable).toBeGreaterThan(0n); await t.go(planClaim(ctx, { record: x.record, payer: creator.publicKey }), creator);
-    expect(w.market(x.market).buffer).toBe(fund); expect(t.vault().capital - vault).toBe(e.liquidityWaits); expect((await t.earnings()).claimed - e.claimed).toBe(e.claimable);
+    const e = await t.earnings(), vault = t.vault().capital, fund = w.market(x.market).buffer as bigint, waiting = all(); expect(e.claimable).toBeGreaterThan(0n); await t.go(planClaim(ctx, { record: x.record, payer: creator.publicKey }), creator);
+    expect(waiting).toBeGreaterThan(0n); expect((w.market(x.market).buffer as bigint) - fund).toBe((waiting * 1_600n) / 10_000n); expect(t.vault().capital - vault).toBe(e.liquidityWaits); expect((await t.earnings()).claimed - e.claimed).toBe(e.claimable);
   }, 120_000);
 });

@@ -7,7 +7,7 @@
 /* eslint-disable */
 import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
 import { afterEach, expect, it, vi } from "vitest";
-import { companions, fundingCfg, simulateRefresh } from "@percolator/lean";
+import { companions, simulateRefresh } from "@percolator/lean";
 import { afterFill, owedAfter } from "@/lib/engine/addons/seat/after-fill";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { countedOf, freeOf, owedOf } from "@/lib/engine/addons/seat/free";

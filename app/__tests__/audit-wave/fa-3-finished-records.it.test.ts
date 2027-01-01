@@ -12,7 +12,9 @@ import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
 import { refuseEnd } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
 import type { EnginePlan } from "@/lib/engine/types";
-import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, poolsFromBeforeTheLock } from "../engine/addons/real-world";
+
+poolsFromBeforeTheLock();
 
 const { riskController: RC } = companions, PRICE = 100n * U, DAY = 216_000n;
 const say = (t: string) => process.stderr.write(`${t}\n`);

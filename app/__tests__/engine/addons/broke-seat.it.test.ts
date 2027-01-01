@@ -18,7 +18,9 @@ import { holdsLiquidity, readMarketItems } from "@/lib/engine/addons/views/read"
 import { refuseEnd } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
 import type { EnginePlan } from "@/lib/engine/types";
-import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
+import { SDK, U, deliver, realWorld, sitDown, poolsFromBeforeTheLock } from "./real-world";
+
+poolsFromBeforeTheLock();
 
 const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U, OP = { refresh: 10, liquidate: 12, clear: 13, end: 14 };
 async function world() {
