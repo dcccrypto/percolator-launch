@@ -8,6 +8,7 @@ import { dump, sigStatus, tokenBalance, conn } from "../e2e-v22-live/harness.mts
 import { PublicKey } from "@solana/web3.js";
 import { openUx, connectUx, UX_BASE } from "./session.mts";
 import fs from "node:fs";
+import { MAX_TX_VERSION } from "../lib/tx-version.ts";
 const flow = process.argv[2] ?? "golden"; const only = (process.argv[3] ?? "all").split(",");
 const want = (k: string) => only.includes("all") || only.includes(k);
 const mobile = process.env.MOBILE === "1";
@@ -130,7 +131,7 @@ try {
   // wallet balance delta, so a faucet mint or any other credit landing meanwhile cannot satisfy it. Floor = collateral - fee budget.
   const ataDelta = async (sg: string) => {
     for (let i = 0; i < 8; i++) {
-      const tx = await conn.getTransaction(sg, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+      const tx = await conn.getTransaction(sg, { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION }).catch(() => null);
       if (tx?.meta) {
         if (tx.meta.err) return { sg, delta: 0, failed: true };
         const pick = (arr: typeof tx.meta.preTokenBalances) => (arr ?? []).filter((b) => b.owner === s.kp.publicKey.toBase58() && b.mint === COLLATERAL.toBase58());
@@ -168,7 +169,7 @@ try {
     const sigs = s.log.map((e) => e.sig).filter((x): x is string => !!x);
     fs.mkdirSync(`${process.env.E2E_OUT}/tx`, { recursive: true });
     fs.writeFileSync(`${process.env.E2E_OUT}/signatures.json`, JSON.stringify(sigs, null, 2));
-    for (const sg of sigs) { const j = await conn.getTransaction(sg, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch((e) => ({ error: String(e) })); fs.writeFileSync(`${process.env.E2E_OUT}/tx/${sg}.json`, JSON.stringify(j, null, 2)); }
+    for (const sg of sigs) { const j = await conn.getTransaction(sg, { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION }).catch((e) => ({ error: String(e) })); fs.writeFileSync(`${process.env.E2E_OUT}/tx/${sg}.json`, JSON.stringify(j, null, 2)); }
     s.note(`tx dumps: ${sigs.length} signatures -> ${process.env.E2E_OUT}/tx`);
   } catch (e) { s.note(`tx dump failed: ${String(e).slice(0, 200)}`); }
   fs.writeFileSync(`${process.env.E2E_OUT}/${flow}-results.json`, JSON.stringify(results, null, 2));

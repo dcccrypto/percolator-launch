@@ -6,6 +6,7 @@ import { useClusterSlotObservation } from "@/hooks/useClusterSlot";
 import { detectOracleMode, type OracleMode } from "@/lib/oraclePrice";
 import { oraclePushSlotV17 } from "@/lib/v17-engine-clock";
 import { deriveCloseChainFacts, type CloseChainFacts } from "@/lib/oracle-stale-gate";
+import { slotMs } from "@/lib/engine/slot-time";
 
 // GH#1338: "unavailable" = oracle has never been cranked (no valid price exists on-chain).
 // Distinct from "stale" (had a price, but it's old). Unavailable → hard block on trading.
@@ -46,7 +47,6 @@ export interface OracleFreshnessState {
  */
 const FRESH_THRESHOLD = 30;
 const AGING_THRESHOLD = 60;
-const SLOT_MS = 400;
 
 /**
  * BUG 20 fix: previously every `useOracleFreshness()` call created its OWN
@@ -247,7 +247,7 @@ export function useOracleFreshness(options?: UseOracleFreshnessOptions): OracleF
             clusterSlotObservation.slot - pushSlot;
           const derived =
             clusterSlotObservation.observedAtMs -
-            Number(slotDelta) * SLOT_MS;
+            Number(slotDelta) * slotMs();
 
           // Both slab updates and cluster-slot polling can rerun this effect.
           // Keep the timestamp stable when the newly derived value is
@@ -279,11 +279,11 @@ export function useOracleFreshness(options?: UseOracleFreshnessOptions): OracleF
         // First load — estimate actual staleness from on-chain slot data rather
         // than assuming the price is fresh. engine.currentSlot is the slot at the
         // time the slab was last written; engine.lastCrankSlot is the slot of the
-        // last oracle crank. The difference, multiplied by ~400ms/slot, gives the
+        // last oracle crank. The difference, at this network's slot time, gives the
         // elapsed time since the last real update.
         if (engine != null && engine.currentSlot > 0n && engine.lastCrankSlot > 0n) {
           const slotDelta = Number(engine.currentSlot - engine.lastCrankSlot);
-          const estimatedElapsedMs = Math.max(0, slotDelta) * 400;
+          const estimatedElapsedMs = Math.max(0, slotDelta) * slotMs();
           setLastUpdateMs(Date.now() - estimatedElapsedMs);
         } else {
           // engine data not yet loaded — optimistically treat as fresh.

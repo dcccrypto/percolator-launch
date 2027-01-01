@@ -65,3 +65,5 @@ export const LOCK_START = "The money you start with stays in until 7 days after 
 export const WHO_CLOSES = "From that date anybody may close them: there is a button for it on your market's page. The program closes a position only at a recent price, and can refuse while the market's price is far from the token's, so it can take more than one try.";
 export const LOCK_RULE = `Only you can give the notice, on your market's page, and it cannot be taken back. From the date it sets nobody can open. You can take your money out once nobody has a position, and there is no time limit on that wait. ${WHO_CLOSES} The market ending does not free it sooner.`;
 export const LOCK_REFILL = "What you add is locked too.";
+/** the lock in one sentence, for whoever reads it first: who gives the notice, where, and when the money comes */
+export const LOCK_PLAIN = "You can take your money out 7 days after you press Give notice on your market's page, once nobody holds a position.";

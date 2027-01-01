@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef, useState, type FC, type ReactNode } from "reac
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { POOL_LOOK_LINE } from "@/lib/engine/addons/views/user-price";
 import { beforeDepositLine, lockedDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
+import { LOCK_PLAIN } from "@/lib/engine/addons/views/start-money";
 import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, MIN_LAUNCH_LIQUIDITY, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
 import { launchDials, leverageFor, leverageSteps, LEVERAGE_CHOICES, openMoney, stepsUp } from "@/lib/engine/addons/token-launch/explain";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
@@ -19,14 +20,14 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { FeedOffer } from "@/lib/feeds/client";
 import { WILD_DAY_SWING, WILD_SPREAD_BPS } from "@/lib/feeds/rules";
-import { Help, Notice, labelCls } from "@/components/lean/kit";
+import { Button, Help, Notice, labelCls } from "@/components/lean/kit";
 import { Dial, nearestStop } from "./Dial";
 
 const field = "block min-h-10 w-full fig rounded-btn bg-transparent text-center text-xl font-semibold focus:outline-none focus-visible:outline-2 focus-visible:outline-act disabled:opacity-60";
 const U = 1_000_000n;
 export const dollars = (n: number) => `$${Math.floor(n).toLocaleString("en-US")}`;
 /** quote atoms with cents */
-const cents = (a: bigint) => `$${Number(formatUnits(a, 6, 6)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const cents = (a: bigint) => `$${Number(formatUnits(a, 6, 6)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 /** the example the earnings are shown for, quote atoms */
 export const EXAMPLE_OPEN = 1_000n * U;
@@ -64,6 +65,7 @@ function useSnapped(value: number, sign: string, stops: readonly number[], put: 
 export interface LaunchSettingsProps {
   terms: FeedOffer | null;
   /** dollars in the token's own pools */ depthUsd: number | null;
+  /** a larger vault that a pool sum read late allows: set only by a press on its button */ bigger?: string;
   lp: string; setLp: (v: string) => void;
   buf: string; setBuf: (v: string) => void;
   spreadBps: number; setSpread: (v: number) => void;
@@ -71,6 +73,7 @@ export interface LaunchSettingsProps {
   /** from the launcher's config on chain; null while it is not read */ split: FeeSplit | null;
   busy: boolean; /** LaunchRisk */ named?: boolean; /** LaunchRisk */ locks?: boolean; /** the insurance stake goes into the program's lock */ stakeLocked?: boolean;
   /** the press and what it costs: between the vault and "Details" */ children?: ReactNode;
+  /** the "?" beside the lock's sentence */ lockHelp?: ReactNode;
   /** more for "Details": the steps, the wallet approvals, the token's facts */ more?: ReactNode;
 }
 
@@ -93,7 +96,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
 );
 const big = "fig mt-1 text-price font-semibold text-ink";
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more, locks, stakeLocked = false }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, bigger, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more, locks, stakeLocked = false, lockHelp }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -115,6 +118,12 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       </div>
       {/* its place is kept also while there is nothing to warn of: nothing moves when it comes under a hand that turns the dial */}
       {depthUsd === null && !busy && <p data-testid="launch-depth-unread" role="note" className="mt-3 text-warn">What this token&apos;s pools hold could not be read, so {Number(MIN_LAUNCH_LIQUIDITY / U)} USDC is offered. With more than they can carry, a stranger can push the price and take from your vault.</p>}
+      {bigger && !busy && (
+        <div data-testid="launch-depth-read" role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-ink">This token&apos;s pools have now been read. For them {grouped(bigger)} USDC is offered.</p>
+          <Button onClick={() => setLp(bigger)}>Use {grouped(bigger)} USDC</Button>
+        </div>
+      )}
       {pays !== undefined && !busy && <p data-testid={thin ? "launch-thin" : undefined} role={thin ? "note" : undefined} aria-hidden={thin ? undefined : true} className={`mt-3 text-warn ${thin ? "" : "invisible"}`}>Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
     </>
   );
@@ -176,19 +185,19 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   );
   return (
     <div data-testid="launch-settings" className="flex flex-col gap-1">
-      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} named={named} locks={locks} stakeLocked={stakeLocked} more={settings}>{children}</LaunchRisk>
+      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} named={named} locks={locks} stakeLocked={stakeLocked} lockHelp={lockHelp} more={settings}>{children}</LaunchRisk>
     </div>
   );
 };
 
 /** what can be lost, in short and always on the page, with the input it belongs to (`above`); after the press (`children`), everything else behind one "Details" */
-export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; /** a new pool gets the program's lock (useProgramRules) */ locks?: boolean; stakeLocked?: boolean; /** its pools are let in by name (lib/feeds/by-name.ts): nobody looks at their owners, so nothing is said about such a look */ named?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, named = false, locks = true, stakeLocked = false, above, children, more }) => (
+export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; /** a new pool gets the program's lock (useProgramRules) */ locks?: boolean; stakeLocked?: boolean; /** its pools are let in by name (lib/feeds/by-name.ts): nobody looks at their owners, so nothing is said about such a look */ named?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode; lockHelp?: ReactNode }> = ({ wild = false, busy = false, named = false, locks = true, stakeLocked = false, above, children, more, lockHelp }) => (
   <>
     <div className={busy ? "hidden" : "rounded-panel bg-panel px-3 py-3 sm:px-5"}>
       {above}
       {!busy && (
         <Notice tone="warn" className="mt-3">
-          <p data-testid="launch-risk" className="text-warn">Traders can win all of your vault. {locks ? "You can take nothing out until 7 days after a public notice." : "One open position, however small, keeps it locked in."}</p>
+          <p className="text-warn"><span data-testid="launch-risk">Traders can win all of your vault. {locks ? LOCK_PLAIN : "One open position, however small, keeps it locked in."}</span>{locks && lockHelp ? <span className="ml-1 inline-flex align-middle">{lockHelp}</span> : null}</p>
           {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
           <p data-testid="launch-loss-tests" className="mt-1">Worst test, price not pushed: lost $276 of $1,000. If somebody pushes the price, you can lose all of it.</p>
           {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}

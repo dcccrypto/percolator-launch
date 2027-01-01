@@ -95,8 +95,8 @@ describe("8: the button does not move at the first trade", () => {
   });
   it("the SOL line says what the three accounts cost at the node's rate, and the app's own figure until the node has said it", () => {
     const line = (o: object) => { cleanup(); render(ticket(desk({ view: null, mayTrade: false, ...o }))); type("seat-money", "50"); return screen.getByTestId("seat-rent").textContent; };
-    expect(line({ rentPerByte: 2_575 })).toContain("and about 0.006 SOL"); // seat and portfolio (320 and 904 bytes, 128 for each) x 2,575 = 3,811,000, and the record the program funds with 1,447,680: 0.00526 SOL
-    expect(line({})).toContain("and about 0.009 SOL");
+    expect(line({ rentPerByte: 2_575 })).toContain("About 0.006 SOL of it is used"); // seat and portfolio (320 and 904 bytes, 128 for each) x 2,575 = 3,811,000, and the record the program funds with 1,447,680: 0.00526 SOL
+    expect(line({})).toContain("About 0.009 SOL of it is used");
   });
   it("a ticket that never had the SOL line gets none while its order is out", () => {
     const r = render(ticket(desk())); type("seat-money", "50"); expect(screen.queryByTestId("seat-rent")).toBeNull();

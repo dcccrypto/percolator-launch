@@ -2,12 +2,12 @@
  * UX WP-9 (audit §3.14, ST-1): stake cooldown as a time, never slots ("Withdraw available in
  * 2 min" / "Ready"), and the stake's own sidebar line (not Earn's "Redeem LP tokens…").
  */
-import { SLOT_MS } from "@/lib/limits/resolved-eta";
+import { slotMs } from "@/lib/engine/slot-time";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 
 /** "40 s", "2 min", "3 h", "2 days" from a slot count (devnet slot time). */
 export function cooldownDuration(slots: number): string {
-  const s = Math.max(1, Math.round((Math.max(0, slots) * SLOT_MS) / 1000));
+  const s = Math.max(1, Math.round((Math.max(0, slots) * slotMs()) / 1000));
   if (s < 60) return `${s} s`;
   const m = Math.round(s / 60);
   if (m < 90) return `${m} min`;

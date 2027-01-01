@@ -7,9 +7,10 @@
  * keeper sweep (~6 s) before the next accrual. The fixed 2-minute wait budget was shorter than any move above ~5%.
  */
 import type { Connection } from "@solana/web3.js";
+import { NOMINAL_SLOT_SECONDS } from "@/lib/engine/slot-time";
 
 /** Conservative slot time when none is measured (mainnet nominal; devnet runs ~240 ms, so this over-estimates). */
-export const SLOT_MS_DEFAULT = 400;
+export const SLOT_MS_DEFAULT = NOMINAL_SLOT_SECONDS * 1000;
 /** One keeper sweep: the lag the user's own observation crank can create clears in about this long. */
 export const KEEPER_SWEEP_MS = 6_000;
 /** A gap that clears inside about one sweep: a single silent retry is enough. */

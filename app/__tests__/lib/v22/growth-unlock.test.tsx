@@ -8,6 +8,7 @@ import { V22_COPY } from "@/lib/v22/copy";
 import { DEPTH_PREV_REAL, DEPTH_EVER, type AssetGrowthV19 } from "@/lib/v22/sdk/records/growth-v19";
 import { NO_UNLOCK, compactUsd, growthUnlockView, unlockLine, waitLabel } from "@/lib/v22/growth-unlock";
 import { ENGINE, marketRaw } from "../v21/fixtures";
+import { __slotSecondsForTest } from "@/lib/engine/slot-time";
 
 // The fixtures are v2.1-layout markets: pin the v2.1 geometry whatever the suite-wide flag is. The v2.2 fields are laid over the record.
 beforeEach(() => __setDevnetV22ForTest(false));
@@ -113,6 +114,13 @@ describe("the next-unlock line: both / depth / backing / ratchet", () => {
     expect(line({ ...earned, ceilSlot: NOW - 100n })).toBe("Next step: 4x in about an hour");
     expect(line({ ...earned, ceilSlot: NOW - 8_000n })).toBe("Next step: 4x in about 7 minutes");
     expect(line({ ...earned, ceilSlot: NOW - 9_000n })).toBe("Next step: 4x at the next update");
+  });
+  it("the ratchet wait is said at the slot time the chain tells", () => {
+    const earned = { depth: { usd: 30_000n }, backingUsd: 30_000n, ceil: 300 };
+    __slotSecondsForTest(0.22);
+    expect(line({ ...earned, ceilSlot: NOW - 8_000n })).toBe("Next step: 4x in about 4 minutes");
+    expect(line({ ...earned, ceilSlot: NOW - 100n })).toBe("Next step: 4x in about 33 minutes");
+    __slotSecondsForTest();
   });
   it("the next tier needs a reading keeper-reported depth cannot give: nothing is promised", () => {
     expect(line({ depth: { usd: 30_000n }, backingUsd: 120_000n, ceil: 500 })).toBeNull();
