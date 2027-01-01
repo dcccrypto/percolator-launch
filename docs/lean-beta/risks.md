@@ -25,7 +25,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 
 **In a fast crash, a position near the margin line can end with nothing.** While it still has 10 % at the market's price, it is not closed until the market's price is within 1 % of the token's. That protects you from a short push. But if the fall goes on, nothing may be left. In 28 of 340 test cases it ended with nothing, where an earlier close would have left 1.8 % to 5.7 % of the position.
 
-**After a creator's notice** on a market with a locked vault, anybody can close you from 7 days after it: while you are over the margin line, at up to 1 % from the market's price (up to 10 % if the vault is at its stop, as on any day). From 8 days after it that goes even while the token's price has run and the market's price has not followed yet; what you would have won by that run is lost then. The two rules above on the margin line do not hold from then on: that close too is at most 1 % from the market's price. The market's page and your portfolio show the date from the day of the notice on.
+**After a creator's notice** on a market with a locked vault, anybody can close you from 7 days after it: while you are over the margin line, at up to 1 % from the market's price (up to 10 % if the vault is at its stop, as on any day). It can happen while the market's price is still behind the token's, and what you would have won by the rest of that run is lost then. Under the margin line, count on the two rules above: a close there can leave nothing. The market's page and your portfolio show the date from the day of the notice on.
 
 ## A close can wait
 

@@ -1,9 +1,12 @@
 /** What the rows on the REAL programs share (no chain runs; needs the SDK's checkout and the program files, see way-out-walk.it.test.ts). The app's own sender is used throughout: only the network below it is replaced */
 import { Keypair, Transaction, type Connection, type PublicKey, type TransactionInstruction, type VersionedTransaction } from "@solana/web3.js";
 import { getTransactionDecoder } from "@solana/kit";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { deploymentFromManifest, companions } from "@percolator/lean";
 import { LeanAdapter } from "@/lib/engine/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { PROGRAM_LOADER, newSharesThere, programDataOf } from "@/lib/engine/addons/views/programs-now";
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world is not in its package, so it has no types here */
 type Any = any;
 export const SDK = process.env.LEAN_SDK, U = 1_000_000n;
@@ -35,6 +38,23 @@ export const deliver = (w: Any, keys: readonly Keypair[], refused?: (code: unkno
   const list = ixs as TransactionInstruction[], named = (k: Keypair) => list.some((q) => q.keys.some((m) => m.isSigner && m.pubkey.equals(k.publicKey)));
   const r = w.send(list, [...keys.filter(named), ...(signers as Keypair[])]) as { ok: boolean; code?: unknown }; if (!r.ok) refused?.(r.code); return r;
 };
+/** the market that `make` makes is under the split of four parts, as every launch on devnet is (the SDK's test world reads no setting for it) */
+export async function inFourParts<T>(make: () => Promise<T>): Promise<T> {
+  const { LaunchWorld } = (await at("launch-world")) as { LaunchWorld: { prototype: { userMarket: (...a: unknown[]) => unknown; fourParts: () => void } } };
+  const was = LaunchWorld.prototype.userMarket;
+  LaunchWorld.prototype.userMarket = function (this: typeof LaunchWorld.prototype, ...a: unknown[]) { this.fourParts(); return was.apply(this, a); };
+  try { return await make(); } finally { LaunchWorld.prototype.userMarket = was; }
+}
+/** the liquidity share of the Launcher config that `s` launches under: 4,800 in four parts, 0 in three */
+export const liquidityShare = (s: RealWorld): bigint => (s.w.data(s.w.lcfg.publicKey) as Buffer).readBigUInt64LE(440);
+/** the length of a program's data account on devnet: 45 bytes and the program file that the world runs */
+export const accountLength = (name: "launcher" | "risk_controller"): number => 45 + readFileSync(join(process.env.LEAN_ORDERS_ELF_DIR!, `${name}.so`)).length;
+/** the page tells the build of the Launcher (and of the RiskController) by that length: without it a settled stake is not shown in full. LiteSVM keeps no such account, so the node says it, as devnet's does */
+export async function sayTheBuilds(s: RealWorld): Promise<void> {
+  const of = new Map([["launcher", s.ctx.dep.launcher!.program], ["risk_controller", s.ctx.dep.risk!.program]].map(([name, at]) => [programDataOf(at as PublicKey).toBase58(), accountLength(name as "launcher")]));
+  (s.conn as unknown as Any)._rpcRequest = async (_m: string, [key]: [string]) => { const space = of.get(key); return { result: { value: space ? { owner: PROGRAM_LOADER.toBase58(), space } : null } }; };
+  if (!(await newSharesThere(s.ctx))) throw new Error("the test world does not say which Launcher is there");
+}
 /** a seat with money, and a position when `qty` is not 0 */
 export async function sitDown(s: RealWorld, money: bigint, qty: bigint, buys = true) {
   const { w, x, wallet, desk, conn } = s, po = companions.poolOrders, me = wallet.publicKey, account = Keypair.generate(), nacl = (await import("tweetnacl")).default;

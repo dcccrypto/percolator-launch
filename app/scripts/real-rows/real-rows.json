@@ -1,0 +1,20 @@
+{
+ "sdk": "5c0a34859f2932f9e60a9ed1b6e28558e86845f9",
+ "files": {
+  "__tests__/engine/addons/stake-lock.it.test.ts": 23,
+  "__tests__/engine/addons/payout-account.it.test.ts": 5,
+  "__tests__/engine/addons/settled-press.it.test.ts": 7
+ },
+ "programs": [
+  {"name": "percolator", "id": "4Az46WvF3DG3pDQjrGQtZcrxMPyrhdUd4BcJGjmwSjKa", "programData": "3kE3QU38Q4oA6LG3z9gUSvRUpcEU4HdHHYhd9SuTQoQi", "len": 244824, "sha256": "905cf26507644ffd24f839e3cec3c146711e820343cd65a7ed5d6fd9949727ea"},
+  {"name": "oracle_adapter", "id": "heyLXkJDH1eSEDGB9a1eUrZ8Ra9n4LWAjsb7qKvzGez", "programData": "5ZZxAbvinxmas6o7DP9DXyZnUUrtLWa9w18ziMre68b1", "len": 69448, "sha256": "51208560e6885952cf21046446ed3ea68bff462ad888ee1e8c9c1e94d367587e"},
+  {"name": "insurance_module", "id": "FwTt7tJtuLGCjj3wP5ZooQod6kSHsdfJzWQensPKk4Ku", "programData": "CqdPtuGNo1dZtzpTmV4G1Kd5kPbbejZjf4tZs3Ay7kgS", "len": 46864, "sha256": "16eca38d2aa3af631403843891e19db3b5f96661ac42001b67f7ced58bd59898"},
+  {"name": "propamm", "id": "6CcJ95XqoAFLVBwgeaPSSghG8BHr38i4SKMB5SJZwj97", "programData": "9X38pSCr2MPZCUW3v4rT7MsKcF2oVnUaEqLUJSUrZyQ9", "len": 13656, "sha256": "034f6545c924ad90d0b814487cdcbaf87975618d6d8ba8273e7c760cee81ca65"},
+  {"name": "feed_relay", "id": "4jFuWmjNRanhsMtB1bPUDXR6xJ51WfRpTd2EoV8su76f", "programData": "3D9K1Cy6RmPMuobPLwMxFmYUJroHoGWTr3dWiwHEpoLD", "len": 74592, "sha256": "8b6cb2c02913fd48fefdf185f7e3dc80c78809932727e9933ee385f241f48041"},
+  {"name": "launcher", "id": "AcJrdUVAEEvxg7StF7LvyWf6ALH2wY7kKf7vkxR2T5Rt", "programData": "7ZJJExEQg2VS4BTNByMGAgFc5rwqaytVUURLt6j5Qv8Y", "len": 72208, "sha256": "956022973dd228cf3abb12bb027bcf227620f69845074b46bf332d1c2b1c7730"},
+  {"name": "risk_controller", "id": "GGdBYP2u4xiA9Ukf2GyEY4x9j5uuxn47fJR6FKxhcx4z", "programData": "EerJakwBtABio6Bd31pVMQKq7YG2x6FwHkxEPjp9jxKD", "len": 193416, "sha256": "b2caba494a366e7289ee564d79badfa54f8b27e20ef02e067e0157900a4d8414"},
+  {"name": "push_feed", "id": "3GURoM8okvrmwhQA4BpK5ZzMxpqBoNiDWL59wz1bnUU7", "programData": "FPCmyH9h7B7FqGH7ppgwcNBdKjXVoiz8BLZ8wPgMCnwj", "len": 50496, "sha256": "f93d7ae600bceaf63e6f830150be1b9c944dbd6f9ef815efa7451e195eeafa2d"},
+  {"name": "opening_stake", "id": "7BMN5JTZfeCQFLbZ85tgovkzfcve2cDJYUjUL9nWJwqh", "programData": "Fu8ci82yvPGPK95mWRWV61CnrwgGmkfp4drHabWNkVf9", "len": 28672, "sha256": "e0e3b826ca7d9dfbcf8b0e8454d79362bc88192a68146cb3f0dfbf3f9c09f0b6"},
+  {"name": "noop", "id": "noopb9bkMVfRPU8AsbpTUg8AQkHtKwMYZiFUjNRtMmV", "programData": "3RHkdjCwWyK2firrwFQGvXCxbUpBky1GTmb9EDK9hUnX", "len": 39088, "sha256": "dfa9b5e1c425131cbbe77a7277cf2fecffce2ef4d1b94e9a5770dda218f54131", "standIn": "for a wallet's added instruction in one stake-lock row"}
+ ]
+}

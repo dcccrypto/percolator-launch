@@ -61,7 +61,7 @@ describe("the date", () => {
     expect(openBlockLine({ lock: { end: NOW, now: NOW }, priceCheck: "old" })).toBe(closingLine({ end: NOW, ended: true }));
   });
   it("one read without the clock goes by that of the read before; what was over stays over", () => {
-    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } }); expect(over(null)).toEqual({ end: NOW, ended: false, unread: true }); expect(over(NOW)?.ended).toBe(true); expect(over(null)).toEqual({ end: NOW, ended: true }); expect(clockKept({}, null)).toBeNull();
+    const conn = {}, over = (read: bigint | null) => closingOf({ lock: { end: NOW, now: clockKept(conn, read) } }); expect(over(null)).toEqual({ end: NOW, ended: false, unread: true }); expect(over(NOW)?.ended).toBe(true); expect(over(null)).toEqual({ end: NOW, ended: true }); expect(over(NOW - 25n), "a node that is behind").toEqual({ end: NOW, ended: true }); expect(clockKept({}, null)).toBeNull();
   });
   it("a market on no list, as one whose vault its creator has emptied, is over all the same", () => {
     const it_ = (o: object) => ({ address: MKT, status: 0, creator: k(), trading: { stage: "no-liquidity" }, lock: { end: NOW, now: NOW }, ...o }) as never, k_ = MKT.toBase58(), shown = (o: object) => visibleItems([it_(o)], me);
@@ -141,6 +141,9 @@ describe("the close that anybody may send", () => {
     for (const now of [NOW, NOW + 86_400n]) for (const mine of [0, 2]) { seat(3, [10n]); world.now = now; world.list[0]!.side = "short"; world.list[mine]!.wallet = me; s.crowd = crowdOf(world.list); const p = await plan(); expect([p.closes, seats(p)]).toEqual([3, 3]); expect(p.instructions[0]!.keys.some((x) => x.pubkey.equals(world.list[mine]!.address))).toBe(true); }
     seat(1, [0n]); world.list[0]!.wallet = me; expect((await plan()).closes).toBe(1);
   });
+  it("whoever presses is in the first group also when more hold than one press closes, be theirs the smallest; also when only the group of four goes", async () => {
+    for (const now of [NOW, NOW + 86_400n]) for (const side of ["long", "short"] as const) for (const [sims, n] of [[[10n], 7], [[100n, 10n], 4]] as const) { seat(12, [...sims]); world.now = now; world.list.forEach((x, i) => { x.side = i % 2 ? "short" : "long"; }); world.list[11]!.side = side; world.list[11]!.wallet = me; s.crowd = crowdOf(world.list); const p = await plan(); expect([p.closes, seats(p)]).toEqual([n, n]); expect(p.instructions.at(-1)!.keys.some((x) => x.pubkey.equals(world.list[11]!.address))).toBe(true); }
+  });
   it("units worth no contract are not tried, and are not said to wait for a price", async () => {
     const dust = (n: number, of: number) => { seat(of, [10n]); world.list.slice(-n).forEach((x) => { x.raw = 1n; }); s.crowd = crowdOf(world.list); vi.mocked(worth).mockImplementation((_, l) => ((l as { rawBasis: bigint }).rawBasis < 2n ? 0n : (l as { rawBasis: bigint }).rawBasis)); };
     try { dust(1, 3); expect((await plan()).closes).toBe(2); s.sims = []; dust(1, 1); await expect(plan()).rejects.toThrow(ONLY_DUST); expect(s.sims).toHaveLength(0); expect((await readHolders(ctx, CFG)).list[0]!.dust).toBe(true); } finally { vi.mocked(worth).mockImplementation((_, l) => (l as { rawBasis: bigint }).rawBasis); }
@@ -153,7 +156,7 @@ describe("the close that anybody may send", () => {
   });
   it("a refusal names what can be the reason on any day, and no sentence here promises a time or that somebody else closes", async () => {
     for (const now of [NOW, NOW + 86_400n]) { seat(1, [100n, 100n]); world.now = now; await expect(plan()).rejects.toThrow(NONE_TAKEN); } expect(NONE_TAKEN).toMatch(/can be too old or too far from the token's, or what is left can be more than the vault takes over/);
-    const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/with the button here/);
+    const held = lockLine({ locked: true, left: 0, by: "holder", status: 0, lock: { end: NOW, ended: true, now: NOW } } as never); expect(held).toMatch(/while there is one that it can close/); expect(LOCK_RULE).toMatch(/no time limit/); expect(CLOSES_YOURS).toMatch(/at the market's price.*can leave some open/); expect(ONLY_DUST).toMatch(/Anybody can clear it/);
     for (const x of [NONE_TAKEN, NOT_ALL_TRIED, ONLY_DUST, WHO_CLOSES, LOCK_RULE, held, CLOSES_YOURS, ...RISK_SECTIONS.flatMap((r) => r.items).filter((i) => /notice/.test(i))]) expect(x).not.toMatch(/keeper|minutes|day after the date|no longer matters/i);
   });
   it("nothing before the date, without a notice, or by a clock that cannot be read: not even a test run", async () => {

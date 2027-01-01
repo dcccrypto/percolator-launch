@@ -25,6 +25,9 @@ export const noticeIx = (program: PublicKey, a: { cfg: PublicKey; creator: Publi
 export const lockDate = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 /** "8 January": where the year and the hour have no room */
 export const lockDay = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long" });
+const clocks = new WeakMap<object, bigint>();
+/** the chain's clock as `conn` showed it, the latest one: a read without it, or from a node that is behind, does not turn back what was over */
+export const clockKept = (conn: object, read: bigint | null): bigint | null => { const was = clocks.get(conn) ?? null, now = read === null || (was !== null && was > read) ? was : read; if (now !== null) clocks.set(conn, now); return now; };
 /** the closing date of a market, once its creator gave notice; `ended`: by the chain's clock of that read. `unread`: that clock is not known, so nothing is said of before or after. null: no lock, or no notice yet */
 export function closingOf(it: { lock?: { end: bigint | null; now?: bigint | null } }): { end: bigint; ended: boolean; unread?: true } | null {
   const l = it.lock; return !l || l.end === null ? null : { end: l.end, ended: l.now != null && l.now >= l.end, ...(l.now == null ? { unread: true as const } : {}) };
