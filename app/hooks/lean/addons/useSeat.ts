@@ -35,6 +35,7 @@ import { OrderClock } from "@/lib/engine/addons/seat/timing";
 import { ALONE, CLOSED_STAYS, EARLIER_WAITS, earlierLost, earlierStays, STAYS_BEHIND, MONEY_BEHIND, MONEY_ASKED, MONEY_GOING, MONEY_WAITS, PART_WAITS, NO_ROOM, TOO_FAR, STAYS, TOO_MUCH_NOW, AGAIN, ASKED, askSaid, CLOSE_GONE, SENT_FILLED, PART_CLOSED, SPOILT, awayText, closeSaid, droppedText, filledText, leftText, CLOSE_UNSEEN, LESS_BEHIND, orderNot, partStays, STAYS_HERE, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { closingOf } from "@/lib/engine/addons/views/lock";
 import { END_UNREAD, POOL_CLOSED, poolEnded } from "@/lib/engine/addons/views/pool-end";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
 import { usePress } from "@/hooks/lean/usePress";
@@ -408,6 +409,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       // the list marks such a market and the box is off there: the order itself does not go out either
       const dear = w.reduceOnly ? null : costBlock(!!it?.official, it?.limitsInput); if (dear) return { tone: "bad", text: dear };
       if (!w.reduceOnly && it?.unlisted) return { tone: "bad", text: openBlockLine({ unlisted: true, dear: it.dear, unlocked: it.unlocked })! };
+      if (!w.reduceOnly && it && closingOf(it)?.ended) return { tone: "bad", text: openBlockLine({ lock: it.lock })! };
       if (!w.reduceOnly && it?.held) return { tone: "bad", text: openBlockLine({ held: true })! };
       // the money and the order have their own answers: a deposit that landed stays in when the order after it is refused
       /** money that waited here can leave while the press is out (another tab, the wallet's window): the order was made for all of it, and on less it would open at a higher leverage than the page said */

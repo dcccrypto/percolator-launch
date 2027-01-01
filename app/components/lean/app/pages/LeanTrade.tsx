@@ -11,6 +11,8 @@ import { oneOwnerLine, openBlockLine } from "@/lib/engine/addons/views/user-pric
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { flagWords } from "@/lib/feeds/client";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
+import { ClosingNotice } from "../../addons/ClosingParts";
+import { closingOf } from "@/lib/engine/addons/views/lock";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { SeatClose, SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { roomElsewhere } from "../../addons/seat-ticket/pool";
@@ -47,8 +49,9 @@ const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-au
 const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 
 /** what has to be read before money is lost, over the chart. Nothing to say: nothing stands there */
-const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean }> = ({ it, away, flags }) => (
+const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean; /** the closing date, and the close of what is left after it */ closing: ReactNode }> = ({ it, away, flags, closing }) => (
   <div className="flex max-h-[30%] shrink-0 flex-col gap-1 overflow-y-auto empty:hidden max-md:bg-panel max-md:px-2">
+    {closing}
     {isMarketStale(it)
       ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
       : <>
@@ -57,7 +60,7 @@ const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they sta
         {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
       </>}
     {/* one reason is said once: "no live price" above says what an old price means, and the ticket says it at the button */}
-    {openBlockLine(noted(it)) && !(isMarketStale(it) && noted(it).priceCheck === "old") && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
+    {!closingOf(it)?.ended && openBlockLine(noted(it)) && !(isMarketStale(it) && noted(it).priceCheck === "old") && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
     {it.oneOwner ? <p data-testid="lean-one-owner" className="px-1.5 text-label text-warn">{oneOwnerLine(it.mint)}</p> : null}
     {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-label text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
     {/* the lines above name the first reason only: a second one, "not listed", gets its short word */}
@@ -97,7 +100,7 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
   useEffect(() => { if (good) setClosing(false); }, [good]);
   // one position has one number on this page: the list, the table and the order box show the row's
   const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={!!wallet} busy={!!m.busy} onClose={m.closeLeft} />} />;
   const other = it.bySeat ? roomElsewhere(it, m.ordered, seat.lane, buys) : null;
   const ticket = wait ? <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1"><OpeningTicket it={it} buys={buys} line={wait} /></div> : (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">

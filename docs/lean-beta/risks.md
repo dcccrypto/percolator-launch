@@ -8,7 +8,7 @@ The figures on this page come from our own tests. They are measurements, not lim
 
 A market follows the price of the token's own pools. Whoever pays can move that price, and in a thin token it is cheap. The market cannot tell a push from any other move.
 
-**If the vault is yours, you can lose a part of it to a pushed price.** The app does not let you take your starting money out while the market is open. From a [locked vault](launching.md#your-vault-liquidity) you can take nothing until 7 days after a public notice. Traders can still win from it meanwhile: about half in the worst week we tested, and more is possible.
+**If the vault is yours, you can lose a part of it to a pushed price.** The app does not let you take your starting money out while the market is open. From a [locked vault](launching.md#your-vault-liquidity) you can take nothing until 7 days after a public notice. Traders can still win from it meanwhile: about half in the worst week we tested, and more is possible. **After the closing date** anybody can close positions, and it can happen while the market's price is still behind the token's. Somebody with a long and a short can use that: in our tests it took up to $1,688 of a $10,000 vault, and more is possible.
 
 - Someone who can move the price can win about a tenth of the vault, and about a tenth more each day. Here a day is 216,000 slots, about 14 hours on devnet now.
 - In a quick run they won about a sixth (up to 18.1 %). In longer runs they won up to 23.5 % in 17 hours, 28.3 % in 34 hours, 30.3 % in 31 hours while nobody looked, and 35.2 % in 51 hours. No upper limit is proved.
@@ -25,7 +25,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 
 **In a fast crash, a position near the margin line can end with nothing.** While it still has 10 % at the market's price, it is not closed until the market's price is within 1 % of the token's. That protects you from a short push. But if the fall goes on, nothing may be left. In 28 of 340 test cases it ended with nothing, where an earlier close would have left 1.8 % to 5.7 % of the position.
 
-**After a creator's notice** on a market with a locked vault, anybody can close you from 7 days after it, at up to 1 % from the market's price (up to 10 % if the vault is at its stop, as on any day). This site does not yet show traders the notice or its date.
+**After a creator's notice** on a market with a locked vault, anybody can close you from 7 days after it: while you are over the margin line, at up to 1 % from the market's price (up to 10 % if the vault is at its stop, as on any day). It can happen while the market's price is still behind the token's, and what you would have won by the rest of that run is lost then. Under the margin line, count on the two rules above: a close there can leave nothing. The market's page and your portfolio show the date from the day of the notice on.
 
 ## A close can wait
 

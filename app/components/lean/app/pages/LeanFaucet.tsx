@@ -1,6 +1,7 @@
 "use client";
 
 /** /faucet and /devnet-mint on the Lean engine: devnet test USDC plus a top-up of devnet SOL for fees. */
+import Link from "next/link";
 import { useState, type FC } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { AddressLine, Button, ButtonLink, Card, Empty, Help, Notice, Page, StatTile } from "../../kit";
@@ -30,7 +31,7 @@ export default function LeanFaucet() {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!a.wallet ? (
           <Card>
-            <Empty testid="lean-faucet-connect" mascot title="Connect a wallet to get free test USDC and SOL for fees." action={<ConnectButton />} />
+            <Empty testid="lean-faucet-connect" mascot title="Connect a wallet to get free test USDC and SOL for fees." action={<div className="grid justify-items-center gap-1"><ConnectButton /><Link href="/try" className="inline-block py-2 text-act hover:underline">How to try it</Link></div>} />
           </Card>
         ) : (
           <Card testid="lean-faucet-info" pad>

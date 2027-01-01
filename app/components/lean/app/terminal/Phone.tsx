@@ -2,7 +2,7 @@
 
 /** The trade page on a phone: the market, the chart in all the room there is, your position, and the two buttons under the thumb. The order box is a sheet from below; it stays in the page while shut, with what was typed in it. */
 import { stillClosing } from "@/lib/engine/addons/seat/way-out";
-import { NoLiqHelp } from "../PositionCells";
+import { NoLiqHelp, cents } from "../PositionCells";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { takeEarlyOpen } from "@/lib/engine/early-paint";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -16,11 +16,13 @@ import { EntryNow, HealthWord, Positions, Profit, liqOf, openProfit, type OpenPo
 import { Liquidations, MINE, Trades } from "./Trades";
 
 export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled yet */ asked: boolean; onClose: () => void }> = ({ r, asked, onClose }) => {
-  const c = liqOf(r);
+  const c = liqOf(r), p = r.parts, cost = p && p.entryCost !== null ? p.entryCost + p.fee : null, made = r.since?.pnl;
   return (
     <section data-toast-above data-testid="lean-position-strip" data-side={r.side} aria-label="Your position here" className="grid shrink-0 gap-[3px] bg-panel px-3.5 py-2">
       <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-2"><span className="font-semibold">Your position</span><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} /></span><Profit r={r} under={false} /></div>
-      <div className="flex items-center justify-between gap-3 text-soft"><span className="truncate"><span className="fig text-cell">{moneyText(r.notional)}</span> · <EntryNow r={r} /></span><HealthWord h={r.health} /></div>
+      {/* red the second after buying: said in sight why, not only behind the "?" */}
+      {cost !== null && cents(cost) > 0n && made !== undefined ? <div data-testid="phone-cost" className="text-right text-label text-soft">{cents(made) < 0n && cents(cost) <= -cents(made) ? `${moneyText(cost)} of it is the cost to open` : `includes ${moneyText(cost)} cost to open`}</div> : null}
+      <div className="flex items-center justify-between gap-3 text-soft"><span className="min-w-0"><span className="fig text-cell">{moneyText(r.notional)}</span> · <EntryNow r={r} words /></span><HealthWord h={r.health} /></div>
       <div className="flex items-center justify-between gap-3 text-soft"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate">Liquidation <span className="fig text-cell">{c ? c.main : "–"}</span></span>{c?.none && c.sub ? <NoLiqHelp why={c.sub} testid="lean-phone-liq-why" /> : null}</span><Button size="s" data-testid="lean-phone-close" onClick={onClose}>{asked ? "Closing…" : "Close"}</Button></div>
     </section>
   );
@@ -61,7 +63,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       ) : <div data-toast-above data-testid="lean-order-bar" className="relative grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">
         {/* over the foot of the chart: nothing moves when it goes */}
         {opening ? <div className="absolute inset-x-0 bottom-full z-10 border-t border-line bg-panel px-3.5 py-2">{opening}</div> : null}
-        <Button kind="long" size="l" full disabled={!!opening} data-testid="phone-long" onClick={() => go(true)}>Long</Button><Button kind="short" size="l" full disabled={!!opening} data-testid="phone-short" onClick={() => go(false)}>Short</Button>
+        <Button kind="long" size="l" full disabled={!!opening} data-testid="phone-long" onClick={() => go(true)}>Long · up</Button><Button kind="short" size="l" full disabled={!!opening} data-testid="phone-short" onClick={() => go(false)}>Short · down</Button>
       </div>}
       <Sheet open={open} onClose={() => setOpen(false)} title={closed(it) ? bar.nameOf(it) : `${buys ? "Long" : "Short"} ${bar.nameOf(it)}`} keep testid="ticket-sheet"><div ref={box} className="-mx-4">{ticket}</div></Sheet>
     </>

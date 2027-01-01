@@ -37,6 +37,20 @@ it("the link is there (the provider added it) but is not offered: the ways into 
   expect(screen.queryByText(LINK)).toBeNull(); expect(screen.getByTestId("wallet-open-in-phantom")).toBeTruthy(); expect(screen.getByTestId("wallet-open-in-solflare")).toBeTruthy();
   vi.unstubAllGlobals();
 });
+it("a phone with no wallet is told which to install, where the how-to is, and gets no bare Solflare row; a desktop keeps it", async () => {
+  render(<Site />); await waitFor(() => expect(w.wallets.map((x) => x.adapter.name)).toContain("Solflare"));
+  fireEvent.click(screen.getByTestId("wallet-connect"));
+  expect(screen.queryByTestId("wallet-none")).toBeNull(); expect(screen.getByRole("button", { name: "Solflare" })).toBeTruthy();
+  fireEvent.click(screen.getByTestId("wallet-connect"));
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  fireEvent.click(screen.getByTestId("wallet-connect"));
+  const head = screen.getByTestId("wallet-none");
+  expect(head.textContent).toContain("No wallet yet? Install Phantom, then come back and press Open in Phantom");
+  expect(head.querySelector("a")!.getAttribute("href")).toBe("/try"); expect(head.querySelector("a")!.textContent).toBe("How to try it");
+  expect(screen.queryByRole("button", { name: "Solflare" })).toBeNull();
+  expect(screen.getByTestId("wallet-open-in-solflare")).toBeTruthy(); expect(screen.getByText("Install Phantom")).toBeTruthy();
+  vi.unstubAllGlobals();
+});
 it("whoever used it on an earlier visit is not connected through it again", async () => {
   localStorage.setItem("walletName", JSON.stringify(LINK));
   render(<Site />); await waitFor(() => expect(w.wallet?.adapter.name).toBe(LINK)); await act(async () => { await new Promise((r) => setTimeout(r, 100)); });

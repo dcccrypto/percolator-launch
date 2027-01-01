@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   away: false,
   closeCalls: 0,
   askCloseCalls: 0,
+  left: [] as unknown[],
 }));
 
 const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n } as unknown as RelayCfg;
@@ -133,7 +134,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async () => {
   const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: {} }, accountHint: () => null, findAccount: async () => null, isTransientError: () => false, explainError: () => "x" } } as never;
   return {
     useLeanApp: () => ({ adapter: { seatsOnly: true }, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx, error: null } }),
-    useLeanMarkets: () => ({ items: [item], isEarly: false, error: null, addonsError: null, refresh: async () => {}, busy: null, status: null, actionError: null }),
+    useLeanMarkets: () => ({ items: [item], closeLeft: async (c: unknown) => { h.left.push(c); }, isEarly: false, error: null, addonsError: null, refresh: async () => {}, busy: null, status: null, actionError: null }),
     useLeanAccount: () => ({ actions: { busy: null, status: null, error: null, deposit: async () => {}, withdraw: async () => {} }, wallet: me, quoteDecimals: 6, tokenBalance: 500n * U, refresh: async () => {}, account: null }),
     useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
   };
@@ -186,4 +187,14 @@ describe("the quick close in the positions table", () => {
     expect(screen.getByTestId("seat-ask-close").textContent).toContain("Close with your wallet");
     tableOffersNoQuickClose();
   });
+});
+
+describe("a market with a closing date", () => {
+  const show = async (now: bigint) => {
+    const was = item as { limitsInput: unknown; lock?: unknown }; was.lock = { end: 1_800_000_000n, now }; was.limitsInput = { ...fixtureLimits, cfg: { ...fixtureLimits.cfg, rcLong: 1n } };
+    render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanTrade market={addr.toBase58()} /></SWRConfig>); await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+  };
+  afterEach(() => { const was = item as { limitsInput: unknown; lock?: unknown }; delete was.lock; was.limitsInput = fixtureLimits; h.left = []; });
+  it("the trade page says it before it comes, with nothing to press", async () => { await show(1_799_000_000n); expect(screen.getByTestId("lean-closing").textContent).toMatch(/^This market closes on /); expect(screen.queryByTestId("lean-close-left")).toBeNull(); });
+  it("and after it offers the close of what is left there", async () => { await show(1_800_000_000n); expect(screen.getByTestId("lean-closing").textContent).toMatch(/^This market closed on /); fireEvent.click(screen.getByTestId("lean-close-left")); expect(h.left).toEqual([rcfg]); });
 });

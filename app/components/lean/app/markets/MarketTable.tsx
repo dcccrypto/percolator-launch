@@ -61,11 +61,13 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
           {it.official ? <Chip soft testid="market-official" title="Run by Percolator. Every other market was launched by a user">Official</Chip> : null}
           {it.position ? <span data-testid="lean-row-you" className={`text-label font-semibold ${it.position.side === "long" ? "text-long" : "text-short"}`}>You {it.position.side}</span> : null}
         </span>
-        <span data-testid="lean-row-facts" className="truncate text-label text-soft">
+        <span data-testid="lean-row-facts" className="text-label text-soft md:truncate">
           {s.word !== "Trading" ? <span className={`md:hidden ${s.tone === "warn" ? "text-warn" : ""}`}>{s.word} · </span> : null}
-          {brief || v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol{facts ? " · " : ""}</span>}
+          {brief || v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol{facts ? <span className="max-md:hidden"> · </span> : ""}</span>}
           {/* a phone has no room for it: cut in the middle of a word it says nothing */}
-          {!brief && it.mint ? <span className="max-md:hidden">mint {shortMint(it.mint)}{facts ? " · " : ""}</span> : null}{facts}
+          {!brief && it.mint ? <span className="max-md:hidden">mint {shortMint(it.mint)}{facts ? " · " : ""}</span> : null}
+          {/* the warnings: on a phone a line of their own, never cut */}
+          {facts ? <span data-testid="lean-row-warns" className="max-md:block">{facts}</span> : null}
         </span>
         <span className="sr-only"><MarketWarnings it={it} /></span>
       </span>

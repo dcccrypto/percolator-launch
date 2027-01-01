@@ -65,6 +65,7 @@ describe("/trade layout order", () => {
     const bar = screen.getByTestId("lean-order-bar"), sheet = screen.getByTestId("ticket-sheet"), side = screen.getByTestId("lean-trade-side");
     expect(before(screen.getByTestId("stub-chart"), bar)).toBe(true);
     expect(bar.contains(screen.getByTestId("phone-long")) && bar.contains(screen.getByTestId("phone-short"))).toBe(true);
+    expect([screen.getByTestId("phone-long").textContent, screen.getByTestId("phone-short").textContent]).toEqual(["Long · up", "Short · down"]);
     expect(sheet.contains(side)).toBe(true);
     expect(side.querySelector('[data-testid="seat-ticket"]')).not.toBeNull();
     expect(sheet.hidden).toBe(true);

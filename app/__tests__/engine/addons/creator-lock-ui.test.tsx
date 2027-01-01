@@ -6,7 +6,8 @@ import { SWRConfig } from "swr";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
 const me = Keypair.generate().publicKey, CFG = Keypair.generate().publicKey;
-const s = vi.hoisted(() => ({ liq: null as unknown, live: false, run: vi.fn() }));
+const s = vi.hoisted(() => ({ liq: null as unknown, live: false, run: vi.fn(), plan: vi.fn(async () => ({})), holders: { list: [] as unknown[], whole: true } }));
+vi.mock("@/lib/engine/addons/views/closing", async (o) => ({ ...(await o<object>()), planCloseHolders: (...a: unknown[]) => (s.plan as (...x: unknown[]) => unknown)(...a), readHolders: async () => s.holders }));
 vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: s.live, newShares: s.live, again: () => {} }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), readLiquidity: async () => s.liq }));
 vi.mock("@/lib/engine/addons/views/start-money", async (o) => ({ ...(await o<object>()), readStart: async () => 100_000_000n }));
@@ -28,7 +29,7 @@ const id = CFG.toBase58().slice(0, 6), q = (t: string) => screen.queryByTestId(`
 const notice = vi.fn(async () => {}), withdraw = vi.fn(async () => {});
 const open = async (lock?: Parameters<typeof state>[0]) => {
   s.liq = state(lock);
-  render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={withdraw} onEnd={undefined} onSettle={undefined} onNotice={notice} /></SWRConfig>);
+  render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={withdraw} onEnd={undefined} onSettle={undefined} onNotice={notice} onCloseLeft={undefined} /></SWRConfig>);
   await screen.findByTestId(`lpw-row-${id}`);
 };
 afterEach(() => { cleanup(); notice.mockClear(); s.live = false; });
@@ -42,7 +43,7 @@ describe("the panel", () => {
     await open({ end: null, ended: false, now: NOW });
     expect(q("lpw-submit")).toBeNull(); expect(q("lpw-amount")).toBeNull(); expect(q("lpw-start")).toBeNull();
     fireEvent.click(q("lpw-give-notice")!); expect(notice).not.toHaveBeenCalled();
-    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends\. You can withdraw once nobody has a position: from that date the program lets anybody close them, but this site has no button for that yet, so it can take longer\./);
+    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends\. You can withdraw once nobody has a position, which can take longer\. From that date anybody may close them: there is a button for it on your market's page\. .* can refuse while the market's price is far from the token's/);
     fireEvent.click(q("lpw-notice-no")!); expect(q("lpw-notice-ask")).toBeNull(); expect(notice).not.toHaveBeenCalled();
     fireEvent.click(q("lpw-give-notice")!); fireEvent.click(q("lpw-notice-yes")!); expect(notice).toHaveBeenCalledWith(CFG);
   });
@@ -53,6 +54,24 @@ describe("the panel", () => {
   it("ended: the box of today, all of it free, and the start is not asked for", async () => {
     await open({ end: NOW, ended: true, now: NOW });
     expect(q("lpw-notice")).toBeNull(); expect(q("lpw-submit")).toBeTruthy(); expect(q("lpw-full")).toBeTruthy(); expect(q("lpw-start")).toBeNull(); expect(q("lpw-unpriced")).toBeNull();
+  });
+});
+
+describe("who still holds, and the close that anybody may send", () => {
+  const close = vi.fn(async () => {}), end = vi.fn(async () => {}), hold = { list: [{ wallet: me, seat: me, portfolio: CFG, side: "long", notional: 5_000_000n }], whole: true };
+  const panel = async (o: object) => { s.liq = { ...state(), ...o }; s.holders = hold; render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={withdraw} onEnd={end} onSettle={undefined} onNotice={notice} onCloseLeft={close} /></SWRConfig>); await screen.findByTestId(`lpw-row-${id}`); };
+  it("from the notice on the creator sees them, and no button yet", async () => {
+    await panel({ lock: { end: NOW + 90_000n, ended: false, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toMatch(/^1 open position:/); expect(q("lpw-close-left")).toBeNull(); expect(q("lpw-end")).toBeNull();
+  });
+  it("without a notice they are not asked for", async () => { await panel({ lock: { end: null, ended: false, now: NOW } }); expect(q("lpw-holders")).toBeNull(); expect(q("lpw-holders-wait")).toBeNull(); });
+  it("after the date the button closes them, on this market", async () => {
+    await panel({ locked: true, lock: { end: NOW, ended: true, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toContain("yours with them if you have one here"); fireEvent.click(await screen.findByTestId(`lpw-close-left-${id}`)); expect(close).toHaveBeenCalledWith(CFG);
+  });
+  it("a day without a price before the date: the market can be ended here", async () => { await panel({ end: 0n, lock: { end: NOW + 90_000n, ended: false, now: NOW } }); fireEvent.click(q("lpw-end")!); expect(end).toHaveBeenCalledWith(CFG); });
+  it("the press plans the close of this market for this wallet", async () => {
+    s.run.mockReset(); s.run.mockResolvedValueOnce({ signature: "sig" }); const { result } = renderHook(() => useMarketLimits({} as never, me));
+    await act(async () => { await result.current.closeLeft!(CFG); }); await (s.run.mock.calls[0]![2] as () => Promise<unknown>)();
+    expect(s.plan).toHaveBeenCalledWith(expect.anything(), { cfgAddress: CFG, wallet: me }); expect(result.current).toMatchObject({ statusOf: CFG.toBase58(), statusTx: "sig", pressCount: 1 });
   });
 });
 

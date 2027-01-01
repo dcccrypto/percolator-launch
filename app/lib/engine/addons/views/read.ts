@@ -1,5 +1,5 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
 import { bySeat, closeLine, readSeats, type SeatView } from "../seat/read";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
@@ -21,7 +21,8 @@ import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CF
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
 import type { RelayCfg } from "./types";
-import { lockOf } from "./lock";
+import { clockKept, clockSecs, lockOf } from "./lock";
+import { isOver } from "./market-order";
 
 export interface MarketItem {
   address: PublicKey;
@@ -37,8 +38,8 @@ export interface MarketItem {
   riskCfg: PublicKey | null;
   /** who can withdraw from that cfg's accounts (its liquidity authority), whatever the launcher's verified flag says: that flag only decides what is offered to others for trading */
   lpAuth?: PublicKey | null;
-  /** the program's lock on that pool (lock.ts); absent = none. Whether its end has come needs the chain's clock: views/lp-withdraw.ts */
-  lock?: { end: bigint | null };
+  /** the program's lock on that pool (lock.ts); absent = none. `now`: the chain's clock of this read, where a notice was given; null = not read (lock.ts closingOf) */
+  lock?: { end: bigint | null; now?: bigint | null };
   /** the wallet's position on this market: the one of its seat in the market's pool */
   position: { side: "long" | "short"; notional: bigint } | null;
   /** the wallet's seats could not be read: its position is unknown, so nothing may guess whether an order reduces or opens */
@@ -225,7 +226,10 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     if (owner) { try { seats = await readSeats(ctx0, seated, owner); } catch { seatsUnknown = true; } }
     for (const [cfg, v] of seats) want.push(v.seat.portfolio, RC.deriveTakerRec(ctx.dep.risk!.program, new PublicKey(cfg), v.seat.portfolio)[0]);
   }
+  const noticed = [...rcParsed.values()].some((x) => x.lock && x.lock.end !== null); if (noticed) want.push(SYSVAR_CLOCK_PUBKEY); // only where a closing date asks for it
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
+  const chainNow = noticed ? clockKept(ctx0.conn, clockSecs((await ctx.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed").catch(() => null))?.data)) : null;
+  const lockNow = (l: { end: bigint | null }) => (l.end === null ? l : { ...l, now: chainNow });
   const out: MarketItem[] = [];
   const closed: ClosedMarket[] = [];
   for (const k of keys) {
@@ -274,7 +278,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     out.push({
       address, label: (sym ? asset : name) ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, markPrice: f.market.markPrice,
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
-      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null, ...(rcParsed.get(k)?.lock ? { lock: rcParsed.get(k)!.lock! } : {}),
+      limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null, ...(rcParsed.get(k)?.lock ? { lock: lockNow(rcParsed.get(k)!.lock!) } : {}),
       position: pos, walletUnknown: seat !== undefined && seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, launchSlot: records.get(k)?.rec.launchSlot ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, ...(dear ? { dear } : {}), ...(unlocked ? { unlocked } : {}) } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
@@ -322,6 +326,8 @@ export function visibleItems(items: MarketItem[], owner: PublicKey | null): Mark
 /** the markets that were read and are on no list: only for whoever comes with the address of one, which must open and say that it only closes */
 const asideBy = new WeakMap<MarketItem[], MarketItem[]>();
 export const asideOf = (items: readonly MarketItem[] | undefined, market: string | null | undefined): MarketItem | undefined => (items && market ? asideBy.get(items as MarketItem[])?.find((x) => x.address.toBase58() === market) : undefined);
+/** nobody opens in this market again (market-order.ts isOver); also one that is on no list, as one whose vault its creator has emptied */
+export const isOverAt = (items: readonly MarketItem[] | undefined, market: string): boolean => { const it = items?.find((x) => x.address.toBase58() === market) ?? asideOf(items, market); return !!it && isOver(it); };
 /** the same markets, each as `f` makes it */
 export const mapAside = (to: MarketItem[], f: (it: MarketItem) => MarketItem): MarketItem[] => { const a = asideBy.get(to); if (a) asideBy.set(to, a.map(f)); return to; };
 /** as one string, for SWR: a read that differs only in the markets off the list */

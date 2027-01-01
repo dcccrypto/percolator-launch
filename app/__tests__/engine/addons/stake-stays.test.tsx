@@ -9,7 +9,7 @@ import { SWRConfig } from "swr";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { tradingStateOf } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { visibleItems, type MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { fixtureLimits } from "./limits-fixture";
 import { companions } from "@percolator/lean";
@@ -192,6 +192,10 @@ describe("a list that left something out frees nothing", () => {
   });
   it("the settings were left out of the list: the record names the creator and the app shows the market as not open", async () => {
     h.stakes = [stake(200n)]; h.events = started; h.items = [running({ creator: null, unlisted: true, riskCfg: null, trading: noRisk })]; page(<LeanStake />); await staysSays("$199.99 stays in"); await noAsk();
+  });
+  it("a market past its closing date whose vault is empty: on no list, no more can be staked there, and the stake comes out", async () => {
+    const at = async (now: bigint) => { h.stakes = [stake(200n)]; h.events = started; h.items = visibleItems([running({ creator: key(), trading: tradingStateOf({ cfg: { lpAuth: key() }, lpEquity: 0n }), lock: { end: 1_000n, now } } as Partial<MarketItem>)], me); expect(h.items).toEqual([]); page(<LeanStake />); await screen.findByTestId("buffer-row"); await new Promise((r) => setTimeout(r, 30)); };
+    await at(999n); expect(screen.getByTestId("buffer-deposit")).toBeTruthy(); cleanup(); await at(1_000n); expect(screen.queryByTestId("buffer-deposit")).toBeNull();
   });
   it("the market is on no list at all", async () => {
     h.stakes = [stake(200n)]; h.events = started; h.items = []; page(<LeanStake />); await staysSays("$199.99 stays in"); await noAsk();

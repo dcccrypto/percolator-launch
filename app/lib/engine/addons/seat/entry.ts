@@ -91,7 +91,7 @@ export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "cor
 }
 
 /** a close that this seat's owner did not send */
-export interface Closed { sig: string; broke: boolean; /** against a seat of the other side */ two?: boolean; /** by the pool, which had lost too much (op 21, filled by op 16) */ forced?: boolean; px: bigint; qty: bigint }
+export interface Closed { /** when, in chain seconds; absent = the node did not say */ time?: bigint; sig: string; broke: boolean; /** against a seat of the other side */ two?: boolean; /** by the pool, which had lost too much (op 21, filled by op 16) */ forced?: boolean; px: bigint; qty: bigint }
 
 /** transactions looked through for a position that this browser did not open */
 export const LOOK_BACK = 40;
@@ -177,7 +177,7 @@ async function closedHere(conn: Pick<Connection, "getTransaction" | "getSignatur
         continue;
       }
       const lines = linesOf(program, t?.meta?.logMessages ?? []), x = lines.map((l) => closedBy(l, me)).find((c) => c !== null);
-      if (x) return { sig: list[i + j].signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty };
+      if (x) return { sig: list[i + j].signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty, ...(typeof t?.blockTime === "number" ? { time: BigInt(t.blockTime) } : {}) };
       const s = settledIn(t, program, v.address); if (s) { settled = { sig: list[i + j].signature, broke: false, forced: true, px: s.px, qty: s.qty }; continue; }
       // anybody can name the seat in a transaction of their own, and that is no news of it: only what the owner signed, or a fill, came after the close
       if (!t || fillEvent(lines) || signedBy(t, v.seat.wallet)) return null;
