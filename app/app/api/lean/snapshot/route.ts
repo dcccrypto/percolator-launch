@@ -91,7 +91,7 @@ async function barsAnswer(req: NextRequest, want: string): Promise<NextResponse>
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
   const has = () => { const age = keptHist ? Date.now() - keptHist.at : Infinity; return want ? age < HIST_MS && !!keptHist!.hist?.[want] : age < MAX_TOTAL_AGE_MS; };
   if (!has()) await handleGet(req); // fills keptHist (reply)
-  const k = want || keptHist?.first, at = k && Object.hasOwn(keptHist?.hist ?? {}, k) ? keptHist!.hist![k] : undefined;
+  const asked = want || keptHist?.first, at = asked && Object.hasOwn(keptHist?.hist ?? {}, asked) ? keptHist!.hist![asked] : undefined, k = at ? asked : undefined; // never a word back that is no market
   const urlOf = (path: string) => { const s = manifestSource(req.nextUrl.origin, { url: path, ...hosts() }); return s && "url" in s ? s.url : null; };
   const bars = at ? await barsOf(k!, at, Date.now() - keptHist!.at < MAX_TOTAL_AGE_MS, urlOf) : null;
   return NextResponse.json({ v: 1, at: Date.now(), ...(k ? { k } : {}), ...bars } satisfies BarsFile, { headers: { "Cache-Control": bars ? "public, s-maxage=20, stale-while-revalidate=40" : "public, s-maxage=10" } });

@@ -53,7 +53,9 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   tell("markets");
   if (add && a.page) await PAGE_READS[a.page](add.ctx);
   let heads: Pick<Snapshot, "heads" | "first" | "more" | "rows" | "home" | "hist"> = {};
-  try { if (items && add) heads = { ...marketHeads(items, !!add.caps?.tokenMarkets), hist: histories(items) }; } catch { /* a page without them shows its frame empty for a moment longer */ }
+  try { if (items && add) heads = marketHeads(items, !!add.caps?.tokenMarkets); } catch { /* a page without them shows its frame empty for a moment longer */ }
+  // apart from names and prices: what goes wrong here takes the bars of the first picture away and nothing else
+  try { if (items) heads = { ...heads, hist: histories(items) }; } catch (e) { console.warn("[snapshot] no histories:", e instanceof Error ? e.message : e); }
   const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}), ...(feeds ? { feeds } : {}), ...heads };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");
   return snap;
