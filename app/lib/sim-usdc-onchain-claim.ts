@@ -17,6 +17,7 @@
  */
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { SIM_USDC_CLAIM_WINDOW_MS } from "@/lib/sim-usdc-claim";
+import { MAX_TX_VERSION } from "@/lib/tx-version";
 
 /** What both faucet routes mint per claim: 10,000 Sim-USDC at 6 decimals, as the parsed (string) raw amount. */
 export const FAUCET_MINT_RAW = "10000000000";
@@ -90,7 +91,7 @@ export async function findRecentOnchainClaim(
     if (recent.length > 0) {
       const txs = await connection.getParsedTransactions(
         recent.map((s) => s.signature),
-        { commitment: "confirmed", maxSupportedTransactionVersion: 0 },
+        { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION },
       );
       let newestMs: number | null = null;
       for (let i = 0; i < recent.length; i++) {

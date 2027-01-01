@@ -6,6 +6,7 @@ import { useSlabState } from "@/components/providers/SlabProvider";
 import { useEngineFreshness } from "@/hooks/useEngineFreshness";
 import { InfoIcon } from "@/components/ui/Tooltip";
 import { readV17AssetSlotLast, readV17MaxAccrualDtSlots } from "@/lib/v17-engine-clock";
+import { slotMs } from "@/lib/engine/slot-time";
 
 // A1: v17 markets carry no legacy engine block, so this card always fell
 // through to "Not available on v17 markets yet" — and even the v12 code path
@@ -78,7 +79,7 @@ export const CrankHealthCard: FC = () => {
   // lag is unknown — not 0, which read as a green FRESH "0.0s ago" even with updates stopped.
   // Clamped: an update can land after the last 10s cluster-slot read (slot_last ahead of it).
   const slotsBehind = currentSlot !== null ? Math.max(0, currentSlot - lastCrank) : null;
-  const secondsBehind = slotsBehind !== null ? (slotsBehind * 0.4).toFixed(1) : null;
+  const secondsBehind = slotsBehind !== null ? ((slotsBehind * slotMs()) / 1000).toFixed(1) : null;
   const stalenessRatio = slotsBehind !== null && maxStaleness > 0 ? slotsBehind / maxStaleness : 0;
   const progressPercent = Math.min(stalenessRatio * 100, 100);
 
@@ -127,7 +128,7 @@ export const CrankHealthCard: FC = () => {
       <div className="mb-1.5">
         <div className="mb-1 flex items-center justify-between text-[9px] text-[var(--text-secondary)]">
           <span>Last update: {secondsBehind !== null ? `${secondsBehind}s ago` : "—"}</span>
-          <span>Max: about {Math.max(1, Math.round((maxStaleness * 0.4) / 60))} min</span>
+          <span>Max: about {Math.max(1, Math.round((maxStaleness * slotMs()) / 60_000))} min</span>
         </div>
         <div className="h-1 w-full rounded-none bg-[var(--border)]">
           <div

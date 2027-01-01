@@ -1,4 +1,5 @@
 import { MAX_PRICE_E6 } from "@/lib/oraclePrice";
+import { slotMs } from "./engine/slot-time";
 
 /**
  * Normalize token decimals received across typed and untyped data boundaries.
@@ -329,15 +330,15 @@ export function formatStatValue(
  * @returns Human-readable duration (e.g. "30s", "5.2m", "2.1h") or "—" if inputs invalid
  *
  * @example
- * formatSlotAge(1000n, 990n) // → "4s" (10 slots / 2.5 slots-per-sec)
- * formatSlotAge(1000n, 750n) // → "1.7m" (250 slots / 2.5 slots-per-sec)
+ * formatSlotAge(1000n, 990n) // → "4s" (10 slots at 0.4 s, until the chain has told its own)
+ * formatSlotAge(1000n, 750n) // → "1.7m" (250 slots at 0.4 s)
  * formatSlotAge(null, 500n) // → "—"
  */
 export function formatSlotAge(currentSlot: bigint | null | undefined, targetSlot: bigint | null | undefined): string {
   if (currentSlot == null || targetSlot == null) return "—";
   const diff = currentSlot - targetSlot;
   if (diff <= 0n) return "0s";
-  const seconds = Number(diff) / 2.5;
+  const seconds = (Number(diff) * slotMs()) / 1000;
   if (seconds < 60) return `${seconds.toFixed(0)}s`;
   if (seconds < 3600) return `${(seconds / 60).toFixed(1)}m`;
   return `${(seconds / 3600).toFixed(1)}h`;

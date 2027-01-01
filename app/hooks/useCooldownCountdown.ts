@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { SLOT_MS } from "@/lib/limits/earn-withdraw";
+import { slotMs } from "@/lib/engine/slot-time";
 
 /** A re-read that moves the deadline LATER by less than this is slot-read lag, not a new ticket. */
 export const LATER_RESET_TOLERANCE_MS = 15_000;
@@ -40,7 +40,7 @@ export function useCooldownCountdown(p: {
     deadline.current = null;
     lastRem.current = null;
   } else if (deadline.current === null || key.current !== p.resetKey || lastRem.current !== rem) {
-    const candidate = Date.now() + rem * SLOT_MS;
+    const candidate = Date.now() + rem * slotMs();
     if (
       deadline.current === null ||
       key.current !== p.resetKey ||

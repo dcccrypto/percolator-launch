@@ -8,6 +8,8 @@ export const NOMINAL_SLOT_SECONDS = 0.4;
 let seconds = NOMINAL_SLOT_SECONDS, asked: { conn: Connection; at: number; refused: Promise<boolean> } | null = null;
 const listeners = new Set<() => void>(), AGAIN_MS = 30 * 60_000;
 export const slotSeconds = (): number => seconds;
+/** the same in whole milliseconds, for sums that must come out exact */
+export const slotMs = (): number => Math.round(seconds * 1000);
 export const onSlotSeconds = (f: () => void): (() => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 /** seconds per slot over the samples; null when they make no sense. A local chain answers with one slot in one second, whatever its speed: a sample that short measures nothing. */
 export function secondsOf(samples: readonly { numSlots: number; samplePeriodSecs: number }[]): number | null {
