@@ -173,7 +173,9 @@ describe("the page is loaded again between the deposit and its order", () => {
     expect(mockState.from).toBe(100); // the slot of the seat that was read: no node behind it answers
   });
   for (const [what, first] of [["cannot be asked", () => Promise.reject(new Error("429"))], ["does not list the deposit yet", () => Promise.resolve([])]] as const) it(`a node whose history ${what}: the note stays and is told once it answers`, async () => {
-    let n = 0; expect(await again({ capital: 600n, history: () => (n++ < 1 ? first() : Promise.resolve([DEPOSIT])) })).toBe("read"); expect(sessionStorage.length).toBe(1);
+    let answers = false; // not "the first call fails": the page reads this history for other things too
+    expect(await again({ capital: 600n, history: () => (answers ? Promise.resolve([DEPOSIT]) : first()) })).toBe("read"); expect(sessionStorage.length).toBe(1);
+    answers = true;
     await waitFor(() => expect(document.body.textContent).toContain(SAID), { timeout: 8_000 });
   }, 15_000);
   it("a node that takes 3 s is waited for, and the deposit is told", async () => {
