@@ -47,7 +47,7 @@ export function listedSince(d: Pick<AddonFlowDeps, "onStatus" | "sleep" | "stopp
   const conn = d.ctx.conn; let over = false;
   const node = conn as unknown as { getProgramAccounts: (program: PublicKey, o?: object) => Promise<unknown> };
   const floored = Object.create(conn, { getProgramAccounts: { value: (program: PublicKey, o?: object) => (over ? Promise.reject(new Error("This look is over.")) : node.getProgramAccounts(program, o)) } }) as typeof conn;
-  noOlderThan(floored, BigInt(slot) - 1n);
+  noOlderThan(floored, BigInt(slot));
   const asks = { sleep: d.sleep, stopped: () => over || !!d.stopped?.(), onStatus: (s: string) => { if (!over) d.onStatus?.(s); } };
   const list = (program: PublicKey, o?: { filters?: Parameters<typeof listAccounts>[2] }) => within(readAgain(asks, () => listAccounts(floored, program, o?.filters ?? [])), LIST_MS).catch((e: unknown) => { over = true; throw e; });
   return { ...d.ctx, conn: Object.create(conn, { getProgramAccounts: { value: list } }) as typeof conn };
