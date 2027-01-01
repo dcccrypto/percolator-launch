@@ -22,9 +22,11 @@ import { StatusBadge, useOrderedMarkets } from "../shared";
 import { isOver } from "@/lib/engine/addons/views/market-order";
 import { isOverAt } from "@/lib/engine/addons/views/read";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
-import { DeploymentGate } from "../ui";
+import { DeploymentGate, LoadingBox, LookNote } from "../ui";
 import { useNamed } from "./portfolio/names";
 
+/** the rows of the funds table while they are on their way: more than a screen holds, so nothing below them is in sight and moves when they come */
+const LOADING_ROWS = 20;
 type Week = ReturnType<typeof feesOfWeek>;
 /** what the history says of every fund: when its market was made, and what was paid in the last week. null = no history here */
 function useFundHistory(funds: readonly Fund[] | undefined) {
@@ -57,6 +59,8 @@ const ask = (undef: unknown) => (undef === undefined ? "…" : "–");
 export default function LeanStake() {
   const app = useLeanApp(), w = useWalletCompat(), m = useOrderedMarkets(), account = useLeanAccount();
   const ctx = app.addons.ctx, wallet = w.publicKey ?? null, items = m.items;
+  // the vaults are only to look at: they are drawn from the last known list until the live one is in. The funds and every amount a box asks about stay on the live reads
+  const seen = useOrderedMarkets(true);
   const ids = useMemo(() => items?.map((it) => it.address.toBase58()) ?? [], [items]);
   const read = useSWR(ctx && items ? ["insurance-funds", ids.join()] : null, () => readFunds(ctx!, items!.map((i) => i.address)), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false, keepPreviousData: true });
   const stakes = useBuffers(ctx, wallet), history = useFundHistory(read.data?.funds), staked = stakes.data?.rows;
@@ -89,11 +93,11 @@ export default function LeanStake() {
   const [small, setSmall] = useState(false), full = rows?.filter((r) => r.v.money >= CENT || (r.mine ?? 0n) > 0n), away = rows && full!.length ? rows.length - full!.length : 0;
 
   // the vaults of the same list: what each holds and whose it is. Largest first, an ended market's last
-  const vaults: VaultRow[] | undefined = items?.flatMap((it): VaultRow[] => {
+  const vaults: VaultRow[] | undefined = seen.items?.flatMap((it): VaultRow[] => {
     const id = it.address.toBase58(), owner = it.lpAuth ?? it.trading?.lpAuth ?? null, size = it.trading?.lpEquity ?? it.limitsInput?.lpEquity ?? null;
     if (!owner) return [];
     const n = named(id);
-    return [{ id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, size, ended: (it.status !== undefined && it.status !== STATUS.ACTIVE) || isOver(it), who: wallet && owner.equals(wallet) ? "you" : it.creator?.equals(owner) ? "creator" : "other", owner: owner.toBase58(), item: it }];
+    return [{ id, name: seen.isEarly ? seen.nameOf(it) : n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, size, ended: (it.status !== undefined && it.status !== STATUS.ACTIVE) || isOver(it), who: wallet && owner.equals(wallet) ? "you" : it.creator?.equals(owner) ? "creator" : "other", owner: owner.toBase58(), item: it }];
   }).sort((a, b) => Number(a.ended) - Number(b.ended) || ((b.size ?? -1n) > (a.size ?? -1n) ? 1 : (b.size ?? -1n) < (a.size ?? -1n) ? -1 : 0));
   const vaultCols: Column<VaultRow>[] = [
     { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "vault-market") },
@@ -104,13 +108,13 @@ export default function LeanStake() {
 
   return (
     <Page testid="stake-page" title="Stake" sub={<span data-testid="stake-says">{STAKE_SAYS}</span>} width="page">
-      <DeploymentGate error={app.error} ready={!!app.adapter}>
+      <DeploymentGate error={app.error} ready={!!app.adapter} loading={<div className="min-h-dvh"><LoadingBox /></div>}>
         {!wallet ? <Notice testid="stake-connect" action={<ConnectButton />}>Connect a wallet to see your stakes.</Notice>
           : !stakes.data && !stakes.error ? <Card title="Your stakes" testid="stake-mine-loading"><Rows n={1} /></Card>
           : <BufferStakes ctx={ctx} wallet={wallet} balance={account.tokenBalance} named={named} over={(k) => isOverAt(items, k)} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
         <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
           {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
-            : <DataTable label="Insurance funds" rows={away && !small ? full : rows} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={3}
+            : <DataTable label="Insurance funds" rows={away && !small ? full : rows} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={LOADING_ROWS}
                 foot={away ? <Button size="s" kind="quiet" className="-ml-2.5" data-testid="fund-small" aria-expanded={small} onClick={() => setSmall((v) => !v)}>{small ? "Hide" : "Show"} {away} {away === 1 ? "fund" : "funds"} with less than $0.01</Button> : undefined}
                 empty={<Empty testid="stake-none" title="No market has an insurance fund yet." action={<ButtonLink href="/create" size="s">Launch a market</ButtonLink>} />} />}
           {read.data?.unread ? <p data-testid="stake-unread" className="px-3 pb-3 text-label text-warn">Some insurance funds could not be read. Trying again.</p> : null}
@@ -118,6 +122,7 @@ export default function LeanStake() {
         </Card>
         <Card title={<>Vaults <Help label="what a vault is">{TWO_POTS}</Help></>} testid="stake-vaults">
           <p data-testid="vaults-says" className="px-3 pb-2 text-label text-soft">{VAULTS_SAYS}</p>
+          <LookNote m={seen} />
           <DataTable label="Vaults" rows={vaults} columns={vaultCols} rowKey={(r) => r.id} rowTestid="vault-row" rowProps={(r) => ({ "data-market": r.id })} loading={3} empty={<p className="px-3 pb-3 text-soft">No market has a vault yet.</p>} />
         </Card>
         <Dialog open={!!chosen} onClose={() => setOpen(null)} title={chosen ? `${chosen.name} insurance fund` : "Insurance fund"} testid="fund-box" width={440}>

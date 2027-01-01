@@ -31,6 +31,7 @@ const json = (x: object, status = 200) => new Response(JSON.stringify(x), { stat
 const api = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/lean/tokens")) { if (searches.length) return searches.shift()!(); const q = decodeURIComponent(url.split("q=")[1] ?? ""), all = [token(good, "BONK", "ok"), token(other, "BONK2", "ok"), token(bad, "RUG", "refused", [NO, "second"])]; return json({ results: all.filter((t) => q.length < 32 || t.mint === q) }); }
   if (init?.method === "POST") { if (offers.length) return offers.shift()!(); return json({ status: funded ? "exists" : "unfunded", ...(funded ? {} : { lamports: 4_899_840 }), feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5_000, spreadBps: 200, priceUsd: 0.000023 }); }
+  if (url === "/api/lean/qualifying") return json({ results: [] });
   return json({ program: "p", set: "s", feeds: [] });
 });
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -237,7 +238,7 @@ describe("the press", () => {
     } finally { api.mockImplementation(usual); window.history.replaceState(null, "", "/"); }
   });
   // F34 (David, 26 Dec: "maybe we have trending tokens section here")
-  it("trending tokens without a market: logo, price, 24 h change and money in pools; what is not known is not shown, and with nothing to show there is no block", async () => {
+  it("trending tokens without a market: logo, price, 24 h change and money in pools; what is not known is not shown, and with nothing to show the block stays and says so", async () => {
     const usual = api.getMockImplementation()!, moved = { ...token(other, "BONK2", "ok"), change24h: -4.2 }, quiet = { ...token(good, "BONK", "ok"), priceUsd: null, liquidityUsd: null };
     let results: object[] = [moved, quiet];
     api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/qualifying" ? json({ results }) : usual(url, init)));
@@ -246,7 +247,7 @@ describe("the press", () => {
       expect(text("start-qualifying")).toContain("Trending");
       expect(text(`trending-${other}`)).toContain("$0.0₄2300"); expect(text(`trending-${other}`)).toContain("-4.20%"); expect(text(`trending-${other}`)).toContain("$80K");
       expect(text(`trending-${good}`)).not.toMatch(/[$%–]|pool/); cleanup();
-      results = []; await open(); await tick(50); expect(screen.queryByTestId("start-qualifying")).toBeNull();
+      results = []; await open(); await tick(50); expect(text("trending-empty")).toContain("No trending token is open for a new market right now.");
     } finally { api.mockImplementation(usual); }
   });
   it("every wallet prompt is named with its reason before the press, and a running launch shows its clock", async () => {
