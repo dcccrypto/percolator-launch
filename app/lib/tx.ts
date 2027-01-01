@@ -16,6 +16,7 @@ import { isRateLimitText } from "@/lib/rate-limit-text";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { ANSWER_MS, within } from "@/lib/engine/within";
 import type { SelfHealResult } from "@/lib/self-heal";
 import { readU64LE } from "@/lib/u64le";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-errors";
@@ -172,6 +173,8 @@ export interface GateSimulation {
   logs: string[];
   /** The simulation RPC itself failed: no verdict (never a refusal). */
   rpcFailed: boolean;
+  /** The slot the node ran it at, when it says one. */
+  slot?: number;
   /** The exact list simulated (compute-budget prefix included), for refusal attribution. */
   simulated: TransactionInstruction[];
 }
@@ -206,6 +209,7 @@ export async function simulateForGate(
       err: sim.value.err ?? null,
       logs: sim.value.logs ?? [],
       rpcFailed: false,
+      slot: sim.context?.slot,
       simulated,
     };
   } catch {
@@ -655,8 +659,33 @@ export function estimateFees(
   };
 }
 
-/** the payer's SOL as the node states it, asked in this one place: only a warning before sending rests on it */
-const askPayerBalance = async (connection: Connection, payer: PublicKey): Promise<number> => connection.getBalance(payer);
+/**
+ * The payer's SOL as the node states it, asked in this one place: only a warning before sending rests on it, so it is waited for ANSWER_MS and no longer.
+ * `since`: from a state that is no older than this slot. It is also another question than the one without it: the app's RPC proxy repeats the answer to the same question for a second.
+ */
+const askPayerBalance = async (connection: Connection, payer: PublicKey, since?: number): Promise<number> =>
+  within(connection.getBalance(payer, since === undefined ? undefined : { commitment: "confirmed", minContextSlot: since }), ANSWER_MS);
+
+/** how long a node that has not reached the slot yet is given before it is asked the second and last time */
+const NEXT_SLOT_MS = 400;
+const askPayerBalanceSince = (connection: Connection, payer: PublicKey, since: number): Promise<number> =>
+  askPayerBalance(connection, payer, since).catch(async (e: unknown) => {
+    if (!/minimum context slot/i.test(String(e))) throw e;
+    await new Promise((r) => setTimeout(r, NEXT_SLOT_MS));
+    return askPayerBalance(connection, payer, since);
+  });
+
+/** what a test run says when the payer is short of SOL: for the fee, for a transfer or for the rent of a new account */
+const SHORT_OF_SOL = /insufficient lamports|AccountNotFound|InsufficientFundsFor(?:Fee|Rent)/;
+
+/** a balance that was asked for beside the test run, and what holds for asking once more */
+type EarlyBalance = {
+  asked: Promise<number>;
+  /** the slot of the test run: a second answer is no older than that (0 where the node named none) */
+  since: number;
+  /** ask once more also when the first question got no answer */
+  retryUnread?: boolean;
+};
 
 /**
  * Check that the user has enough SOL to cover transaction fees — and, for
@@ -669,11 +698,10 @@ async function checkSufficientBalance(
   payer: PublicKey,
   feeEstimate: FeeEstimate,
   accountCreationLamports: number = 0,
-  /** the payer's balance where it was asked for already */
-  asked?: Promise<number>,
-): Promise<void> {
+  /** the payer's balance where it was asked for already. SOL can arrive while the test run is out: before it is called too little, it is asked once more */
+  early?: EarlyBalance,
+): Promise<number | undefined> {
   try {
-    const balance = await (asked ?? askPayerBalance(connection, payer));
     // Add 10% buffer for potential fee fluctuations, plus the exact rent this
     // tx will pay to create an account (0 for a plain trade — never over-charge
     // it), plus MIN_SOL_BALANCE_LAMPORTS as extra headroom on ONLY the
@@ -683,6 +711,15 @@ async function checkSufficientBalance(
       Math.ceil(feeEstimate.total * 1.1) +
       accountCreationLamports +
       (accountCreationLamports > 0 ? MIN_SOL_BALANCE_LAMPORTS : 0);
+
+    let balance: number;
+    if (!early) balance = await askPayerBalance(connection, payer);
+    else {
+      const first = await early.asked.catch((e: unknown) => { if (!early.retryUnread) throw e; return undefined; });
+      balance = first !== undefined && !(first < requiredWithBuffer)
+        ? first
+        : await askPayerBalanceSince(connection, payer, early.since).catch((e: unknown) => { if (first === undefined) throw e; return first; });
+    }
 
     if (balance < requiredWithBuffer) {
       const balanceSol = (balance / 1e9).toFixed(6);
@@ -698,6 +735,7 @@ async function checkSufficientBalance(
         `Please add at least ${((requiredWithBuffer - balance) / 1e9).toFixed(6)} SOL to your wallet.`
       );
     }
+    return balance;
   } catch (e) {
     // Rethrow our own insufficient balance error
     if (e instanceof Error && e.message.includes("Insufficient SOL")) throw e;
@@ -1046,6 +1084,7 @@ async function sendTxRun({
       // a prewarmTxLanding call; retries force a fresh blockhash since a
       // stale one is a plausible cause of the failure being retried).
       const blockhashPromise = getFreshBlockhash(connection, attempt > 0, `sendTx attempt ${attempt + 1}${signers.length ? ` (+${signers.length} keypair signer)` : ""}`);
+      blockhashPromise.catch(() => {}); // awaited below; where the press ends before that, its failure is nobody's
       if (selfHealOn) {
         if (attempt > 0) selfHealPromise = planHeal();
         const heal = await selfHealPromise;
@@ -1115,11 +1154,12 @@ async function sendTxRun({
       // The fee is asked for beside the simulation, not after it: neither needs the other, and the wallet opens a read earlier. It never rejects (getPriorityFee falls back)
       const feeAhead = attempt === 0 && computeUnitsFromSim ? getPriorityFee(connection) : null;
       // The balance likewise: what it is compared with needs the simulation's units, reading it does not. Its failure is looked at where it is used
-      const balanceAhead = attempt === 0 && computeUnitsFromSim ? askPayerBalance(connection, feePayer) : undefined;
+      let balanceAhead = attempt === 0 && computeUnitsFromSim ? askPayerBalance(connection, feePayer) : undefined;
       balanceAhead?.catch(() => {});
+      let testedAt = 0;
       let gateGreen = false;
       if (computeUnitsFromSim) {
-        const g = await simulateForGate(connection, feePayer, healedInstructions);
+        let g = await simulateForGate(connection, feePayer, healedInstructions);
         if (g.err && !skipPreflight) {
           // A wallet short of the rent for an account this tx creates (a first trade's portfolio)
           // fails here, before the balance check below runs. Name the shortfall ("add at least X
@@ -1127,10 +1167,19 @@ async function sendTxRun({
           const rentLamports = getAccountCreationLamports(instructions);
           if (rentLamports > 0) {
             const fees = estimateFees(signedComputeUnitLimit(g.consumed, computeUnitsFromSim), PRIORITY_FEE_FALLBACK, 1 + signers.length);
-            await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports, balanceAhead);
+            const seen = await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports, balanceAhead && { asked: balanceAhead, since: g.slot ?? 0, retryUnread: true });
+            if (seen !== undefined) {
+              balanceAhead = Promise.resolve(seen);
+              // Enough SOL, and the test run was refused for the lack of it: it arrived while that run was out. One more run; where the node gives that one no answer, the first stands
+              if (SHORT_OF_SOL.test(`${safeStringify(g.err)} ${g.logs.join(" ")}`)) {
+                const again = await simulateForGate(connection, feePayer, healedInstructions);
+                if (!again.rpcFailed) g = again;
+              }
+            }
           }
-          throw new SimulationRefusal(g.err, g.logs, g.simulated);
+          if (g.err) throw new SimulationRefusal(g.err, g.logs, g.simulated);
         }
+        testedAt = g.slot ?? 0;
         gateGreen = !g.err && !g.rpcFailed;
         healedComputeUnits = signedComputeUnitLimit(g.consumed, computeUnitsFromSim);
         onComputeUnits?.({ limit: healedComputeUnits, consumed: g.consumed });
@@ -1151,7 +1200,8 @@ async function sendTxRun({
         // init/first-deposit's InitPortfolio) — a plain trade's instructions
         // contain no CreateAccount ix, so this is 0 and behavior is unchanged.
         const accountCreationLamports = getAccountCreationLamports(instructions);
-        balanceCheckPromise = checkSufficientBalance(connection, wallet.publicKey, fees, accountCreationLamports, balanceAhead);
+        balanceCheckPromise = checkSufficientBalance(connection, wallet.publicKey, fees, accountCreationLamports, balanceAhead && { asked: balanceAhead, since: testedAt }).then(() => {});
+        balanceCheckPromise.catch(() => {}); // its "add X SOL" is thrown where it is awaited, before the wallet opens
       }
 
       // PERC-8388: Strip any Lighthouse assertion instructions that may have been
