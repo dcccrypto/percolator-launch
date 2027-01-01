@@ -153,20 +153,24 @@ export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey
   });
 }
 
-/** `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's) */
-export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null }
+/**
+ * `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
+ * For what a leaver may lose, neither of which a second read can lower: `settled`, the market's own status; `atMost`, what of the fees its record gives the loss buffer; null: no record was read
+ */
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null }
 /** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
   const m = parseMarket(Buffer.from(a.data));
   if (m.marketId !== marketId) return null;
   // the request's limit is lifted by the InsuranceModule of the same update as the launcher
-  const resolved = m.status === STATUS.RESOLVED && (await newSharesThere(ctx)), fees = m.rewardAccrued;
-  if (fees === 0n || !part) return { resolved, fees, toBuffer: fees === 0n ? 0n : null };
+  const settled = m.status === STATUS.RESOLVED, resolved = settled && (await newSharesThere(ctx)), fees = m.rewardAccrued, none = fees === 0n ? 0n : null;
+  if (fees === 0n || !part) return { resolved, settled, fees, toBuffer: none, atMost: none };
   const row = await recordAt(ctx, market, marketId);
-  if (!row) return { resolved, fees, toBuffer: null };
+  if (!row) return { resolved, settled, fees, toBuffer: null, atMost: null };
   const [pool, newShares] = await Promise.all([m.bufferAuth ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, newSharesThere(ctx)]);
-  return { resolved, fees, toBuffer: feeParts(row.rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer };
+  const buffer = (there: boolean) => feeParts(row.rec, fees, { buffer: there, pool: false }).buffer;
+  return { resolved, settled, fees, toBuffer: buffer(takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares))), atMost: buffer(true) };
 }
 
 /** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */

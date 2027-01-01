@@ -38,7 +38,7 @@ const stake = (w: Way, money: bigint, o: { most?: bigint; total?: bigint } = {})
   const shares = 100n * U, total = o.total ?? shares;
   return { address, receipt: { shares }, ...(w.locked ? { lock: { at: "free", end: null, amount: 100n * U } } : {}), pool: { address: poolAt, market, marketId: 1n, withdrawDelaySlots: 150n, cooldownSlots: 0n, slot: 1_000n, cash: money, money, pool: { totalShares: total, dex }, closed: null }, worth: (shares * money) / total, cooldownUntil: 0n, request: w.take ? { shares, most: o.most ?? 100_000n * U, unlockSlot: 900n } : null } as never;
 };
-const waits = (fees: bigint, toBuffer: bigint | null = fees, resolved = false) => { h.waiting = { resolved, fees, toBuffer }; };
+const waits = (fees: bigint, toBuffer: bigint | null = fees, resolved = false) => { h.waiting = { resolved, settled: resolved, fees, toBuffer, atMost: toBuffer }; };
 const show = (w: Way) => render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={w.locked ? locking : ctx} wallet={wallet} market={market} /></SWRConfig>);
 beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = new Error(FEE_ACCOUNT_SILENT); h.reads = 0; h.partAfter = 0; h.payoutRefused = false; h.walletClosed = 0; h.steps = []; });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -214,4 +214,9 @@ it("a silent node, asked again for a larger sum: still no second 12 s wait", asy
 it.each([429n, 503n, 1_429n, 32_429n])("a question that names $%s is shown as it is written", (n) => {
   const e = new (FeesStayFirst as unknown as new (a: bigint, b: bigint) => Error)(n * U, n * U);
   expect(friendlyRpcError(e)).toBe(e.message);
+});
+it("a slow read of the fund's part is not the payout running out of time: the next press waits for the payout in full", async () => {
+  const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(5n * U); h.payout = new Error("429 Too Many Requests"); h.partAfter = 9_000; show(w);
+  expect(await waited(w)).toBe(8_000); h.partAfter = 0; h.payout = "silent";
+  expect(await waited(w)).toBe(12_000);
 });

@@ -14,7 +14,7 @@ import { knowsAsked } from "../stopped";
 import { invalidateReads } from "../poll";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { within } from "../within";
-import { planPayoutFirst, waitingIn } from "./launcher/earnings";
+import { planPayoutFirst, waitingIn, type Waiting } from "./launcher/earnings";
 import { FEE_ACCOUNT_SILENT } from "./launcher/fee-account";
 import { askLocked, lockerOf, takeLocked } from "./launcher/lock";
 import type { HeldStake } from "./my-money";
@@ -115,12 +115,12 @@ export const mostLeft = (own: bigint): bigint => { const tenth = (own / 10n / CE
 export interface Yes { at: number; upTo: bigint; silent?: boolean }
 export class FeesStayFirst extends Error { readonly upTo: bigint; readonly silent: boolean; constructor(waiting: bigint, own: bigint, silent = false) { super(feesStayFirst(waiting, own)); this.upTo = mostLeft(own); this.silent = silent; } }
 /**
- * The most that is lost to the leaver by fees that stay: the part of them that the payout would have put behind the shares that go (`shares`). Where that part was not read, all that waits counts.
+ * The most that is lost to the leaver by fees that stay: the part of them that the market's record gives the buffer, for the shares that go (`shares`). Where no record was read, all that waits counts.
  * A take in a running market pays no more than its request fixed, so no more than the room under that is lost. In whole cents, upwards
  */
-function ownPart(s: StakeView, w: { fees: bigint; toBuffer: bigint | null; resolved: boolean }, shares: bigint): bigint {
-  const total = s.pool.pool?.totalShares || 1n, part = (shares * (w.toBuffer ?? w.fees)) / total, r = s.request;
-  const room = r && !w.resolved ? (shares * r.most) / r.shares - (shares * s.pool.cash) / total : part, lost = room < part ? room : part;
+function ownPart(s: StakeView, w: Pick<Waiting, "fees" | "atMost" | "settled">, shares: bigint): bigint {
+  const total = s.pool.pool?.totalShares || 1n, part = (shares * (w.atMost ?? w.fees)) / total, r = s.request;
+  const room = r && !w.settled ? (shares * r.most) / r.shares - (shares * s.pool.cash) / total : part, lost = room < part ? room : part;
   return lost <= 0n ? 0n : ((lost + CENT - 1n) / CENT) * CENT;
 }
 /** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
@@ -153,12 +153,13 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   // the market as it was read together with the stake: one state of the chain
   const waits = (part: boolean) => waitingIn(ctx, s.pool.market, s.pool.marketId, read?.account(s.pool.market), part);
   let silent = false;
+  /** the payout in front: whether the node ran out of time on it, which the next press after a yes does not wait out again */
   const waited = <T,>(p: Promise<T>, ms: number): Promise<T> => {
     let answered = false;
     return within(p.finally(() => { answered = true; }), ms).catch((e: unknown) => { if (!answered || (e instanceof Error && e.message === FEE_ACCOUNT_SILENT)) silent = true; throw e; });
   };
   const brief = alone === "brief";
-  const w = await waited(waits(true), PART_MS).catch(() => waits(false));
+  const w = await within(waits(true), PART_MS).catch(() => waits(false));
   let left = alone === "refused";
   const pay = alone === true || alone === "refused" || !w?.fees ? null : await waited(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), brief ? BRIEF_MS : PAYOUT_MS).catch(() => { left = true; return null; });
   const stays = !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
