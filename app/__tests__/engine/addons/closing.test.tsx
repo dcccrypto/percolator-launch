@@ -275,6 +275,7 @@ describe("the payout of the waiting fees in front", () => {
     market(8, { owe: [0] }); const b = await press(["ok", new Error("User rejected the request.")], true); expect(b.r).toMatchObject({ signature: "sig1", plan: { closes: 7 } }); expect(b.said).toContain(THE_REST); expect(b.sent[0]!.who).toEqual(first);
     market(8, { owe: [0] }); expect((await press(["ok", code(909)])).sent).toEqual([{ paying: false, who: first }, { paying: true, who: [0] }, { paying: false, who: [0] }]);
     market(8, { owe: [0] }); expect((await press([...Array(5).fill(code(106)), "ok", ...Array(20).fill(code(106))], true, [106])).sent).toHaveLength(8); // five more approvals than there are transactions, and one for each thing still to do
+    market(60, { owe: [0] }); const late = await press([...Array(7).fill("ok"), code(106)], true, [106]); expect([late.sent.length, late.sent.at(-1)!.paying]).toEqual([11, true]); // one that passes, after seven that went through, is tried again
     market(16, { owe: [0] }); expect((await press(["ok", "ok", new Error("User rejected the request.")], true)).r).toMatchObject({ signature: "sig2" }); // declined at the third: two stand
     market(12); expect((await press([])).sent).toEqual([{ paying: false, who: ALL }]); // no second question where nobody owes
   });
