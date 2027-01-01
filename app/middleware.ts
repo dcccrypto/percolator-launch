@@ -37,6 +37,7 @@ import { parseBlocklist, isIpBlocked } from "@/lib/ip-blocklist";
 import { gateDecision, LOCKED_PATH, SESSION_COOKIE } from "@/lib/playground-gate";
 import { gateEnabled } from "@/lib/playground-access";
 import { isLeanEngine } from "@/lib/engine/config";
+import { notServed } from "@/lib/served-routes";
 import { normalizeAddress } from "@/lib/chart/ws-guards";
 import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 import { resolveClientIp } from "@/lib/middleware-client-ip";
@@ -489,6 +490,13 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
         headers: { "Content-Type": "application/json" },
       });
     }
+  }
+
+  // ── The one app answers only the /api addresses it calls (lib/served-routes.ts); before the lock and the limiter, which have nothing to guard there ──
+  if (isLeanEngine() && notServed(request.nextUrl.pathname, request.method)) {
+    const res = new NextResponse(JSON.stringify({ error: "not a route of this app" }), { status: 410, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    addSecurityHeaders(res);
+    return res;
   }
 
   // ── Open devnet: the pages of the waitlist lead to the home page (with the lock on, they stay) ──
