@@ -342,6 +342,18 @@ describe("openTradingFlow is chain-driven", () => {
       expect(h.sent).toHaveLength(1);
     } finally { vi.useRealTimers(); }
   });
+  it("the page is left while it looks: what was signed is not sent, with a press of the page and without one", async () => {
+    for (const how of ["press", "stopped"] as const) {
+      const h = harness([{ stage: "no-risk" }, { stage: "no-risk" }, { stage: "ready" }]); let left = false, n = 0; const inner = h.read;
+      const look = async () => { if (n++ === 1) left = true; return inner(); };
+      if (how === "stopped") h.d.stopped = () => left; else h.d.press = { check: () => { if (left) throw new Error("You left the page."); }, changed: () => left } as never;
+      await expect(h.run({}, look as never)).rejects.toThrow(how === "press" ? /left the page/ : /Nothing more was sent/); expect(h.sent).toEqual([]);
+    }
+  });
+  it("a wallet whose key is a getter reaches the sender with it", async () => {
+    const h = harness([{ stage: "no-risk" }, { stage: "no-risk" }, { stage: "ready" }]); class W { get publicKey() { return creator; } async signTransaction(t: unknown) { return t; } }
+    h.d.wallet = new W() as never; await h.run(); expect((h.sender.mock.calls[0]![0] as unknown as { wallet: { publicKey: PublicKey } }).wallet.publicKey.equals(creator)).toBe(true);
+  });
 });
 
 describe("endedNow: whether the market has ended while the wallet asked (#4255)", () => {

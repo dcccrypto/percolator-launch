@@ -22,7 +22,7 @@ import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
 import { rentFor, balanceAt } from "../../rent";
 import { slotsToText } from "../../slot-time";
-import { ENDED_FILLED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
+import { ENDED_FILLED, MARKET_CLOSED, MARKET_ENDED_SIGNED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planLockAgain, planMarket, planPrice, planRehearsal, planStake, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import type { Transaction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
@@ -503,6 +503,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     }));
     // it went in with the price, without the lock, unless one that was on its way was faster (planPrice)
     if (!buffered && saidLocked && !(await readTokenLaunch(ctx, creator, record!, launchKeys(relay!).receipt.publicKey).catch(() => null))?.locked) plainStake = true;
+    st = { ...st, buffered: true }; // before the price or with it, the stake is in now
     if (batch) {
       // the market may have ended since the price step: the opening that was signed with it is not sent then (#4255)
       if (await endedNow(d, market)) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED)); }
@@ -520,6 +521,8 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   }
   on("open");
   const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, saidUnlocked: a.saidUnlocked, ...chosen }, { before: [priceNow(env, st.relay!, market, feedAt!)] }).catch(async (e) => {
+    // it ended before the money went in: the stake is in its insurance fund since an earlier step, so "nothing was sent" is not the whole truth here (#4255)
+    if (e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED)) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED), { cause: e }); }
     // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here
     const now = await readEnableChain(ctx, market, creator).catch(() => null);
     if (now?.stage === "ready") return { signatures: [], state: now };

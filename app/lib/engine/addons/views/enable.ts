@@ -230,7 +230,7 @@ export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read =
 }
 
 /** the market ended while the wallet asked: nothing was sent (#4255) */
-export const MARKET_ENDED_SIGNED = "This market ended while your wallet asked. Nothing was sent: your USDC is still in your wallet.";
+export const MARKET_ENDED_SIGNED = "This market ended while your wallet asked, so nothing was sent.";
 /** the market ended after the money went in: it is in the vault, and the portfolio is where it comes out (#4255) */
 export const ENDED_FILLED = "This market ended while you were opening it. Your USDC is in its vault: take it out in your portfolio.";
 /** whether the market has ended by now (closed: resolved, wound down, or its pool's date came). A read that fails or is late, 2 seconds at the most, says false: a slow node never stops an opening */
@@ -338,8 +338,8 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record, before, saidUnlocked: a.saidUnlocked }));
   if (!st.cfg) {
     // a wallet that signs before it sends is asked once more between its signature and the sending: a market that ended meanwhile gets nothing sent (#4255)
-    const w = d.wallet, signsFirst = w.signTransaction ? { signTransaction: async (tx: Transaction) => { const signed = await w.signTransaction!.call(w, tx); if (await endedNow(d, a.market, read)) throw markNotBroadcast(new Error(MARKET_ENDED_SIGNED)); return signed; } } : {};
-    const { signature } = await runPlan({ ...d, wallet: { ...w, ...signsFirst } as typeof w }, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
+    const w = d.wallet, signsFirst = w.signTransaction ? { signTransaction: async (tx: Transaction) => { const signed = await w.signTransaction!.call(w, tx); if (await endedNow(d, a.market, read)) throw markNotBroadcast(new Error(MARKET_ENDED_SIGNED)); d.press?.check(); /* the look took time: the page may have been left in it */ return signed; } } : {};
+    const { signature } = await runPlan({ ...d, wallet: { ...w, publicKey: w.publicKey, ...signsFirst } as typeof w }, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
     const state = await waitOpen(d, a.market, read);
     if (state.closed) throw new Error(ENDED_FILLED);
     return { signatures: [signature], state };
