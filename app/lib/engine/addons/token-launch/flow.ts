@@ -23,7 +23,7 @@ import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
 import { rentFor, balanceAt } from "../../rent";
 import { slotsToText } from "../../slot-time";
-import { endedFilled, MARKET_CLOSED, MARKET_ENDED_SIGNED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type EnableChain, type TradingState } from "../views/enable";
+import { endedFilled, MARKET_CLOSED, MARKET_CLOSED_FILLED, MARKET_ENDED_SIGNED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type EnableChain, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planLockAgain, planMarket, planPrice, planRehearsal, planStake, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import type { Transaction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
@@ -539,11 +539,11 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, saidUnlocked: a.saidUnlocked, ...chosen }, { before: [priceNow(env, st.relay!, market, feedAt!)] }).catch(async (e) => {
     // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here. Also where it is over by now: what that tab put in is in its vault.
     // Where this press knows already that it ended, the look has 2 seconds: a node that does not answer does not hold that back
-    const ended = e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED), look = readEnableChain(ctx, market, creator).catch(() => null);
+    const held = e instanceof Error && e.message === MARKET_CLOSED_FILLED, ended = held || (e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED)), look = readEnableChain(ctx, market, creator).catch(() => null);
     const now = await (ended ? orUndefined(look, 2_000) : look);
     if (now?.stage === "ready") return { signatures: [], state: now };
     // it ended before the money went in: the stake is in its insurance fund since an earlier step, so "nothing was sent" is not the whole truth here (#4255)
-    if (ended) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED), { cause: e }); }
+    if (ended) { forget(); throw new Error(held ? filled("found") : stakeIn(st, ENDED_BUFFERED), { cause: e }); }
     // the price that goes in with the money stopped in the last moment
     return noPrice(e) ? whyNoPrice(d, feedAt!, env.pushFeed, e, true) : Promise.reject(e);
   });

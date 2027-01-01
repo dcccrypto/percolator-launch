@@ -175,12 +175,12 @@ describe("the plans (SDK builders) fit one transaction each", () => {
 // ---------------------------------------------------------------- the flow resumes from chain state
 describe("openTradingFlow is chain-driven", () => {
   type Send = { plan: { label: string; instructions: TransactionInstruction[] }; wallet: { signTransaction: (t: unknown) => Promise<unknown> } };
-  type Read = { stage: string; lpAuth?: PublicKey; market?: typeof M; walletBalance?: bigint; closed?: boolean; notice?: { end: bigint; ran: boolean } };
+  type Read = { stage: string; lpAuth?: PublicKey; market?: typeof M; walletBalance?: bigint; closed?: boolean; notice?: { end: bigint; ran: boolean }; lpEquity?: bigint };
   /** `reads` is what each chain read returns, in order (the last one repeats); `sent` records each send's plan */
   const harness = (reads: Read[]) => {
     const lpPortfolio = k();
     let n = 0;
-    const read = vi.fn(async () => { const r = reads[Math.min(n++, reads.length - 1)]; return { stage: r.stage, cfg: r.stage === "no-risk" ? null : { lpAuth: r.lpAuth ?? creator, lpPortfolio }, cfgAddress: null, market: r.market ?? M, lpEquity: 0n, lpAuth: null, walletBalance: r.walletBalance ?? 5000n * U, closed: r.closed, notice: r.notice }; });
+    const read = vi.fn(async () => { const r = reads[Math.min(n++, reads.length - 1)]; return { stage: r.stage, cfg: r.stage === "no-risk" ? null : { lpAuth: r.lpAuth ?? creator, lpPortfolio }, cfgAddress: null, market: r.market ?? M, lpEquity: r.lpEquity ?? 0n, lpAuth: null, walletBalance: r.walletBalance ?? 5000n * U, closed: r.closed, notice: r.notice }; });
     const sent: { label: string; instructions: TransactionInstruction[] }[] = [];
     const sender = vi.fn(async ({ plan, wallet }: Send) => { await wallet.signTransaction({}); sent.push(plan); return `sig${sent.length}`; });
     const d = { ctx: mkCtx(), wallet: { publicKey: creator, signTransaction: async (t: unknown) => t }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
@@ -334,6 +334,10 @@ describe("openTradingFlow is chain-driven", () => {
   it("with the notice given and still running, its date is named and not a notice to give", async () => {
     const m = await said(first({ notice: { end, ran: false } }));
     expect(m).toContain("a locked vault pays from "); expect(m).toContain("2027"); expect(m).not.toMatch(/7 days|give notice/);
+  });
+  it("a press on a closed market that has money in its vault names where that is; an unfilled one says what it said before", async () => {
+    expect(await said([{ stage: "ready", closed: true, lpEquity: 1000n * U }])).toBe("This market has closed, so nothing was sent. Your vault on it is under My markets.");
+    expect(await said([{ stage: "no-risk", closed: true }])).toBe("This market has closed, so nothing was sent. You can launch a new one.");
   });
   it("(c) a read after the signature that fails: the opening goes out as today", async () => {
     const h = harness([{ stage: "no-risk" }, { stage: "ready" }]);

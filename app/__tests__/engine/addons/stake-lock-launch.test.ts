@@ -195,6 +195,12 @@ describe("what a press says of a market that is over, with money in its vault", 
     expect((await b.press({ resume: true, said: false })).said).toBe(`${FOUND_OVER} ${PLAIN_NOW}`);
     expect(h.sent).toEqual([]);
   });
+  it("the opening finds it closed with the vault filled, and a node does not answer the second look: the vault and the stake are both named", async () => {
+    Object.assign(h, { openSays: "This market has closed, so nothing was sent. Your vault on it is under My markets.", silent: true });
+    const b = browser();
+    expect((await b.press({ said: false })).said).toBe(`${FOUND_OVER} ${PLAIN_NOW}`);
+    expect(notesOf(b.store)).toEqual([]);
+  });
   it("with nothing in the vault the press says what it said before", async () => {
     const b = await left(); h.chain = { ...h.chain, stage: "closed", buffered: true }; h.enable = { stage: "no-risk", closed: true, lpEquity: 0n };
     expect((await b.press({ resume: true })).said).toBe(inLock(ENDED_BUFFERED));

@@ -283,6 +283,8 @@ const refills = (() => {
 const sent = new Map<string, number[]>();
 export const OPENED_BEFORE = "This market was opened before and has an empty vault now. Nothing was sent. You can add to your vault on your portfolio.";
 export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
+/** the same where its vault holds money, from another tab or an earlier press */
+export const MARKET_CLOSED_FILLED = "This market has closed, so nothing was sent. Your vault on it is under My markets.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
 export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
 /**
@@ -338,7 +340,7 @@ export const depositUnclear = (market: PublicKey): boolean => Date.now() - refil
 export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; before?: TransactionInstruction[] } = {}): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
-  if (st.closed) throw new Error(MARKET_CLOSED);
+  if (st.closed) throw new Error(st.lpEquity > 0n ? MARKET_CLOSED_FILLED : MARKET_CLOSED);
   if (st.stays && st.stage !== "ready") throw new Error(FUNDING_STAYS); // neither opened nor filled up again
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's vault belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
