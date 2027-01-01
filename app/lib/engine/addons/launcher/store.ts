@@ -7,12 +7,12 @@ export const memoryLaunchStore = (): LaunchStore => {
 };
 /** a store of its own: where the browser keeps nothing, what one of them was told the others do not know. A page asks `launchStoreHere` */
 export const browserLaunchStore = (): LaunchStore => {
-  const mem = memoryLaunchStore();
+  const mem = memoryLaunchStore(), /** what the browser did not take (it is full, or refuses): there this page's own copy is the newer one */ refused = new Set<string>();
   const ls = (): Storage | null => { try { return typeof window !== "undefined" && typeof window.localStorage?.getItem === "function" ? window.localStorage : null; } catch { return null; } };
   return {
-    get: (k) => { try { return ls()?.getItem(k) ?? mem.get(k); } catch { return mem.get(k); } },
-    set: (k, v) => { mem.set(k, v); try { ls()?.setItem(k, v); } catch { /* quota / private mode: memory copy serves this session */ } },
-    remove: (k) => { mem.remove(k); try { ls()?.removeItem(k); } catch { /* ignore */ } },
+    get: (k) => { if (refused.has(k)) return mem.get(k); try { return ls()?.getItem(k) ?? mem.get(k); } catch { return mem.get(k); } },
+    set: (k, v) => { mem.set(k, v); try { ls()?.setItem(k, v); refused.delete(k); } catch { refused.add(k); } },
+    remove: (k) => { mem.remove(k); refused.delete(k); try { ls()?.removeItem(k); } catch { /* ignore */ } },
   };
 };
 

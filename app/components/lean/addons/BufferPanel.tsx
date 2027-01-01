@@ -26,7 +26,7 @@ import { launchStoreHere } from "@/lib/engine/addons/launcher/store";
 import { noteOf } from "@/lib/engine/addons/token-launch/state";
 import { planStakeEnd, stakeEndStillPriced } from "@/lib/engine/addons/seat/plans";
 import { addProblem, askedFor, askedWorth, askProblem, bufferState, bufferWait, freeWorth, sendBufferAdd, sendBufferOut, AGREED_MS, FeesStayFirst, feesStayed, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, planLockedAsk, planLockedTake, readBuffer, readBuffers, stakeNow, type Alone, type HeldStake, type OutPlan, type PoolView, type StakeView, type Yes } from "@/lib/engine/addons/buffer";
-import { SEEN_MS, stakeLeaves, type Takes } from "@/lib/engine/addons/taken";
+import { stakeLeaves } from "@/lib/engine/addons/taken";
 import { APPROVED } from "@/lib/engine/wallet-words";
 import { usd } from "@/components/lean/app/ui";
 import { Button, ButtonLink, Card, Field, MarketLabel, StatTile } from "@/components/lean/kit";
@@ -53,6 +53,8 @@ export function useBuffers(ctx: AddonsContext | null, wallet: PublicKey | null) 
   return r;
 }
 
+/** an answer that was asked for this long after a transaction was confirmed is taken to have seen it: the app's RPC repeats an answer for a second, and a node can be some slots behind */
+export const SEEN_MS = 10_000;
 type Typed = { amount?: bigint; all?: boolean };
 
 /** what the box that takes money in says of taking it out again */
@@ -121,7 +123,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   /** the ways out that were asked about the waiting fees (`Yes`), by button, stake and shares: a press of one within two minutes is its yes. `amount`, `all`: what was typed, when it was */
   const [yeses, setYeses] = useOfWallet<ReadonlyMap<string, Yes & Typed>>(me, new Map());
   /** the row and the end it offered, once that was pressed and done: a read that still offers it is the older one, until one that began `SEEN_MS` later says the same */
-  const [done, setDone] = useOfWallet<{ what: string; at: number } | null>(me, null), money = useRef(balance); money.current = balance;
+  const [done, setDone] = useOfWallet<{ what: string; at: number } | null>(me, null);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), [open, setOpen] = useOfWallet<{ k: string; what: "in" | "out" | "end" } | null>(me, null), [adding, setAdding] = useState(false);
   const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0, heldInLock(all)), { own } = rule, { mutate } = useSWRConfig();
   // "End the market" is offered by the age of its price; whether a price can still come is asked as the press asks it. Not read: offered, and the press asks
@@ -133,11 +135,11 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   const press = async (name: string, title: string, s: StakeView, plan: (alone: Alone) => Promise<OutPlan>, done: string, settle?: Settle, typed: Typed = {}) => {
     if (!pressed.take()) { settle?.("failed"); return; } // the title names the button and its amount
     const k = `${name}${s.address.toBase58()}`, way = `${k} ${s.receipt.shares}`, had = yeses.get(way), /** "all" stays all while the stake's worth moves; another part is another question */ yes = had && Date.now() - had.at <= AGREED_MS && (had.amount === typed.amount || (had.all && typed.all)) ? had : undefined; setBusy(k); setSaid(null);
-    const t = moneyToast(title), st = name === "take" ? bufferState(s) : null; let takes: Takes | undefined; const leaves = () => { if (st?.at === "ready") takes ??= stakeLeaves(s, me, st.pays, money.current); };
+    const t = moneyToast(title), st = name === "take" ? bufferState(s) : null; let stays: (() => void) | undefined; const leaves = () => { if (st?.at === "ready") stays ??= stakeLeaves(s, me, st.pays); };
     try { const r = await sendBufferOut({ ctx, ...bind().deps(w, wallet), onStatus: (m) => { if (m === APPROVED) leaves(); t.step(m); } }, "Waiting for your wallet…", plan, yes); settle?.("landed"); const ends = (s as HeldStake).lock?.ends; if (name === "end" && ends) { setDone({ what: `${s.address.toBase58()}:${ends}`, at: Date.now() }); setTimeout(() => { invalidateReads(); void look.mutate(); }, SEEN_MS + 500); }
-      leaves(); takes?.done();
+      leaves(); // a wallet that does not say when it was approved
       setYeses(new Map([...yeses].filter(([w]) => w !== way))); const said = r?.waiting !== undefined ? `${done} ${feesStayed(r.waiting)}` : done; t.done(said, r?.signature); setSaid({ bad: false, text: said }); if (settle) setOpen(null); }
-    catch (e) { settle?.(outcomeOf(e)); takes?.failed(outcomeOf(e) === "unknown"); if (e instanceof FeesStayFirst) setYeses(new Map(yeses).set(way, { at: Date.now(), ...e.yes, ...typed })); setSaid({ bad: true, text: t.error(e) }); }
+    catch (e) { settle?.(outcomeOf(e)); if (outcomeOf(e) !== "unknown") stays?.(); if (e instanceof FeesStayFirst) setYeses(new Map(yeses).set(way, { at: Date.now(), ...e.yes, ...typed })); setSaid({ bad: true, text: t.error(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await Promise.all([look.mutate(), mutate(["stake-hold", id, me])]).catch(() => {}); setTimeout(() => { invalidateReads(); void look.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   /** the row still offers the end that was pressed and done; `seenAfter`: so says a read that is late enough to have seen it */

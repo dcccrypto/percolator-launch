@@ -216,7 +216,8 @@ export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store" | 
     const open = state.stage === "priced" && (await readEnableChain(d.ctx, state.market!, d.creator)).stage !== "no-risk";
     // an ended market in which the creator's stake still is keeps its note: it is what names it
     // where this answer has no market at the record's address the note is kept for a while (state.ts lookedFor): a node that is behind answers the same, and the note has the only keys
-    if (!only && state.stage !== "none") lookedFor(d.store, bookOf(d), d.creator, launch, !!state.missing && !state.buffered, (d.now ?? Date.now)());
+    // (a page that only lists says that the market was seen, where the note waits for that, and nothing else)
+    if (state.stage !== "none" && !(only && state.missing)) lookedFor(d.store, bookOf(d), d.creator, launch, !!state.missing && !state.buffered, (d.now ?? Date.now)());
     if (open || state.stage === "closed" || (!only && state.stage === "none" && height > (await endOf(d, d.creator, launch)))) { if (!only && !(state.stage === "closed" && (state.buffered || state.missing))) dropPending(d.store, bookOf(d), d.creator, launch.record); }
     else out.push({ launch, state, unsure: state.stage === "none" });
   }
