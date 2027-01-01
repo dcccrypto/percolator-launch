@@ -12,7 +12,7 @@ vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <butt
 vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), readSplit: async () => { if (!h.split) throw new Error("not read"); return h.split; } }));
 vi.mock("@/lib/engine/addons/token-launch", async (o) => ({ ...(await o<object>()), launchTokenFlow: (...a: unknown[]) => h.flow(...a), unfinishedHere: async () => h.unfinished }));
 import { SWRConfig } from "swr";
-import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
+import { LaunchTokenPanel, SUM_AGAIN_MS, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
 import { LaunchPaused, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
@@ -115,6 +115,20 @@ describe("a pool sum the search could not read", () => {
     const words = "What this token's pools hold could not be read, so 100 USDC is offered. With more than they can carry, a stranger can push the price and take from your vault.";
     expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false);
     put("2000"); expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false); // typing more stays the creator's choice
+  });
+  it("it is read again while the token stays on the page, and the offer follows it", async () => {
+    const t = token(good, "BONK", "ok"), none = async () => json({ results: [{ ...t, liquidityUsd: null }] }), asked = () => api.mock.calls.filter(([u]) => u.startsWith("/api/lean/tokens")).length;
+    await unread(); const first = asked(); searches.push(none, async () => json({ error: "busy" }, 503));
+    await tick(SUM_AGAIN_MS[0]!); expect(asked()).toBe(first + 1); expect(lp()).toBe("100");
+    await tick(SUM_AGAIN_MS[1]!); expect(asked()).toBe(first + 2); expect(lp()).toBe("100");
+    await tick(SUM_AGAIN_MS[2]!); expect(asked()).toBe(first + 3); expect(lp()).toBe("680"); expect(text("launch-depth-unread")).toBeNull();
+    await tick(10 * 60_000); expect(asked()).toBe(first + 3); // read: no more is asked
+  });
+  it("what was typed stays, and a token that left the page is not asked about", async () => {
+    const asked = () => api.mock.calls.filter(([u]) => u.startsWith("/api/lean/tokens")).length;
+    await unread(); put("2000"); await tick(SUM_AGAIN_MS[0]!); expect(lp()).toBe("2000"); cleanup();
+    const t = token(good, "BONK", "ok"); await unread(); searches.push(async () => json({ results: [{ ...t, liquidityUsd: null }] }));
+    fireEvent.click(screen.getByTestId("launch-change")); await tick(50); const left = asked(); await tick(10 * 60_000); expect(asked()).toBe(left);
   });
   it("the search read it: nothing changes", async () => { await picked(); expect(lp()).toBe("680"); expect(text("launch-depth-unread")).toBeNull(); });
 });

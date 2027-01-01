@@ -29,7 +29,7 @@ import { LaunchSettings, EXAMPLE_OPEN, cents, dollars } from "./LaunchSettings";
 import { openMoney } from "@/lib/engine/addons/token-launch/explain";
 import { SOL_FLOOR_LAMPORTS } from "@/lib/sol-floor";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
+import { searchTokens, flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
 import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
 import { Refusal, UNCHECKED } from "./Refusal";
 
@@ -83,6 +83,9 @@ const Steps: FC<{ steps: Step[]; at: TokenStage | null; note: string | null }> =
   );
 };
 
+/** a pool sum that was not read: asked for again after these, then once a minute */
+export const SUM_AGAIN_MS = [3_000, 10_000, 30_000, 60_000];
+
 export interface LaunchTokenPanelProps {
   ctx: AddonsContext;
   /** the wallet's USDC; undefined = not known here */ usdcBalance?: bigint | null;
@@ -108,6 +111,20 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   useEffect(() => { if (T.error?.includes(RULE_CHANGED) || T.error?.includes(RULE_UNREAD)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
   running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
+  // a pool sum that was not read is asked for again while its token is on the page: the vault that is offered goes by it. What was typed stays
+  const unread = token && token.liquidityUsd === null && !T.opened ? token.mint : null;
+  useEffect(() => {
+    if (!unread) return;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const again = (n: number): void => { timer = setTimeout(async () => {
+      // not asked while nobody looks, nor while a launch runs
+      const found = document.hidden || running.current ? [] : await searchTokens(unread).catch(() => []), sum = found.find((x) => x.mint === unread)?.liquidityUsd ?? null;
+      if (!alive) return;
+      if (sum === null) again(n + 1); else setToken((t) => (t?.mint === unread ? { ...t, liquidityUsd: sum } : t));
+    }, SUM_AGAIN_MS[Math.min(n, SUM_AGAIN_MS.length - 1)]); };
+    again(0);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [unread]);
   // what was launched belongs to the wallet that pressed, like its run in useTokenLaunch: another wallet on this page must not give its market another token's name
   const me = wallet.publicKey?.toBase58(), [sent, setSent] = useOfWallet<Launched | null>(me, null), [finishing, setFinishing] = useOfWallet(me, false), /** what the last press was for: the launch it finished, or the token of a new one */ [last, setLast] = useOfWallet(me, "");
   useEffect(() => {

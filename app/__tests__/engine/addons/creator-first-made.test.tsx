@@ -31,7 +31,7 @@ afterEach(cleanup);
 describe("You made", () => {
   it("one figure leads, with the fees and the spread under it", () => {
     show({ spread: 2n * U });
-    expect(screen.getByTestId("creator-result").textContent).toContain("You made");
+    expect(screen.getByTestId("creator-result").textContent).toContain("You made so far");
     expect(text("creator-result-net")).toBe("$1,012.00");
     expect(text("creator-result-fees")).toContain("$12.00"); expect(text("creator-paid-in")).toContain("$2.00");
   });
@@ -42,7 +42,13 @@ describe("You made", () => {
   });
   it("a loss is called a loss", () => {
     show({ worth: 8_000n * U, pool: 8_000n * U });
-    expect(screen.getByTestId("creator-result").textContent).toContain("You lost"); expect(text("creator-result-net")).toBe("$988.00");
+    expect(screen.getByTestId("creator-result").textContent).toContain("You lost so far"); expect(text("creator-result-net")).toBe("$988.00");
+  });
+  it("under the figure: it changes with the price while trades are open, and how much is open", () => {
+    const says = (open: bigint | null | undefined) => { cleanup(); show({ open }); return text("creator-result-moves"); };
+    expect(says(250n * U)).toBe("Changes with the price while $250.00 of trades are open.");
+    expect(says(null)).toBe("Changes with the price while trades are open."); expect(says(undefined)).toBe("Changes with the price while trades are open."); expect(says(9_999n)).toBe("Changes with the price while trades are open.");
+    expect(says(0n)).toBeNull();
   });
   it("parts of a cent are cut, never rounded up", () => {
     show({ worth: 9_000n * U + 1_005_000n, pool: 9_000n * U + 1_005_000n, fees: 4_999n });
