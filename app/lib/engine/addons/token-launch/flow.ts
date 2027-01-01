@@ -199,17 +199,24 @@ export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> &
 const STAKING = "Putting your stake into the insurance fund…", READYING = "Getting your stake ready…";
 interface Made { record: PublicKey; market: PublicKey; relay: Keypair; signatures: string[]; /** the steps after it, signed in the same approval */ batch?: SignedBatch; /** the transaction that made the market is known to be in */ sure: boolean; /** the stake went into the lock with it */ locked: boolean }
 const lockRefused = (e: unknown): boolean => e instanceof EngineRefusal && e.code !== null && e.code in LOCK_ERRORS, tooLong = (e: unknown): boolean => TOO_LONG.test(e instanceof Error ? e.message : "");
-/** The market with its loss buffer: its empty accounts first, then everything that makes it a market in one transaction. `from`: a launch whose accounts are there already. `apart`: the stake has a transaction of its own after it. `again`: the lock was made ready once more already */
-async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey, relay: PublicKey, feed: PublicKey) => Promise<EnginePlan>, from: Keypair | null, { apart = false, again = false }: { apart?: boolean; again?: boolean } = {}): Promise<Made> {
+/**
+ * The market with its loss buffer: its empty accounts first, then everything that makes it a market in one transaction. `from`: a launch whose accounts are there already. `apart`: the stake has a transaction of its own after it. `again`: the lock was made ready once more already.
+ * `looks`: the last questions before money goes out. What the transactions are made of is read beside them: nothing is signed, sent or written down until they have passed, and their no ends those reads too.
+ */
+async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey, relay: PublicKey, feed: PublicKey) => Promise<EnginePlan>, from: Keypair | null, { apart = false, again = false, looks }: { apart?: boolean; again?: boolean; looks?: () => Promise<void> } = {}): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, relay = from ?? Keypair.generate(), keys: LaunchKeys = launchKeys(relay), record = keys.record.publicKey, market = keys.market.publicKey;
   const note: PendingLaunch = { record: record.toBase58(), market: market.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
     chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) }, ...(a.stakeLocked ? { saidLocked: true as const } : {}) };
   const together = canSignTogether(d.wallet), what = { creator, keys, relay: relay.publicKey, maxOi }, marketPlan = () => planMarket(d.ctx, env, { ...what, bufAmount: a.choices.bufAmount, apart });
   /** what comes before the market's transaction: its empty accounts, or in a launch that has them, its lock where that is not ready */ const lock = env.lock, ahead = (): Promise<EnginePlan | null> => (!from ? planAccounts(d.ctx, env, { creator, keys, bufAmount: a.choices.bufAmount }) : lock ? planLockAgain(d.ctx, { ...env, lock }, { creator, market, amount: a.choices.bufAmount }) : Promise.resolve(null));
-  const [all, test] = await readAgain(d, () => Promise.all([
+  let no = false;
+  const built = readAgain({ sleep: d.sleep, stopped: () => no || !!d.stopped?.(), onStatus: (s) => { if (!no) d.onStatus?.(s); } }, () => Promise.all([
     Promise.all([ahead(), marketPlan(), apart ? planStake(env, { creator, keys, bufAmount: a.choices.bufAmount }) : null, ...(together ? [planPrice(d.ctx, env, { creator, relay, market, feed }), openPlan(market, record, relay.publicKey, feed)] : [])]),
     from ? undefined : planRehearsal(d.ctx, env, what),
-  ])), plans = all.filter((p): p is EnginePlan => p !== null), at = all[0] ? 1 : 0;
+  ]));
+  built.catch(() => {}); // awaited below; where `looks` say no, theirs is the word
+  try { await looks?.(); } catch (e) { no = true; throw e; }
+  const [all, test] = await built, plans = all.filter((p): p is EnginePlan => p !== null), at = all[0] ? 1 : 0;
   let batch: SignedBatch | undefined; const signatures: string[] = [], done = (sure: boolean): Made => ({ record, market, relay, signatures, batch, sure, locked: !!lock });
   /** once more from the accounts that are there: without the lock, with the stake after the market, or with the lock made ready again */
   const once_ = async (e: TokenLaunchEnv, how: { apart?: boolean; again?: boolean }): Promise<Made> => { const m = await createMarket(d, e, a, feed, maxOi, openPlan, relay, how); return { ...m, signatures: [...signatures, ...m.signatures] }; }, unlocked: TokenLaunchEnv = { ...env, lock: undefined };
@@ -465,9 +472,8 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     if (!free) throw new LaunchPaused(OTHER_TAB);
     let made: Made;
     try {
-      await noneStopped(d, a, paid, !first); await noneStoppedThere(d, a, new PublicKey(o.feed), paid, !first, mine);
-      on("market");
-      made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay)
+      const looks = async (): Promise<void> => { await noneStopped(d, a, paid, !first); await noneStoppedThere(d, a, new PublicKey(o.feed), paid, !first, mine); on("market"); };
+      made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay, { looks })
         .catch((e: unknown) => { throw paid && e instanceof LaunchPaused && e.message === UNKNOWN_FIRST ? new LaunchPaused(UNKNOWN_FIRST + RENT_IN, { cause: e }) : e; });
     } finally { free(); }
     ({ record, relay, batch } = made); signatures.push(...made.signatures); feedAt = new PublicKey(o.feed);

@@ -15,7 +15,7 @@ export type TokenLaunchStage = "none" | "made" | "market" | "priced" | "closed";
 export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; /** the launcher config its record names (from "market" on) */ cfg?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer went in */ buffered?: boolean; /** ... and was taken out again since: none of their USDC is in this launch */ taken?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean; /** ... and is in the program's lock */ locked?: boolean; /** a lock was made for the stake, and nothing is in it */ lockReady?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
 
 /** `receipt`: the account that the creator's loss buffer is written on, when its address is known: it is looked at itself. Without it the wallet's receipts are searched, which a node may answer some seconds late */
-export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey, receipt?: PublicKey): Promise<TokenLaunchState> {
+export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey, receipt?: PublicKey, /** the caller leaves ended ones out: what was in them is not searched for */ live = false): Promise<TokenLaunchState> {
   const l = ctx.dep.launcher!, prog = ctx.dep.feedRelay!, ri = await ctx.conn.getAccountInfo(record, "confirmed");
   if (!ri || !ri.owner.equals(l.program)) return { stage: "none" }; // lamports alone are no record
   if (ri.data.length && ri.data.every((b) => b === 0)) return { stage: "made" };
@@ -26,6 +26,7 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   let m: ReturnType<typeof parseMarket> | null = null;
   try { m = mi ? parseMarket(Buffer.from(mi.data)) : null; } catch { m = null; }
   const priced = !!ci && ci.owner.equals(prog), ended = !m || m.status !== STATUS.ACTIVE;
+  if (live && ended) return { stage: "closed", market: rec.market };
   const locked = !!m && !!at && lockedIn(readLock(ctx, at, more[more.length - 1]), { key: rec.market, marketId: m.marketId, bufferAuth: m.bufferAuth }, creator) > 0n, lockReady = !!at && isEmptyLock(ctx, more[more.length - 1]);
   // the price comes after the buffer, so a market with a price has it. Before that: a launch begun by an earlier version of this app puts it in together with the price
   const buffered = priced || (receipt ? !!got && got.owner.equals(ctx.lean.deployment.programs.insuranceModule) && got.data.some((b) => b !== 0) : locked || (await hasBuffer(ctx, creator, rec.market)));
@@ -41,15 +42,19 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
  */
 export async function stoppedOnChain(ctx: AddonsContext, creator: PublicKey): Promise<(TokenLaunchState & { record: PublicKey })[]> {
   const l = ctx.dep.launcher!, out: (TokenLaunchState & { record: PublicKey })[] = [], cfgs = await ourCfgs(ctx);
-  for (const row of await scanAccounts(ctx.conn, l.program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }])) {
+  const mine = (await scanAccounts(ctx.conn, l.program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }])).filter((row) => {
     let rec: ReturnType<typeof L.parseMarketRecord>;
-    try { rec = L.parseMarketRecord(row.account.data as Buffer); } catch { continue; }
-    if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !isOurs(cfgs, rec)) continue;
-    const st = await readTokenLaunch(ctx, creator, row.pubkey);
-    if ((st.stage === "market" || st.stage === "priced") && st.buffered && !st.oldTerms) out.push({ ...st, record: row.pubkey });
+    try { rec = L.parseMarketRecord(row.account.data as Buffer); } catch { return false; }
+    return rec.creator.equals(creator) && rec.oracleClass === L.ORACLE_CLASS.feedRelay && isOurs(cfgs, rec);
+  });
+  for (let i = 0; i < mine.length; i += READ_AT_ONCE) {
+    const some = mine.slice(i, i + READ_AT_ONCE), states = await Promise.all(some.map((row) => readTokenLaunch(ctx, creator, row.pubkey, undefined, true)));
+    states.forEach((st, j) => { if ((st.stage === "market" || st.stage === "priced") && st.buffered && !st.oldTerms) out.push({ ...st, record: some[j]!.pubkey }); });
   }
   return out;
 }
+/** records of one wallet read side by side: a few, because the app's read address counts the requests of one caller */
+const READ_AT_ONCE = 4;
 /** null = not a receipt that can be read: that says nothing */
 const sharesOf = (d: Uint8Array): bigint | null => { try { return parseModuleInsReceipt(Buffer.from(d)).shares; } catch { return null; } };
 const asksOut = (d: Uint8Array): boolean => { try { return parseModuleInsReceipt(Buffer.from(d)).pendingWithdrawShares > 0n; } catch { return false; } };
@@ -125,7 +130,7 @@ export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: 
     if (!got) return null;
   }
   if (theirs()) { free(); return null; }
-  store.set(k, `${me}:${now()}`); await sleep(CLAIM_SETTLE_MS); // two that wrote at once: the later word stands
+  store.set(k, `${me}:${now()}`); if (!lock) await sleep(CLAIM_SETTLE_MS); // two that wrote at once: the later word stands. With the browser's lock held there is no second one
   if (theirs()) { free(); return null; }
   return () => { if (store.get(k)?.startsWith(`${me}:`)) store.remove(k); free(); };
 }
