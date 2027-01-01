@@ -88,7 +88,7 @@ describe("/stake", () => {
     /** why a market is on no list, and what the page says of it */
     const OFF = [[{ unlisted: true }, "This market is not listed: its settings or its price feed could not be checked."], [{ unlisted: true, dear: true }, "This market is not listed: its terms can cost traders more than this app allows."],
       [{ unlisted: true, unlocked: true }, "This market is not listed: its creator's opening stake is not locked."], [{ trading: tradingStateOf({ cfg: { lpAuth: maker }, lpEquity: 0n } as never) }, "This market is not open."]] as const;
-    const SAYS = " No stake goes in from this page. A stake that you have in it is under Your stakes. See the market's page", offList = (off: object) => { alone(async () => ({ funds: [fund(fresh)], unread: 0 })); h.items = visibleItems([item(one), item(two), item(fresh, off)], null); expect(h.items).toHaveLength(2); link(); };
+    const SAYS = " Its insurance fund does not open from a link. A stake that you have in it is under Your stakes. See the market's page", offList = (off: object) => { alone(async () => ({ funds: [fund(fresh)], unread: 0 })); h.items = visibleItems([item(one), item(two), item(fresh, off)], null); expect(h.items).toHaveLength(2); link(); };
     it.each(OFF.map(([off, why]) => [why, off] as const))("a market that this site keeps off its list: no box, but why, and the way to its own page: %s", async (why, off) => {
       offList(off); wrap(<LeanStake />); await waitFor(() => expect(text("stake-no-fund")).toBe(why + SAYS)); expect(screen.getByTestId("stake-its-page").getAttribute("href")).toBe(`/trade/${at}`);
       expect(screen.queryByTestId("fund-box")).toBeNull(); expect(screen.queryByTestId("fund-gets")).toBeNull();

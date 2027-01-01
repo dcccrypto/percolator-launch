@@ -102,7 +102,7 @@ export default function LeanStake() {
   const direct = useSWR(ctx && at ? ["insurance-funds", "linked", linked] : null, () => readFunds(ctx!, [at!]), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false }), alone = direct.data?.funds.some((f) => f.market.toBase58() === linked);
   const row = rows?.find((r) => r.id === open), chosen = row && { v: row.v, id: row.id, name: row.name, ended: row.ended, feeBps: row.it.margins?.tradeFeeBps }, aside = missing ? m.at(linked) : undefined;
   const noFund = !missing ? null : !at ? NO_FUND : direct.data?.unread || (direct.error && !direct.data) ? "The fund in this link could not be read. Trying again." : !direct.data ? "Looking for the fund in this link…" : !alone ? NO_FUND
-    : aside ? `${aside.unlisted ? unlistedWhy(aside) : "This market is not open."} No stake goes in from this page. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
+    : aside ? `${aside.unlisted ? unlistedWhy(aside) : "This market is not open."} Its insurance fund does not open from a link. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
   const close = () => { setOpen(null); if (linked) { setLinked(null); const u = new URL(window.location.href); u.searchParams.delete("market"); window.history.replaceState(null, "", u.pathname + u.search); } };
   const [q, setQ] = useState(""), sought = q.trim().toLowerCase();
   const found = sought ? rows?.filter((r) => [r.name, r.id, r.mint ?? ""].some((x) => x.toLowerCase().includes(sought))) : undefined;
