@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MARK_FOLLOW_MS, PAUSE_SECS, POLL_MS, PriceFeed, RETRY_MS, axisDecimals, createLeanProvider, foldPrice, historyFits, historyUrl, mergeBar, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
 import type { ProviderBar } from "@/lib/tv/data/provider";
+import { QUIET_SECS } from "@/lib/tv/lean/drawn";
 
 const PENGU: ChartMarket = { slab: "S", ticker: "PENGU", mint: "M1" };
 const SOL: ChartMarket = { slab: "S2", ticker: "SOL", index: "SOL" };
@@ -187,7 +188,7 @@ describe("history that was missing at first", () => {
 });
 
 describe("the forming bar", () => {
-  it("follows the price, and a new bar opens where the last closed: no step after a pause", () => {
+  it("follows the price, and a new bar opens where the last closed: no step after a pause that is not too long to be drawn as quiet", () => {
     const a = bar(900, 1, 1.2, 0.9, 1.1);
     expect(foldPrice(a, 1.3, 1000, "15")).toEqual(bar(900, 1, 1.3, 0.9, 1.3));
     expect(foldPrice(a, 2, 9_000, "15")).toEqual(bar(9_000, 1.1, 2, 1.1, 2));
@@ -204,7 +205,7 @@ describe("the forming bar", () => {
         const price = (1 + rnd()) * scale, next: ProviderBar = foldPrice(last, price, t, "5");
         expect(next.close).toBe(price);
         expect(next.low <= price && price <= next.high).toBe(true);
-        if (last) { expect(next.timeSec >= last.timeSec).toBe(true); if (next.timeSec > last.timeSec) expect(next.open).toBe(last.close); }
+        if (last) { expect(next.timeSec >= last.timeSec).toBe(true); if (next.timeSec > last.timeSec) expect(next.open).toBe(next.timeSec - last.timeSec - 300 <= QUIET_SECS ? last.close : price); }
         last = next;
       }
     }
