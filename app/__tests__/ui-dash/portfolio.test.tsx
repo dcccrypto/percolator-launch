@@ -81,6 +81,7 @@ describe("the portfolio", () => {
     const row = (side: string, o: object) => ({ slab_address: at, side, size: "1000000", price: 1, fee: 0, leg_index: 0, tx_signature: `s${side}${JSON.stringify(o)}`, created_at: new Date().toISOString(), is_liquidation: false, kind: "trade", ...o });
     // as the indexer writes them: a liquidation carries the position's side, a market's end the side of the closing trade (here of a long)
     h.trades = [row("long", { is_liquidation: true }), row("short", { is_liquidation: true }), row("short", { kind: "wind_down_close", price: null }), row("long", {}), row("short", {})]; show();
+    fireEvent.click(await screen.findByTestId("lean-portfolio-history-more")); // four are shown before the rest is asked for
     const said = (await screen.findAllByTestId("lean-portfolio-history-row")).map((r) => r.querySelector('[data-side], [data-testid="history-closed"]')?.textContent);
     expect(said).toEqual(["long", "short", "Closed", "Bought", "Sold"]);
   });
