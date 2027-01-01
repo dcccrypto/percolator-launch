@@ -2,7 +2,7 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import '@testing-library/jest-dom';
 
-// Some route handlers are closed Their own tests still drive them; __tests__/api/old-routes.test.ts unmocks this.
+// lib/old-routes.ts closes some route handlers. Their own tests still drive them; __tests__/api/old-routes.test.ts unmocks this.
 vi.mock('@/lib/old-routes', () => ({ goneHere: () => null, goneOnDevnet: () => null }));
 
 // jsdom doesn't implement window.matchMedia — mock it so hooks like
