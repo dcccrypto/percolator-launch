@@ -68,11 +68,12 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
         {/* so that the first figure, too, goes to the next line when there is no room for it */}
         <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
-        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
-        <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
-        <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
-        <S label="Vault" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
+        {/* by what a position hangs on: the line hides from its end, and the price that liquidates and the funding that is paid stand first */}
         {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are checked at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.opening ? null : it.markPrice, tokensPer(it))}</S>}
+        <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
+        <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
+        <S label="Vault" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
+        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
         {it.opening || (it.mint && on) ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
         {it.opening || (it.mint && own === null) ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}

@@ -46,6 +46,14 @@ describe("a press and the cooldown after refusals for rate", () => {
   it("while the node goes on refusing, the try is one of the requests that would be made and not one more, and the press hears no earlier that it failed", async () => {
     const without = await refusedAllAlong(false), pressed = await refusedAllAlong(true); expect(pressed.asked).toBe(without.asked); expect(pressed.at).toBeGreaterThanOrEqual(without.at!); expect(pressed.good).toBe(false);
   });
+  it("after a refused try the next refusal is waited for once: the read is back when it would have been", async () => {
+    const run = async (pressed: boolean) => {
+      const n = node(), q = queue(); n.says = "refuses"; await cooling(q, 3); const calm = pressed ? hurry() : () => {}, r = read(q, "getLatestBlockhash");
+      await pass(4_100); n.says = "ok"; await pass(60_000); calm(); return r;
+    };
+    const without = await run(false), pressed = await run(true);
+    expect([without.good, pressed.good]).toEqual([true, true]); expect(pressed.at).toBeLessThanOrEqual(without.at!);
+  });
   it("one try for a press, and one for two presses that come together", async () => {
     const n = node(), q = queue(); n.says = "refuses"; await cooling(q, 6); const before = n.asked.length;
     const one = hurry(), two = hurry(); read(q, "getLatestBlockhash"); await pass(50); read(q, "getBalance", ["me"]); await pass(50); read(q, "getAccountInfo", ["z"]); await pass(5_000); expect(n.asked.length - before).toBe(1); one(); two();

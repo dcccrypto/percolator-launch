@@ -13,7 +13,7 @@ import { MARKET_UNREAD, OPENING_READING, OPENING_UNREAD, UNREAD_AT_PRESS, askedT
  * all of it; "none": the history holds no deposit of theirs, so what goes in now is what the market was started with. `why`: why nothing is offered. `later`: no rule now in an active market. `locked`: the program
  * holds what the market was started with (heldInLock), so the site holds nothing and asks no history
  */
-export function useStakeRule(ctx: AddonsContext | null, wallet: PublicKey | null, market: PublicKey, staked: boolean, on: boolean, locked = false): { own: Own; later: boolean; opening: bigint | "none" | null; why: string | null } {
+export function useStakeRule(ctx: AddonsContext | null, wallet: PublicKey | null, market: PublicKey, staked: boolean, on: boolean, locked = false): { own: Own; later: boolean; opening: bigint | "none" | null; why: string | null; notice?: boolean } {
   const id = market.toBase58(), me = wallet?.toBase58() ?? "";
   const can = !ctx || !!ctx.dep?.risk; // a deployment without that program has no market of anybody's: nothing to read
   const stand = useSWR(can && ctx && wallet && on && !locked ? ["stake-hold", id, me] : null, () => readStand(ctx!, market, wallet!), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
@@ -21,8 +21,9 @@ export function useStakeRule(ctx: AddonsContext | null, wallet: PublicKey | null
   const past = useSWR(held ? ["opening-stake", id, me] : null, () => readOpening(id, me), { revalidateOnFocus: false, refreshInterval: (d) => (typeof d === "bigint" ? 0 : LEAN_SLOW_POLL_MS) });
   if (own === false) return { own, later, opening: 0n, why: null };
   if (own === "unread") return { own, later, opening: null, why: MARKET_UNREAD };
+  const notice = !!stand.data?.notice;
   const read = past.data === "none" && staked ? null : past.data ?? null; // a stake with no deposit in the history: the history is behind, not empty
-  return { own, later, opening: read, why: read !== null ? null : past.data === undefined && !past.error ? OPENING_READING : OPENING_UNREAD };
+  return { own, later, opening: read, why: read !== null ? null : past.data === undefined && !past.error ? OPENING_READING : OPENING_UNREAD, notice };
 }
 /** of each of `mine`, the wallet's receipts in the fund that `hold` is of: the money that stays in, by the history read now. null in place of the list: the history does not say */
 async function keptNow(hold: boolean, wallet: PublicKey, mine: readonly HeldStake[]): Promise<bigint[] | null> {
