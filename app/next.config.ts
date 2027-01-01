@@ -178,6 +178,14 @@ const nextConfig = {
         source: "/charting_library/bundles/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
+      // The first data of two pages, asked for as soon as the answer's headers are in: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts).
+      // A header and not a <link> in the page: the router fetches pages ahead from other pages, and a <link> there would be acted on; a header is only on a page that is opened.
+      ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab"]].map(([source, file]) => ({
+        source: source!,
+        // and only on an answer to opening the page: the browser acts on this header for a page fetched ahead too
+        has: [{ type: "header" as const, key: "sec-fetch-dest", value: "document" }],
+        headers: [{ key: "Link", value: `<${file}>; rel=preload; as=fetch; crossorigin=anonymous` }],
+      })) : []),
       // Unhashed public/ assets (art, icons, audio, PnL card art): next start / Vercel serve them
       // with max-age=0, so every page view revalidated each one (a 304 round trip apiece). An hour
       // of browser cache plus a day of stale-while-revalidate; a replaced file shows within the hour.
@@ -199,6 +207,9 @@ const nextConfig = {
       // Guarded on the built output by scripts/check-bundle-e2e-wallet.mjs.
       ...(process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1" ? {} : { "@/lib/e2e/test-wallet": "./lib/e2e/test-wallet-off.ts" }),
       buffer: "buffer",
+      // With no browser DSN at build time Sentry is never started (lib/obs/scrub.ts buildSentryOptions), and its library was still in every page's first code. The browser then gets
+      // empty stand-ins; set NEXT_PUBLIC_SENTRY_DSN and the build takes the library again. The server is not touched.
+      ...(LEAN_BUILD && !process.env.NEXT_PUBLIC_SENTRY_DSN?.trim() ? { "@sentry/nextjs": { browser: "./lib/obs/sentry-off.ts" } } : {}),
       // Next's own browser Buffer polyfill (next/dist/compiled/buffer) has no BigInt accessors, and a free `Buffer` in client code is bound
       // to it, not to the `buffer` alias above. The vendored companion clients in @percolator/lean call Buffer.readBigUInt64LE /
       // writeBigUInt64LE (217 calls), so the polyfill is routed to the `buffer` package (>= 6, all BigInt methods).

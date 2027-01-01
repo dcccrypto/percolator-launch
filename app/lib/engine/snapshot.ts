@@ -18,6 +18,8 @@
 
 import { keepFile } from "./kept";
 
+/** the trending list of /create, asked for by the <head> script too */
+export const QUALIFYING_PATH = "/api/lean/qualifying";
 /** the file the page asks for */
 export const SNAPSHOT_PATH = "/api/lean/snapshot";
 /** pages that read more than the market list have a file of their own, which also holds the market list */
@@ -280,7 +282,13 @@ const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").rep
  * Part of the <head> script: writes the market's name and price into the trade page's frame (components/lean/app/trade/TradeFrame.tsx: [data-early]) when the page file arrives; the frame may
  * come later (the HTML is streamed), so it looks again for a few seconds. Text only (textContent). A file older than a page accepts writes nothing.
  */
-const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;var r=b.list&&b.list.rows?b.list:s;if(r&&r.rows&&/^\\/(markets\\/?)?$/.test(location.pathname)){if(!(Date.now()-(r.seenAt||r.at)<${MAX_TOTAL_AGE_MS}))return 1;e=document.querySelectorAll("[data-early-row]");`
+const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
+  // /create (components/lean/app/CreateFrame): the trending list's first rows, text only. 0 = the frame or the answer is not there yet
+  + `if(/^\\/create\\/?$/.test(location.pathname)){var c=document.querySelectorAll("[data-early-tokens]"),n,L;if(/[?&]mint=/.test(location.search)){for(n=0;n<c.length;n++)c[n].style.display="none";return c.length}var t=Date.now()-b.trendAt<30000&&b.trending&&b.trending.early;if(!t||!t.length||!c.length)return 0;`
+  // the HTML holds the frame twice while it is streamed (the route's loading page and the page's own), one of them out of sight: each is filled by its own count
+  + `for(n=0;n<c.length;n++){L=c[n].querySelectorAll("[data-early-token]");for(i=0;i<L.length;i++){a=L[i];h=t[i];if(!h||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h.m)){a.style.display="none";continue}a.style.display="";f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){m=f[j].getAttribute("data-early");if(m==="i"){f[j].setAttribute("data-letter",(/[A-Za-z0-9]/.exec(h.s)||["?"])[0].toUpperCase());if(!f[j].firstChild){v=document.createElement("img");v.alt="";v.width=v.height=32;v.className="absolute inset-0 h-full w-full rounded-full object-cover";v.onerror=function(){this.remove()};v.src="/api/lean/token-icon/"+h.m;f[j].appendChild(v)}continue}f[j].textContent=h[m]||"";if(m==="c"&&h.d)f[j].setAttribute("data-dir",h.d)}`
+  + `v=a.querySelector("[data-early-pick]");v.setAttribute("data-mint",h.m);v.setAttribute("aria-label","Pick "+h.s);v.setAttribute("aria-pressed",String(b.picked===h.m))}}return document.readyState==="loading"?0:c.length}`
+  + `var r=b.list&&b.list.rows?b.list:s;if(r&&r.rows&&/^\\/(markets\\/?)?$/.test(location.pathname)){if(!(Date.now()-(r.seenAt||r.at)<${MAX_TOTAL_AGE_MS}))return 1;e=document.querySelectorAll("[data-early-row]");`
   + `for(i=0;i<e.length;i++){a=e[i];h=(location.pathname==="/"&&r.home||r.rows)[i];if(!h){a.style.display="none";continue}a.setAttribute("href","/trade/"+h.k);a.setAttribute("data-painted","");f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){v=h[f[j].getAttribute("data-early")]||"";f[j].textContent=v;if(v)f[j].setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}}return e.length}`
   + `var H=b.head&&b.head.head,z=H?b.head:s;m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);if(!m||!z||(!H&&!s.heads)||!(Date.now()-(z.seenAt||z.at)<${MAX_TOTAL_AGE_MS}))return 1;`
   + `h=H||s.heads[m[1]||s.first]||(s.more&&s.more[m[1]]);if(!h||typeof h.n!=="string"||typeof h.p!=="string"||(H&&m[1]&&H.k!==m[1]))return 1;e=document.querySelectorAll("[data-early]");`
@@ -291,8 +299,10 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;var r=b.list&&b.l
   // Long and Short answer from the first picture: the choice is kept with the address it was made at, and the page takes it over there (early-paint.ts)
   + `b.mark=function(){var e=document.querySelectorAll("[data-early-side]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(b.sideAt===location.pathname&&e[i].getAttribute("data-early-side")===b.side))};`
   + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-side]");if(!t)return;b.side=t.getAttribute("data-early-side");b.sideAt=location.pathname;b.open=1;b.mark()});`
+  // a token pressed in the /create frame is kept, and the page takes it over (early-create.ts)
+  + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-pick]"),m=t&&t.getAttribute("data-mint");if(!m)return;b.pick=b.picked=m;var e=document.querySelectorAll("[data-early-pick]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(e[i]===t))});`
   + `b.go=function(){var n=0;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()};b.snap.then(function(j){b.file=j;b.go()});`
-  + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});`;
+  + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});if(b.trend){b.trend.then(function(j){b.trending=j;b.trendAt=Date.now();b.go()});document.addEventListener("DOMContentLoaded",function(){b.go()})}`;
 
 /** this browser's wallet had open positions the last time (components/lean/shell/held.ts): the room for their bar is there from the first picture */
 export const HELD_KEY = "lean-held", HELD_ATTR = "data-held";
@@ -303,5 +313,5 @@ export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
   // a time limit: a request that never ends would hold the page's first reads back for good
   return `${HELD}try{var g=function(u){return(window.AbortSignal&&AbortSignal.timeout?fetch(u,{signal:AbortSignal.timeout(8000)}):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
-    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
+    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={trend:/^\\/create\\/?$/.test(location.pathname)?g(${js(QUALIFYING_PATH)}):0,head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
 }
