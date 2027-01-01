@@ -6,6 +6,7 @@ import { fetchMarketMeta, formatUsd } from "@/lib/market-meta";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { marketSchema, breadcrumbSchema } from "@/lib/structured-data";
 import { isLeanEngine } from "@/lib/engine/config";
+import { SNAPSHOT_PATH } from "@/lib/engine/snapshot";
 
 /** the Lean app names a market by its token's ticker alone */
 const perp = () => (isLeanEngine() ? "" : "-PERP");
@@ -103,6 +104,8 @@ export default async function TradeSlabLayout({
 
   return (
     <>
+      {/* name and price of this market are asked for as soon as the HTML is read: the <head> script that takes them runs only after the style sheets (lib/engine/snapshot.ts) */}
+      {isLeanEngine() ? <link rel="preload" as="fetch" href={`${SNAPSHOT_PATH}?head=${encodeURIComponent(slab)}`} crossOrigin="anonymous" /> : null}
       <Suspense fallback={null}>
         <TradeJsonLd slab={slab} />
       </Suspense>

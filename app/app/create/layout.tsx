@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { TEST_MONEY, pageMetadata } from "@/lib/seo";
 import { isLeanEngine } from "@/lib/engine/config";
 import { RULES } from "@/lib/feeds/rules";
+import { QUALIFYING_PATH } from "@/lib/engine/snapshot";
 
 export const metadata: Metadata = pageMetadata(isLeanEngine() ? {
   title: "Launch a market",
@@ -17,5 +18,6 @@ export const metadata: Metadata = pageMetadata(isLeanEngine() ? {
 });
 
 export default function CreateLayout({ children }: { children: ReactNode }) {
-  return children;
+  // the trending list is asked for as soon as the HTML is read: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts)
+  return isLeanEngine() ? <><link rel="preload" as="fetch" href={QUALIFYING_PATH} crossOrigin="anonymous" />{children}</> : children;
 }

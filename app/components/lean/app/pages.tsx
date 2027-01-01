@@ -9,6 +9,7 @@ import { isLeanEngine } from "@/lib/engine/config";
 import { PageLoading } from "./PageLoading";
 import { TradeFramePage } from "./trade/TradeFrame";
 import { EarlyHomeList, EarlyMarketsPage } from "./markets/EarlyRows";
+import { CreateFramePage } from "./CreateFrame";
 
 const words = (what?: string) => () => <PageLoading what={what} />;
 const skeleton = words();
@@ -27,7 +28,7 @@ export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfol
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
 export const LeanWallet = page("wallet", () => import("./pages/LeanToWallet")); // a part of the portfolio
 export const LeanTrader = page<{ wallet?: string }>("trader", () => import("./pages/LeanTrader"));
-export const LeanCreate = page("create", () => import("./pages/LeanCreate"));
+export const LeanCreate = page("create", () => import("./pages/LeanCreate"), () => <CreateFramePage />);
 export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanToMyMarkets")); // a part of the portfolio
 /** one market for the wallet whose money is its pool */
 export const LeanCreatorMarket = page("my-markets", () => import("./pages/LeanCreatorMarket"));

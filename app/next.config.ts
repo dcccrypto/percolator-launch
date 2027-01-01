@@ -199,6 +199,9 @@ const nextConfig = {
       // Guarded on the built output by scripts/check-bundle-e2e-wallet.mjs.
       ...(process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1" ? {} : { "@/lib/e2e/test-wallet": "./lib/e2e/test-wallet-off.ts" }),
       buffer: "buffer",
+      // With no browser DSN at build time Sentry is never started (lib/obs/scrub.ts buildSentryOptions), and its library was still in every page's first code. The browser then gets
+      // empty stand-ins; set NEXT_PUBLIC_SENTRY_DSN and the build takes the library again. The server is not touched.
+      ...(LEAN_BUILD && !process.env.NEXT_PUBLIC_SENTRY_DSN?.trim() ? { "@sentry/nextjs": { browser: "./lib/obs/sentry-off.ts" } } : {}),
       // Next's own browser Buffer polyfill (next/dist/compiled/buffer) has no BigInt accessors, and a free `Buffer` in client code is bound
       // to it, not to the `buffer` alias above. The vendored companion clients in @percolator/lean call Buffer.readBigUInt64LE /
       // writeBigUInt64LE (217 calls), so the polyfill is routed to the `buffer` package (>= 6, all BigInt methods).

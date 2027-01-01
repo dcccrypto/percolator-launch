@@ -56,8 +56,14 @@ export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenRe
 export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenResult[]> {
   const r = await f("/api/lean/qualifying", { signal: timeout(20_000) }).catch(() => { throw new BusyError("The token list did not answer."); });
   const j = await body(r);
-  if (!r.ok || !Array.isArray(j.results)) throw failure(r.status, j);
-  return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
+  const list = r.ok ? parseQualifying(j) : null;
+  if (!list) throw failure(r.status, j);
+  return list;
+}
+/** the route's answer as the page takes it; null = not a list */
+export function parseQualifying(j: unknown): TokenResult[] | null {
+  const rows = (j as { results?: unknown } | null | undefined)?.results;
+  return Array.isArray(rows) ? (rows as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } })) : null;
 }
 
 /** create (or wake) the feed of a mint, or (`quote`) only ask what it would take; a refusal is an answer, not an error */
