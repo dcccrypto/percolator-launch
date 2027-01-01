@@ -96,6 +96,9 @@ export const FEES_STAY = "The fees waiting in this market could not be paid out 
 /** the program keeps a receipt's shares while a part of the waiting fees is theirs */
 export const HELD_BY_FEES = "Fees still wait in this market and could not be paid out just now: the SOL of your receipt can come back once they are. Nothing was sent.";
 export const NEEDS_PAYOUT = "What your stake here is worth is in the fees that wait in this market, and they could not be paid out just now. Nothing was sent.";
+/** read before the wallet opens on a way out without the payout: the person then presses again, or not */
+export const feesStayFirst = (waiting: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. Press again to go on without them: what would have been yours of them stays in the market. Nothing was sent.`;
+export class FeesStayFirst extends Error {}
 /** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
 export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
   const { wallet, asked } = knowsAsked(d.wallet);
@@ -110,9 +113,9 @@ type At = { receipt: PublicKey; owner: PublicKey };
 type StakeRead = Awaited<ReturnType<typeof readStake>>;
 /**
  * `first`: the payout of the waiting fees, when it does not fit in front of the step: it is sent first, by itself. `paying`: a payout is in this plan. `onlyBehind`: what there is to take is
- * there only behind it. `feesStay`: the fees that wait are left in the market
+ * there only behind it. `feesStay`: the fees that wait, `waiting` in all, are left in the market with what of them would have been the leaver's
  */
-export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true };
+export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint };
 /** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
 export type Alone = boolean | "refused";
 /** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that */
@@ -131,18 +134,23 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   if (stays && hangs) throw new Error(NEEDS_PAYOUT);
   if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
   const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n }));
-  if (!pay) return stays ? { ...plan, feesStay: true } : plan;
+  // a used-up stake that is given up here has no part in them (above): there is nothing to tell
+  if (!pay) return stays && !closing ? { ...plan, feesStay: true, waiting: w!.fees } : plan;
   const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
   return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
 /** the program said no before anything was signed, or the wallet has too little for the accounts that a payout opens */
 const refusedByChain = (e: unknown): boolean => errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
-/** Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked */
-export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true }> {
+/**
+ * Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked.
+ * A way out that leaves waiting fees behind is built for the wallet only with `agreed`: the person has read that and pressed again. Without it: `FeesStayFirst`
+ */
+export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>, agreed = false): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true }> {
   const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan } = {};
+  const ready = async (alone: Alone): Promise<OutPlan> => { const p = await make(alone); if (p.feesStay && !agreed) throw new FeesStayFirst(feesStayFirst(p.waiting ?? 0n)); return p; };
   let again: Alone = true, stays = false;
   try {
-    const sent = await runPlan({ ...d, wallet }, label, async () => { const p = (built.plan = await make(false)); return p.first ?? p; });
+    const sent = await runPlan({ ...d, wallet }, label, async () => { const p = (built.plan = await ready(false)); return p.first ?? p; });
     if (!built.plan?.first) return built.plan?.feesStay ? { ...sent, feesStay: true } : sent;
     invalidateReads(); // the step is read again behind the payout that has just landed
   } catch (e) {
@@ -153,7 +161,7 @@ export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alon
       again = "refused";
     }
   }
-  const sent = await runPlan(d, label, async () => { const p = await make(again); stays = !!p.feesStay; return p; });
+  const sent = await runPlan(d, label, async () => { const p = await ready(again); stays = !!p.feesStay; return p; });
   return stays ? { ...sent, feesStay: true } : sent;
 }
 /**
