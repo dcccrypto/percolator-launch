@@ -184,6 +184,7 @@ describe.skipIf(!SDK)("close what is left, on the real programs", () => {
     let a = t.state(), p: Awaited<ReturnType<typeof t.press>> = { ...NOTHING, said: null }, refused = 0;
     for (let i = 0; i < 200 && !p.sent; i++) { t.tick(far, 1, 10n); if ((t.w.mark(t.x) as bigint) < 140n * U) continue; a = t.state(); p = await t.press(by); if (!p.sent) { refused++; expect(p).toEqual({ ...NOTHING, said: NONE_TAKEN }); expect(t.state()).toEqual(a); } }
     expect(refused).toBeGreaterThan(0); expect(p).toEqual({ ...ONE_TX, closes: 2, steps: 1 }); const b = t.state(); expect(b.open).toEqual(t.seats.map((_, i) => !small.includes(i))); expect(a.mark).toBeLessThan(far); paidAtTheMark(t, a, b, 1_000n);
-    for (const i of small) process.stdout.write(`THIN ${build!.name} mark ${a.mark} had ${a.seats[i]} has ${b.seats[i]} of a position of ${(150n * b.mark) / 100n}\n`);
+    // under the margin line (10 % of the position) the close takes all that is left, as the page says it can (CAN_TAKE_ALL); paidAtTheMark holds that the vault has it
+    for (const i of small) { expect(a.seats[i]! * 10n).toBeLessThan((150n * a.mark) / 100n); expect(a.seats[i]).toBeGreaterThan(20n * U); expect(b.seats[i]).toBe(0n); }
   }, T);
 });
