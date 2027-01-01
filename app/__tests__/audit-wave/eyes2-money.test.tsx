@@ -19,6 +19,8 @@ const mockState = vi.hoisted(() => ({
   asked: null as null | (() => Promise<null | { confirmationStatus: string; err: unknown } | undefined>),
   /** the seat's transactions, newest first; null: the deposit's alone */
   history: null as null | (() => Promise<{ signature: string; slot: number; err: unknown }[]>),
+  /** the oldest node that the last question about the history would take an answer from */
+  from: undefined as number | undefined,
 }));
 
 const mockBuffers = vi.hoisted(() => vi.fn(async () => []));
@@ -55,8 +57,8 @@ function setup() {
   mockState.readSeatView.mockImplementation(async (_c: any, pool: typeof poolA, owner: PublicKey) => mkView(pool, owner));
   mockState.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [100n * U, 100n * U], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
   mockState.wallet = { publicKey: walletA, signTransaction: async (t) => t };
-  mockState.tx = { confirmationStatus: "confirmed", err: null }; mockState.asked = null; mockState.history = null;
-  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[], how?: { searchTransactionHistory?: boolean }) => { const own = await mockState.asked?.(); return { value: s.map(() => (how?.searchTransactionHistory ? (own === undefined ? mockState.tx : own) : null)) }; }, getSignaturesForAddress: async () => (mockState.history ? mockState.history() : [DEPOSIT]) }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
+  mockState.tx = { confirmationStatus: "confirmed", err: null }; mockState.asked = null; mockState.history = null; mockState.from = undefined;
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[], how?: { searchTransactionHistory?: boolean }) => { const own = await mockState.asked?.(); return { value: s.map(() => (how?.searchTransactionHistory ? (own === undefined ? mockState.tx : own) : null)) }; }, getSignaturesForAddress: async (_a: unknown, how?: { minContextSlot?: number }) => { mockState.from = how?.minContextSlot; return mockState.history ? mockState.history() : [DEPOSIT]; } }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
   const itemA = { riskCfg: cfgA, bySeat: true, seat: mkView(poolA, walletA), official: true, asset: "AAA" } as any;
   const itemB = { riskCfg: cfgB, bySeat: true, seat: mkView(poolB, walletA), asset: "BBB" } as any;
   return { riskProg, walletA, cfgB, ctx, itemA, itemB };
@@ -168,6 +170,7 @@ describe("the page is loaded again between the deposit and its order", () => {
   });
   it("a transaction that failed after the deposit changes nothing", async () => {
     expect(await again({ capital: 600n, history: async () => [{ ...AFTER, err: { InstructionError: [0, "x"] } }, DEPOSIT] })).toContain(SAID);
+    expect(mockState.from).toBe(100); // the slot of the seat that was read: no node behind it answers
   });
   for (const [what, first] of [["cannot be asked", () => Promise.reject(new Error("429"))], ["does not list the deposit yet", () => Promise.resolve([])]] as const) it(`a node whose history ${what}: the note stays and is told once it answers`, async () => {
     let n = 0; expect(await again({ capital: 600n, history: () => (n++ < 1 ? first() : Promise.resolve([DEPOSIT])) })).toBe("read"); expect(sessionStorage.length).toBe(1);
