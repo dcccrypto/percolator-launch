@@ -64,8 +64,9 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
     await p.waitForFunction((k) => k.filter((x) => !["frame", "listIn", "painted"].includes(x)).every((x) => window.__m[x] !== undefined), marks, { timeout: 60_000, polling: 100 });
   } catch { /* what was not reached stays empty */ }
   await p.waitForTimeout(2000);
-  try { m = await p.evaluate(() => ({ ...window.__m, cls: Math.round(window.__cls * 1000) / 1000, moved: window.__moved, trace: run === 0 && location.pathname === "/create" ? window.__trace : undefined, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
+  try { m = await p.evaluate(() => ({ ...window.__m, cls: Math.round(window.__cls * 1000) / 1000, moved: window.__moved, trace: window.__trace, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
   await p.waitForTimeout(path === "/markets" ? 8000 : 500);
+  if (run !== 0 || path !== "/create") delete m.trace;
   const done = [...js.values()].filter((x) => x.bytes !== undefined), t0 = Math.min(...[...js.values()].map((x) => x.at));
   const script = done.filter((x) => /\.js(\?|$)/.test(x.u) && (x.end - t0) * 1000 <= (m.app ?? 60_000));
   const twice = (part) => asked.filter((u) => u.includes(part)).length;
