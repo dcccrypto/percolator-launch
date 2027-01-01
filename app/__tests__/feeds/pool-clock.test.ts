@@ -62,6 +62,15 @@ it("a search says of that one token that it could not be checked, and still answ
   expect([a!.unchecked, a!.pools.length, b!.unchecked, b!.pools.length > 0]).toEqual([true, 0, false, true]);
 });
 
+it("a search whose read of the oracles fails says so of the tokens that have one, and still answers for the others", async () => {
+  const k = KINDS[4]!, { w, mint, pool } = made(k, 0n), other = w.add({}).mint;
+  const f = (async (u: string, i?: RequestInit) => (String(i?.body ?? "").includes(oracleKey(pool)) ? new Response("busy", { status: 429 }) : w.fetch(u, i))) as typeof fetch;
+  const [a, b] = await collectFacts([mint, other], f, [], true);
+  expect([a!.unchecked, a!.pools.length, b!.unchecked, b!.pools.length > 0]).toEqual([true, 0, false, true]);
+  resetCollectCache();
+  await expect(collectFacts([mint], f)).rejects.toThrow(UpstreamError);
+});
+
 it("Orca with an adaptive fee: an oracle account that is not the pool's is no answer", async () => {
   const k = KINDS[4]!;
   for (const spoil of [(o: Account) => null, (o: Account) => ({ ...o, owner: key() }), (o: Account) => ({ ...o, data: o.data.subarray(0, 47) }), (o: Account) => oracle(key(), 0n), (o: Account) => { o.data[0]! ^= 1; return o; }]) {
