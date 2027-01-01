@@ -217,7 +217,9 @@ export const markStopped = (age: string): string => `This market's own price was
 export const markOld = (age: string): string => `This market's own price was last updated ${age} ago and is too far from the token's price now. Openings wait for the next update. You can still close.`;
 /** from this age on (slots, about 5 minutes) the price on chain counts as old, on the chart too */
 export const MARK_OLD_SLOTS = 750n;
-export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment. You can still close.";
+export const NO_CAP = "This market's limit is 0 just now (a new market's is still being measured), so nothing new can be opened. If the price servers do not take your close, your wallet can ask for it.";
+/** a close refused for the market's limit (1024, 1051): a smaller one would not pass either. The wallet's close asks the chain and is not held to that limit */
+export const CLOSE_AT_LIMIT = "This market is at its limit, so the price servers did not take this close. Nothing happened. You can close with your wallet.";
 /** the page has only just asked: no order can be filled before two have answered */
 export const ASKING = "Asking the price servers about this market. Openings start when they answer.";
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";

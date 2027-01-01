@@ -10,7 +10,7 @@ import { ALL, FRESH_SLOTS, mayTrade, parseSeat, type Order, type Pool, type Seat
 import { mayFast, poolAlive } from "./way-out";
 import { within } from "../../within";
 import { LIFE, whyText, type Fill, type Lane } from "./servers";
-import { FORCED, LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
+import { CLOSE_AT_LIMIT, FORCED, LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void>; /** asked right before the order is signed and sent: it throws when the press is no longer what is on screen */ check?: () => void }
 export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean; /** not signed: all the money in the market that the page has worked this order out with, what the wallet adds included (0 or none: not said) */ of?: bigint }
@@ -68,6 +68,9 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   try { await before; return await oneOrder(d, seat, w, stage, over); } finally { over(); }
 }
 
+/** the program's codes for a market at its limit */
+const AT_LIMIT = new Set(["1024", "1051"]);
+
 /** `seat`: as last read. Its number must be the current one: a stale one is refused by the servers and by the program, never filled twice. */
 async function oneOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /** when it was read */ slot?: bigint }, w: Wish, stage: ((s: Stage) => void) | undefined, /** nothing of it is out any more, or the next one knows from when on it may be signed */ over: () => void): Promise<End> {
   const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
@@ -86,8 +89,11 @@ async function oneOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /*
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
   const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
   let named: string | undefined;
+  /** the words for a refusal: a close that the limit stops is not told to try a smaller one */
+  const saidOf = (why: string | undefined) => (w.reduceOnly && why !== undefined && AT_LIMIT.has(why) ? CLOSE_AT_LIMIT : whyText(why));
   d.check?.();
-  const out = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(whyText(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
+  const sent = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(saidOf(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
+  const out = sent.kind === "refused" && w.reduceOnly && AT_LIMIT.has(sent.why) ? { ...sent, text: CLOSE_AT_LIMIT } : sent;
   // refused for good (two will never sign it): the next one, a close too, goes at once, with the same number. Should one of the two be wrong, at most one of both orders fills
   const unsigned = out.kind === "refused" && out.why !== "number";
   if (out.kind !== "away" && !unsigned && o.lastSlot >= first) endsOf(d.lane).set(id, { seq: o.seq, last: o.lastSlot });
@@ -126,7 +132,7 @@ async function oneOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /*
   }
   if (!open) return out;
   const why = out.kind === "late" ? out.why : undefined;
-  return why && why !== "busy" ? { kind: "refused", why, text: whyText(why) } : { kind: "refused", why: "late", text: why ? noText(why) : LATE };
+  return why && why !== "busy" ? { kind: "refused", why, text: saidOf(why) } : { kind: "refused", why: "late", text: why ? noText(why) : LATE };
 }
 
 /**
