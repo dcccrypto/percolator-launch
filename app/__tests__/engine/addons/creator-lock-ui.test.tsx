@@ -65,7 +65,7 @@ describe("who still holds, and the close that anybody may send", () => {
   });
   it("without a notice they are not asked for", async () => { await panel({ lock: { end: null, ended: false, now: NOW } }); expect(q("lpw-holders")).toBeNull(); expect(q("lpw-holders-wait")).toBeNull(); });
   it("after the date the button closes them, on this market", async () => {
-    await panel({ locked: true, lock: { end: NOW, ended: true, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toContain("yours too if you have one here"); fireEvent.click(await screen.findByTestId(`lpw-close-left-${id}`)); expect(close).toHaveBeenCalledWith(CFG);
+    await panel({ locked: true, lock: { end: NOW, ended: true, now: NOW } }); expect((await screen.findByTestId(`lpw-holders-${id}`)).textContent).toContain("yours with them if you have one here"); fireEvent.click(await screen.findByTestId(`lpw-close-left-${id}`)); expect(close).toHaveBeenCalledWith(CFG);
   });
   it("a day without a price before the date: the market can be ended here", async () => { await panel({ end: 0n, lock: { end: NOW + 90_000n, ended: false, now: NOW } }); fireEvent.click(q("lpw-end")!); expect(end).toHaveBeenCalledWith(CFG); });
   it("the press plans the close of this market for this wallet", async () => {
