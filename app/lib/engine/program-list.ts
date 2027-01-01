@@ -20,7 +20,7 @@ export const PROGRAMS: Record<string, About> = {
   risk_controller: { title: "Leverage", what: "The market's own pool takes the other side of trades, with limits that follow its money.", path: "companions/Companions/RiskController.lean" },
   buffer_tranche: { title: "Creator's first-loss stake", what: "Puts a creator's money first in line for losses. This site does not use it.", path: "companions/Companions/BufferTranche.lean" },
   push_feed: { title: "Price feed", what: "Price servers post a token's price here; it counts when enough of them agree.", path: "companions/Companions/PushFeed.lean" },
-  opening_stake: { title: "Opening stake", what: "Holds the creator's opening stake until the market ends, or their public notice has run out and nobody trades against it.", path: "companions/Companions/OpeningStake.lean" },
+  opening_stake: { title: "Opening stake", what: "Holds the creator's opening stake until the market ends, or their public notice has run out and nobody holds a position against it.", path: "companions/Companions/OpeningStake.lean" },
 };
 
 /** a name as the deployment config or the adapter writes it (`push_feed`, `pushFeed`) */
