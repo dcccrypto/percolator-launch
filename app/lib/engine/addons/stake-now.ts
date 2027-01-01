@@ -9,7 +9,7 @@ import { ANSWER_MS, within } from "../within";
 import { feeShare, type AtEnd } from "./launcher/at-end";
 
 /** `waiting`: kept for a stake that is worth nothing as read: what waits in its market. `unsure`: given back as it was read, because its market or what waits in it could not be read in time */
-export type Stake = StakeView & { waiting?: Waiting; unsure?: true; /** its market has ended and keeps the stakers' part of the fees: not in `worth`, which is the buffer's alone */ atEnd?: AtEnd; /** an opening stake in its lock: its part of the kept fees, which the lock's way out does not take */ leftBehind?: bigint; /** its market has not ended and will keep the stakers' part when it does */ keeps?: true };
+export type Stake = StakeView & { waiting?: Waiting; unsure?: true; /** its market has ended and keeps the stakers' part of the fees: not in `worth`, which is the buffer's alone */ atEnd?: AtEnd; /** an opening stake in its lock: its part of the kept fees, which the lock's way out does not take */ leftBehind?: bigint; /** its market has not ended and will keep the stakers' part when it does */ keeps?: true; /** its market has ended, and whether something of its fees stays behind was not read. `part`: what the market keeps, where that is read */ unread?: { part?: bigint } };
 
 /** the wait for what waits in a market: 8 s, not 5. A wait of 4 s can lie inside it, for the length of the launcher's program */
 const WAITING_MS = 8_000;
@@ -18,10 +18,11 @@ const WAITING_MS = 8_000;
 const unsure = <S extends StakeView>(s: S): S & Stake => ({ ...s, unsure: true });
 
 /** `toBuffer`: what a payout in front puts into the buffer. `resolved`: the request's limit does not count */
-export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuffer?: bigint; atEnd?: AtEnd; keeps?: true }): S & Stake {
+export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuffer?: bigint; atEnd?: AtEnd; keeps?: true; unread?: { part?: bigint } }): S & Stake {
   const add = x.toBuffer ?? 0n, lift = x.resolved && !!s.request;
   if (x.atEnd) s = { ...s, atEnd: x.atEnd };
   if (x.keeps) s = { ...s, keeps: true };
+  if (x.unread) s = { ...s, unread: x.unread };
   if (add === 0n && !lift) return s;
   const total = s.pool.pool?.totalShares ?? 0n, money = s.pool.money + add;
   return {
@@ -47,7 +48,7 @@ export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stak
       if (!w) return s;
       const atEnd = keptFor(s, w.atEnd), leftBehind = atEnd ? 0n : feeShare(w.atEnd, s.receipt.shares, s.pool.pool?.totalShares ?? 0n);
       if (leftBehind > 0n) s = { ...s, leftBehind };
-      return s.worth > 0n ? asPaid(s, { resolved: w.resolved, atEnd, keeps: w.keeps }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n, atEnd, keeps: w.keeps }), waiting: w };
+      return s.worth > 0n ? asPaid(s, { resolved: w.resolved, atEnd, keeps: w.keeps, unread: w.unread }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n, atEnd, keeps: w.keeps, unread: w.unread }), waiting: w };
     } catch { unread(); return unsure(s); }
   }));
 }

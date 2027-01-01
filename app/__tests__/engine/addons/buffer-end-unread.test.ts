@@ -76,7 +76,22 @@ it("the sum is said where the record is read, and said again when more is read t
   await expect(planBufferTake(ctx, { ...at, unreadTold: {} })).rejects.toThrow("$41.60");
   await expect(planBufferTake(ctx, { ...at, unreadTold: { yours: 1n * U } })).rejects.toThrow("$41.60");
 });
+it("the lock exit and the used-up stake say the sum too", async () => {
+  delete accounts[cfgKey.toBase58()]; h.stake = stake(100n);
+  await expect(planLockedTake(ctx, at)).rejects.toThrow("$40.00 as far as it is read");
+  h.stake = stake(0n);
+  await expect(planBufferClose(ctx, at)).rejects.toThrow("$40.00 as far as it is read");
+});
 it("a market that does not name the Clock keeps nothing whatever is read: nothing is said of it", async () => {
   h.stake = stake(100n); lists = [[]]; h.market = { ...(h.market as object), rentTo: creator };
   expect((await planBufferTake(ctx, at)).instructions.map(nameOf)).toEqual(["token account", "pool"]);
+});
+// the first look has its limit of 8 s and so has the second, which reads the record and the configs again
+it("a node silent about an ended market: after 16 s the press says so, and nothing is built", async () => {
+  h.stake = stake(100n); vi.useFakeTimers();
+  const quiet = (["getProgramAccounts", "getMultipleAccountsInfo", "getAccountInfo"] as const).map((m) => vi.spyOn(conn, m).mockImplementation(() => new Promise<never>(() => {})));
+  let got: unknown; void planBufferTake(ctx, at).then((p) => { got = p; }, (e: Error) => { got = e.message; });
+  await vi.advanceTimersByTimeAsync(15_999); expect(got).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1); expect(got).toBe("The network did not answer in time.");
+  quiet.forEach((q) => q.mockRestore()); vi.useRealTimers();
 });

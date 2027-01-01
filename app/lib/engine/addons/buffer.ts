@@ -144,8 +144,19 @@ export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehi
 export type Alone = boolean | "refused";
 /** said before a way out of a market that will keep the stakers' part of the fees, while it has not ended: what is signed then can land after the end */
 export const END_MAY_COME = "If this market ends before your withdrawal lands, fees that are still on their way stay with the others.";
+/** said before a used-up stake of such a market is given up */
+export const GIVES_UP_LATER = "When this market ends, a part of its fees can still be yours. Getting the SOL back gives that up.";
 /** the page had not said it: nothing is signed until it was said */
-export class EndMayCome extends Error { constructor() { super(`${END_MAY_COME} Press again to withdraw. Nothing was sent.`); } }
+export class EndMayCome extends Error { constructor(said = `${END_MAY_COME} Press again to withdraw.`) { super(`${said} Nothing was sent.`); } }
+/** said in an ended market of which it is not read whether something stays behind. `yours`: this stake's part of what the market keeps, where that much was read */
+export const mayStayBehind = (yours?: bigint): string => `This market has ended, and what it keeps for stakers could not be read: up to your part of the waiting fees may stay behind${yours !== undefined && yours >= CENT ? `, ${usdText(yours)} as far as it is read` : ""}. This cannot be fetched later.`;
+/** what the page has said with a way out of such a stake */
+export interface UnreadTold { yours?: bigint }
+export class NotAllRead extends Error { readonly told: UnreadTold; constructor(yours?: bigint) { super(`${mayStayBehind(yours)} Press again: it is read once more first. Nothing was sent.`); this.told = { yours }; } }
+/** not said yet, or more is read to stay behind than was said */
+const unsaid = (yours: bigint | undefined, told: UnreadTold | undefined): boolean => !told || (yours !== undefined && yours >= CENT && (told.yours === undefined || yours > mostLeft(told.yours)));
+/** this stake's part of what an ended market keeps, where only the record could be read */
+export const unreadPart = (s: Stake, shares: bigint = s.receipt.shares): bigint | undefined => { const all = s.pool.pool?.totalShares ?? 0n, part = s.unread?.part; return part === undefined || all === 0n ? undefined : (part * shares) / all; };
 /** a stake in the lock takes no part of the kept fees: said with the amount before it leaves */
 export const lockLeaves = (part: bigint): string => `The market has ended and kept part of its fees for stakers. A stake in the lock cannot take its part, ${usdText(part)}: it stays behind when you withdraw. Press again to withdraw without it. Nothing was sent.`;
 export class LockLeaves extends Error { readonly part: bigint; constructor(part: bigint) { super(lockLeaves(part)); this.part = part; } }
@@ -160,7 +171,10 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   // the market as it was read together with the stake: one state of the chain
   const waits = (part: boolean) => waitingIn(ctx, s.pool.market, s.pool.marketId, read?.account(s.pool.market), part);
   // the second look has its limit too: of an ended market it still asks the node for the configs and the record
-  const w = await within(waits(true), PART_MS).catch(() => within(waits(false), PART_MS));
+  const look = () => within(waits(true), PART_MS).catch(() => waits(false));
+  let w = await look();
+  // not read whether something stays behind: every list and account is read again before anything is built
+  if (w?.unread) { invalidateReads(); w = await look(); }
   let left = alone === "refused";
   // in an ended market that keeps the stakers' part nothing goes into the buffer, so a request needs no payout in front; a way out does, or the program refuses it (1137)
   const pay = alone || !w?.fees || (w.atEnd && asking) ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
@@ -168,7 +182,7 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   const stays = !w?.atEnd && !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
   if (stays && hangs) throw new Error(NEEDS_PAYOUT);
   if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
-  const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n, atEnd: w?.atEnd, keeps: w?.keeps }));
+  const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n, atEnd: w?.atEnd, keeps: w?.keeps, unread: w?.unread }));
   // a used-up stake that is given up here has no part in them (above): there is nothing to tell
   if (!pay) return stays && !closing ? { ...plan, feesStay: true, waiting: w!.fees, own: ownPart(s, w!, goes ?? s.request?.shares ?? s.receipt.shares) } : plan;
   const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
@@ -258,7 +272,7 @@ export async function planBufferAgain(ctx: AddonsContext, a: At): Promise<Engine
 }
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
-export async function planBufferClose(ctx: AddonsContext, a: At, alone: Alone = false): Promise<OutPlan> {
+export async function planBufferClose(ctx: AddonsContext, a: At & { /** the page has said `GIVES_UP_LATER` */ told?: boolean; /** it has said `mayStayBehind` */ unreadTold?: UnreadTold }, alone: Alone = false): Promise<OutPlan> {
   const k = keys(ctx), got = await readStake(ctx.conn, k, a.receipt);
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
     // used up in the buffer in an ended market that keeps: Leave, with what of the fees is still its. Also while nothing is kept yet: fees that
@@ -267,6 +281,8 @@ export async function planBufferClose(ctx: AddonsContext, a: At, alone: Alone = 
       const { mint } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner);
       return { label: feesOf(now) > 0n ? "withdraw your part of the fees" : "close the used-up stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), await leaveOf(ctx, now, now.atEnd, a, { dest, shares: 0n, least: 0n }), insCloseReceipt(k.insuranceModule, a)] };
     }
+    if (now.unread && unsaid(unreadPart(now), a.unreadTold)) throw new NotAllRead(unreadPart(now));
+    if (now.keeps && !a.told) throw new EndMayCome(`${GIVES_UP_LATER} Press again to get it back all the same.`);
     return { label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner }) };
   }, true);
 }
@@ -282,12 +298,13 @@ const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { m
  * All that was asked for, and the empty receipt's rent when nothing stays. What it pays is read again at the press: the program fixes the most it pays when the money is asked for, so after a
  * gain it is less than the shares are worth (`gainLeft`), and that is no reason to refuse. `shown`: the amount on the button; for clearly less than that nothing is sent.
  */
-export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint; /** the page has said `END_MAY_COME` */ told?: boolean }, alone: Alone = false): Promise<OutPlan> {
+export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint; /** the page has said `END_MAY_COME` */ told?: boolean; /** it has said `mayStayBehind` */ unreadTold?: UnreadTold }, alone: Alone = false): Promise<OutPlan> {
   const k = keys(ctx), { mint, vault } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), got = await readStake(ctx.conn, k, a.receipt), { stake } = got;
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
     const q = quotePayout(now), { payout, shares } = q, min = lessOne(payout), fees = feesOf(now, shares);
     if (a.shown !== undefined && payout + fees < lessOne(a.shown)) throw paidLess({ payout: payout + fees, worth: q.worth + fees }, a.shown);
     const close = stake.request?.shares === stake.receipt.shares ? [insCloseReceipt(k.insuranceModule, a)] : [];
+    if (now.unread && unsaid(unreadPart(now, shares), a.unreadTold)) throw new NotAllRead(unreadPart(now, shares));
     if (now.keeps && !a.told) throw new EndMayCome();
     // an ended market that keeps the stakers' part: the pool's shares and their part of it leave in one instruction, also while nothing is kept yet: a
     // payout that lands first would put their part out of the reach of the pool's own way
@@ -312,7 +329,7 @@ export async function planLockedAsk(ctx: AddonsContext, a: At, alone: Alone = fa
   return behindPayout(ctx, a.owner, got, alone, async () => ({ label: "ask to withdraw your opening stake", signers: [], instructions: [askLocked(lock, on)] }), false, true);
 }
 /** `said`: the sum that the page has told the person stays behind, once the market has ended; `told`: it has said `END_MAY_COME`, before that */
-export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigint; said?: bigint; told?: boolean }, alone: Alone = false): Promise<OutPlan> {
+export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigint; said?: bigint; told?: boolean; unreadTold?: UnreadTold }, alone: Alone = false): Promise<OutPlan> {
   const { lock, got, mint, on } = await lockAt(ctx, a), dest = getAssociatedTokenAddressSync(mint, a.owner);
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
     const q = quotePayout(now), { payout, shares } = q;
@@ -320,6 +337,7 @@ export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigin
     // the end as it was read at this press: the page may not have seen it, or not the sum
     const behind = feeShare(now.atEnd, shares, now.pool.pool?.totalShares ?? 0n);
     if (behind >= CENT && (a.said === undefined || behind > mostLeft(a.said))) throw new LockLeaves(behind);
+    if (now.unread && unsaid(unreadPart(now, shares), a.unreadTold)) throw new NotAllRead(unreadPart(now, shares));
     if (now.keeps && !a.told) throw new EndMayCome();
     return { label: "withdraw your opening stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), takeLocked(lock, { ...on, dest, shares, minPayout: lessOne(payout) })] };
   });
