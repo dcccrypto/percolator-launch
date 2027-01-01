@@ -10,7 +10,7 @@
  */
 import type { ChartTheme } from "@/hooks/useChartTheme";
 import type { OverlayPrefs } from "@/lib/chart-overlays";
-import { ESTIMATE_LABEL } from "@/lib/entry-price-display";
+import { ESTIMATE_LABEL } from "@/lib/estimate-label";
 import type { TvChartApi, TvEntityId } from "./types";
 
 export type LineKind = "mark" | "live" | "liq" | "entry" | "close";

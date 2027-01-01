@@ -20,7 +20,7 @@ vi.mock("@/hooks/useStakeWithdrawByPool", () => ({ useStakeWithdrawByPool: () =>
 vi.mock("@/components/market/MarketLogo", () => ({ MarketLogo: () => null }));
 vi.mock("@/components/wallet/ConnectWalletCta", () => ({ ConnectWalletCta: ({ label }: { label: string }) => <button>{label}</button> }));
 
-import StakePage from "@/app/stake/page";
+import StakePage from "@/app/stake/RustPage";
 import { V22_COPY } from "@/lib/v22/copy";
 
 const SLAB = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";

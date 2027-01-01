@@ -8,7 +8,7 @@ import fs from "fs";
 import path from "path";
 import { depositInputMessage } from "@/lib/deposit-guard";
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/page.tsx"), "utf8");
+const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/RustPage.tsx"), "utf8");
 
 describe("pool row name cell on a narrow screen", () => {
   it("stacks the name and its notes below md, one line from md up", () => {

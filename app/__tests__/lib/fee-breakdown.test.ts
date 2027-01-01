@@ -74,7 +74,7 @@ describe("stakers are paid the insurance fee leg (E2E B4)", () => {
   });
   it("no page says stakers earn 0% any more", () => {
     const src = (f: string) => readFileSync(join(process.cwd(), f), "utf8");
-    for (const f of ["app/stake/page.tsx", "components/FeeBreakdown.tsx", "lib/fee-breakdown.ts"]) {
+    for (const f of ["app/stake/RustPage.tsx", "components/FeeBreakdown.tsx", "lib/fee-breakdown.ts"]) {
       expect(src(f)).not.toMatch(/genuinely 0%|0% by design|not a fee-earning position|do NOT receive this share/);
     }
   });

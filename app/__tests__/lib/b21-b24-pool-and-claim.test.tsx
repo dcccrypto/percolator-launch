@@ -239,7 +239,7 @@ describe("B24: a P3 senior claim refused with 21 is not blamed on open PnL", () 
   });
   it("both Earn panels pass the bound flag", () => {
     expect(read("components/earn/VaultDepositRail.tsx")).toContain("p3Bound={marketLimits.vaultLp?.bound === true}");
-    expect(read("app/earn/[slab]/page.tsx")).toContain("p3Bound={earnLimits.vaultLp?.bound === true}");
+    expect(read("app/earn/[slab]/RustPage.tsx")).toContain("p3Bound={earnLimits.vaultLp?.bound === true}");
     expect(read("components/earn/DepositWithdrawPanel.tsx")).toContain("earnErrorMessage(e, 'claim', { p3Bound })");
   });
 });

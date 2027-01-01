@@ -12,6 +12,8 @@ import { PositionsRoom } from "./PositionsRoom";
 import { PhoneBar, RISK_TEXT, StatusLine } from "./StatusLine";
 import { TopBar } from "./TopBar";
 import { isBare, isTerminal } from "./places";
+// the list of pages asks for the code of the page that is open as soon as it runs: with the frame it runs before the route's own file is here
+import "../app/pages";
 
 /** the radio of the old site: on the start page only */
 const MusicPlayer = dynamic(() => import("@/components/ui/MusicPlayer").then((m) => m.MusicPlayer), { ssr: false });

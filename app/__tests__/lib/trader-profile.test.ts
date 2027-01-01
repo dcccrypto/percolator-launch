@@ -30,7 +30,7 @@ describe("shortWallet / traderPath", () => {
 
 describe("leaderboard links each trader to their profile", () => {
   it("renders the trader cell as a Link to traderPath(entry.trader)", () => {
-    const src = readFileSync(join(__dirname, "../../app/leaderboard/page.tsx"), "utf8");
+    const src = readFileSync(join(__dirname, "../../app/leaderboard/RustPage.tsx"), "utf8");
     expect(src).toContain('import { traderPath } from "@/lib/trader-profile";');
     expect(src).toContain("href={traderPath(entry.trader)}");
   });

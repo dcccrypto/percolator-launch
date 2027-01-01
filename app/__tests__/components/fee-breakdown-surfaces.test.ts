@@ -22,7 +22,7 @@ const code = (src: string) =>
 
 const CREATE = read("components/create/StepControlRoom.tsx");
 const EARN = read("components/earn/EarnHeader.tsx");
-const STAKE = read("app/stake/page.tsx");
+const STAKE = read("app/stake/RustPage.tsx");
 const TICKET = read("components/trade/OrderTicket.tsx");
 
 describe("every audience is shown where the fee goes", () => {

@@ -53,7 +53,7 @@ vi.mock("@/hooks/useStakeWithdrawByPool", () => ({ useStakeWithdrawByPool: () =>
 vi.mock("@/components/market/MarketLogo", () => ({ MarketLogo: () => null }));
 vi.mock("@/components/wallet/ConnectWalletCta", () => ({ ConnectWalletCta: ({ label }: { label: string }) => <button>{label}</button> }));
 
-import StakePage from "@/app/stake/page";
+import StakePage from "@/app/stake/RustPage";
 import * as hookModule from "@/hooks/useStakeFirstLoss";
 
 function apiPool(stakeKind?: "first-loss" | "fee-only") {

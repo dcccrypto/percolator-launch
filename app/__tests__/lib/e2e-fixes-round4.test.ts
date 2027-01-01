@@ -35,7 +35,7 @@ describe("B5: Earn shows the CHARGED fee (trade_fee_base_bps), not the matcher's
     expect(chargedTradeFeeLabel(null)).toBeNull();
   });
   it("both Earn surfaces read it from the slab", () => {
-    for (const f of ["app/earn/[slab]/page.tsx", "components/earn/VaultDepositRail.tsx"]) {
+    for (const f of ["app/earn/[slab]/RustPage.tsx", "components/earn/VaultDepositRail.tsx"]) {
       expect(src(f)).toContain("chargedTradeFeeLabel(slabRaw ? decodeMarketEngineView(slabRaw)?.tradeFeeBaseBps : null)");
       expect(src(f)).not.toMatch(/tradingFeeBps \?\? 10\) \/ 100\)\.toFixed\(2\)/);
     }
@@ -56,7 +56,7 @@ describe("B6: trade page copy", () => {
 
 describe("B17: the P3 tranche card is on the market's own Earn page", () => {
   it("/earn/[slab] mounts EarnTrancheCardView with the page's limits + view", () => {
-    const s = src("app/earn/[slab]/page.tsx");
+    const s = src("app/earn/[slab]/RustPage.tsx");
     expect(s).toContain("<EarnTrancheCardView");
     expect(s).toContain("const earnLimits = useMarketLimits(slabAddress);");
     expect(s).toContain("earnViewFromLimits(earnLimits, lpVaultState.backingNavAtoms, lpVaultState.userLpBalance, undefined, lpValuation.value)");
