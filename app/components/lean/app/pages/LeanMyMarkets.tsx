@@ -11,7 +11,7 @@ import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { endSlots } from "@/lib/engine/addons/seat/way-out";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { isOver, marketGroup } from "@/lib/engine/addons/views/market-order";
-import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
+import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, isOverAt, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
@@ -42,7 +42,7 @@ function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wa
     <div data-testid={`lean-my-closed-${id}`} className={block}>
       <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>Closed · <AddressLine bare address={id} label="address" /></>} />
       <p className="mt-2">{c.lock ? "It was not found on the network any more. Money left in its vault may still be paid, but not before 7 days after the creator's public notice." : "It was not found on the network any more. Money left in its vault may still be paid: press Withdraw to find out."}</p>
-      <div className={tiles}>{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
+      <div className={tiles}>{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} over /> : null}
         {c.lpAuth && c.lpAuth.equals(wallet) ? <div className="col-span-2 [&>div]:mt-0"><WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /></div> : null}</div>
     </div>
   );
@@ -144,7 +144,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
               ) : null}
             </Card>
           )}
-        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} over={(k) => !!m.items?.some((x) => x.address.toBase58() === k && isOver(x))} /> : null}
+        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} over={(k) => isOverAt(m.items, k)} /> : null}
       </div>
     </DeploymentGate>
   );

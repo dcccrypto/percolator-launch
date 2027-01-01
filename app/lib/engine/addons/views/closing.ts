@@ -43,7 +43,7 @@ export const NOT_CLOSED_YET = "This market has not reached its closing date yet.
 export const NOBODY_LEFT = "Nobody has a position here any more. Nothing was sent.";
 export const HOLDERS_UNREAD = "The positions here could not all be read. Try again in a moment. Nothing was sent.";
 export const NOT_ALL_TRIED = "The program closes none of the positions that were tried right now, and there are more here than one press can try. Press again to try others. Nothing was sent.";
-export const ONLY_DUST = "What is left here is too small for this button. Anybody can clear it on the network; this page has no button for that yet. Nothing was sent.";
+export const ONLY_DUST = "What is left here is too small to be closed as a position. Nothing was sent.";
 /** the test run says no more than that none was closed: why is the program's own rule, and that can change with an update of it, so each reason is a "can" */
 export const NONE_TAKEN = "The program closes none of them right now. The price on chain can be too old or too far from the token's, or what is left can be more than the vault takes over at once. Try again in a minute. Nothing was sent.";
 
@@ -54,9 +54,9 @@ const MOST = 7, MOST_PRICED = 4;
 const TRIES = 12, LAST_CALL = 86_400n;
 /** from another place in the list each time, so that one more press tries others */
 const turned = <T,>(l: T[]): T[] => { const k = Math.floor(Math.random() * l.length); return [...l.slice(k), ...l.slice(0, k)]; };
-/** by turns from both sides, so that what a group holds of the one is near what it holds of the other: they close at one mark, and what that mark is behind the token's price is then paid mostly by one side to the other, not by the vault. `mine` goes first */
-function paired(l: readonly Holder[], mine: readonly Holder[]): Holder[] {
-  const rest = { long: l.filter((h) => h.side === "long"), short: l.filter((h) => h.side === "short") }, out: Holder[] = [...mine]; let more = mine.reduce((n, h) => n + (h.side === "long" ? h.notional : -h.notional), 0n); // longs less shorts, at the mark
+/** by turns from both sides, so that what a group holds of the one is near what it holds of the other: they close at one mark, and what that mark is behind the token's price is then paid mostly by one side to the other, not by the vault */
+function paired(l: readonly Holder[]): Holder[] {
+  const rest = { long: l.filter((h) => h.side === "long"), short: l.filter((h) => h.side === "short") }, out: Holder[] = []; let more = 0n; // longs less shorts, at the mark
   while (rest.long.length || rest.short.length) { const h = (more > 0n ? rest.short.shift() ?? rest.long.shift() : more < 0n ? rest.long.shift() ?? rest.short.shift() : (rest.long[0]?.notional ?? -1n) >= (rest.short[0]?.notional ?? -1n) ? rest.long.shift() : rest.short.shift())!; out.push(h); more += h.side === "long" ? h.notional : -h.notional; }
   return out;
 }
@@ -71,7 +71,7 @@ async function openAfter(ctx: AddonsContext, cfg: PublicKey, payer: PublicKey, i
   const after = value.accounts?.[0]?.data?.[0]; return value.err || !after ? null : openIn(Buffer.from(after, "base64"));
 }
 /**
- * Anybody, after the end: closes positions, up to seven in one transaction, the largest first (from a day after the end on, when the mark can be far behind, both sides together: `paired`), whoever presses among the first, and the next ones when it takes none of those; the next press goes on. The program leaves out a position it does not close now
+ * Anybody, after the end: closes positions, up to seven in one transaction, the largest first (from a day after the end on, when the mark can be far behind, both sides together: `paired`) and the next ones when it takes none of those; the next press goes on. The program leaves out a position it does not close now
  * without an error, so a transaction that would close nobody is found by its test run and never sent. Somebody who was quicker makes it close fewer, or nobody: that is no error either.
  */
 export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan & { closes: number }> {
@@ -79,8 +79,8 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
   if (end === null || now === null || now < end) throw new Error(NOT_CLOSED_YET);
   const [{ list: all, whole }, proof] = await Promise.all([holdersOf(ctx, pool), feedProofOf(ctx, pool.market, pool)]);
   if (!all.length) throw new Error(whole ? NOBODY_LEFT : HOLDERS_UNREAD);
-  // (whoever presses is in the first group, and the page says so: were theirs left out, the vault would take the place of those they win from)
-  const real = all.filter((h) => !h.dust), mine = real.filter((h) => h.wallet.equals(a.wallet)), others = real.filter((h) => !mine.includes(h)), list = now >= end + LAST_CALL ? paired(others, mine) : [...mine, ...others];
+  // (whoever presses is closed with the others, and the page says so: were theirs left out, the vault would take the place of those they win from)
+  const real = all.filter((h) => !h.dust), list = now >= end + LAST_CALL ? paired(real) : real;
   if (!list.length) throw new Error(whole ? ONLY_DUST : HOLDERS_UNREAD);
   if (!proof) throw new Error(HOLDERS_UNREAD);
   const before = openIn(data), close = (l: readonly Holder[]) => PO.closeUnder(pool, { relayCfg: proof.relayCfg, source: proof.feed, seats: l.map((h) => ({ seat: h.seat, portfolio: h.portfolio })) });
@@ -95,5 +95,5 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
     if (after !== null && after < before) return { label: "close open positions", signers: [], instructions, closes: l.length };
   }
   if (tries.length > TRIES) throw new Error(NOT_ALL_TRIED);
-  throw new Error(now >= end + LAST_CALL ? NONE_TAKEN_LATE : NONE_TAKEN);
+  throw new Error(NONE_TAKEN);
 }

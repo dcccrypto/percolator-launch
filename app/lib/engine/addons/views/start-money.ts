@@ -63,5 +63,5 @@ export const START_REFILL = "What you add first fills up what you started with, 
 export const LOCK_START = "The money you start with stays in until 7 days after a public notice.";
 /** from the end on anybody may close positions (closing.ts). Which ones the program takes, and when, is its own rule, so no sentence here names a time */
 export const WHO_CLOSES = "From that date anybody may close them: there is a button for it on your market's page. The program closes a position only at a recent price, and can refuse while the market's price is far from the token's, so it can take more than one try.";
-export const LOCK_RULE = `Only you can give the notice, on your market's page, and it cannot be taken back. From the date it sets nobody can open. You can take your money out once nobody has a position, and there is no time limit on that wait. ${WHO_CLOSES} The market ending does not free it sooner.`;
+export const LOCK_RULE = `Only you can give the notice, on your market's page, and it cannot be taken back. From the date it sets nobody can open. You can take your money out once nobody has a position, which can be some time after the date. ${WHO_CLOSES} The market ending does not free it sooner.`;
 export const LOCK_REFILL = "What you add is locked too.";

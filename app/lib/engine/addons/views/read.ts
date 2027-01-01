@@ -21,7 +21,8 @@ import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CF
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
 import type { RelayCfg } from "./types";
-import { clockSecs, lockOf } from "./lock";
+import { clockKept, clockSecs, lockOf } from "./lock";
+import { isOver } from "./market-order";
 
 export interface MarketItem {
   address: PublicKey;
@@ -227,7 +228,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   }
   const noticed = [...rcParsed.values()].some((x) => x.lock && x.lock.end !== null); if (noticed) want.push(SYSVAR_CLOCK_PUBKEY); // only where a closing date asks for it
   await cycle.prefetch(want); // a failed batch fails the read (retried with backoff), never one request per account
-  const chainNow = noticed ? clockSecs((await ctx.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed").catch(() => null))?.data) : null;
+  const chainNow = noticed ? clockKept(ctx0.conn, clockSecs((await ctx.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed").catch(() => null))?.data)) : null;
   const lockNow = (l: { end: bigint | null }) => (l.end === null ? l : { ...l, now: chainNow });
   const out: MarketItem[] = [];
   const closed: ClosedMarket[] = [];
@@ -325,6 +326,8 @@ export function visibleItems(items: MarketItem[], owner: PublicKey | null): Mark
 /** the markets that were read and are on no list: only for whoever comes with the address of one, which must open and say that it only closes */
 const asideBy = new WeakMap<MarketItem[], MarketItem[]>();
 export const asideOf = (items: readonly MarketItem[] | undefined, market: string | null | undefined): MarketItem | undefined => (items && market ? asideBy.get(items as MarketItem[])?.find((x) => x.address.toBase58() === market) : undefined);
+/** nobody opens in this market again (market-order.ts isOver); also one that is on no list, as one whose vault its creator has emptied */
+export const isOverAt = (items: readonly MarketItem[] | undefined, market: string): boolean => { const it = items?.find((x) => x.address.toBase58() === market) ?? asideOf(items, market); return !!it && isOver(it); };
 /** the same markets, each as `f` makes it */
 export const mapAside = (to: MarketItem[], f: (it: MarketItem) => MarketItem): MarketItem[] => { const a = asideBy.get(to); if (a) asideBy.set(to, a.map(f)); return to; };
 /** as one string, for SWR: a read that differs only in the markets off the list */
