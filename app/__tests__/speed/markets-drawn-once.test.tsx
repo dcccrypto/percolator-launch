@@ -52,3 +52,8 @@ it("what was traded is asked for by the <head> script, once, and the list takes 
   const ok = fetch; vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); })); boot("/markets"); await vi.advanceTimersByTimeAsync(50); vi.stubGlobal("fetch", ok); await open(); expect(stats()).toBe(2); expect(rows()[0]).toContain("BBB");
   window.history.replaceState(null, "", "/"); delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__;
 });
+it("an early answer that hangs is asked for anew after two seconds, and not waited for longer", async () => {
+  const stats = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).includes("index-stats")).length; answer({ volume: { [B.toBase58()]: 900 } });
+  (window as unknown as Record<string, unknown>).__LEAN_BOOT__ = { t0: Date.now(), stats: new Promise(() => {}) }; picture(true); await open(); expect(stats()).toBe(0);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_100); }); expect(stats()).toBe(1); expect(rows()[0]).toContain("BBB"); delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__;
+});

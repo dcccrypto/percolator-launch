@@ -30,10 +30,11 @@ const MEMO_MS = 15_000, MAX = 500;
 type Bars = Required<Pick<BarsFile, "at" | "kind" | "pic">>;
 const memo = new Map<string, { got: number; bars: Bars }>(), flights = new Map<string, Promise<Bars | null>>();
 
-/** null = none to show: no bars, another unit's, or the source is silent and the last good ones are too old */
-export async function barsOf(k: string, [path, mark]: At, markFresh: boolean, urlOf: (path: string) => string | null): Promise<Bars | null> {
+/** null = none to show: no bars, another unit's, or the source is silent and the last good ones are too old. `may`: asked once before a read that this call would start (lib/chart-allowance.ts); no = the last good ones */
+export async function barsOf(k: string, [path, mark]: At, markFresh: boolean, urlOf: (path: string) => string | null, may: () => boolean = () => true): Promise<Bars | null> {
   const had = memo.get(k);
   if (had && cacheAgeMs(had.got) < MEMO_MS) return young(had.bars);
+  if (!flights.has(k) && !may()) return young(had?.bars ?? null);
   const now = await joinFlight(flights, k, () => read(path, mark, markFresh, urlOf).catch((e: unknown) => { console.warn("[bars] not read:", e instanceof Error ? e.message : e, e instanceof Error && e.cause instanceof Error ? e.cause.message : ""); return null; }));
   if (now) boundedSet(memo, k, { got: Date.now(), bars: now }, MAX);
   return young(now ?? had?.bars ?? null);

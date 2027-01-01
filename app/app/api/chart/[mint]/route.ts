@@ -45,7 +45,7 @@ import { registeredPoolForSlab } from "@/lib/registered-pool";
 import { boundedSet } from "@/lib/bounded-map";
 import { geckoFetch, getGeckoConfig } from "@/lib/gecko-fetch";
 import { joinFlight } from "@/lib/join-flight";
-import { callerAllowance } from "@/lib/caller-allowance";
+import { candleReads as fetches, coldMints } from "@/lib/chart-allowance";
 import { getClientIp } from "@/lib/get-client-ip";
 
 export const dynamic = "force-dynamic";
@@ -125,10 +125,6 @@ const poolCache = new Map<string, { pool: string | null; at: number }>();
 const candleCache = new Map<string, { candles: CandleData[]; at: number }>();
 const poolFlights = new Map<string, Promise<string | null>>();
 const candleFlights = new Map<string, Promise<CandleData[]>>();
-/** new mints a minute that one caller may have looked up */
-const coldMints = callerAllowance(20);
-/** batches of candles a minute that one caller may have fetched: a chart that is scrolled back takes one at a time, and without this one address could use up the month of the site's own key */
-const fetches = callerAllowance(30);
 
 /** [unixSeconds, open, high, low, close, volume] — GeckoTerminal's OHLCV row shape. */
 type GeckoOhlcvBar = [number, number, number, number, number, number];

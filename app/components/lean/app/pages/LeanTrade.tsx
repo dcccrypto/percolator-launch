@@ -93,17 +93,20 @@ function useFootLine(it: MarketItem, seat: Page["seat"]) {
 
 type Page = ReturnType<typeof useTradePage>;
 const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was read yet: what is missing, in one line */ wait?: ReactNode }> = ({ page, it, wait }) => {
-  const { m, w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
+  const { w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
   const phone = useMedia(PHONE), wide = useMedia(RAIL), held = usePositions(), positions = { ...held, rows: held.rows?.map((r) => (r.item ? { ...r, name: nameOf(r.item) } : r)) }, [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
+  // held: what stands here is from before, so nothing at all is started from it, not even what reads the chain anew at the press
+  const m = page.hold ? { ...page.m, busy: page.m.busy ?? "reading the market again" } : page.m;
   useSideKeys(); useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current, key); useLostOrder(seat);
   const settingUp = !wait && !!it.trading && it.trading.stage !== "ready", rules = wait ? null : <MarketInfo it={it} m={m} />;
   // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
   const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);
   useEffect(() => { if (good) setClosing(false); }, [good]);
+  useEffect(() => { setClosing(false); }, [wallet]); // it was opened for the position of the wallet before
   // one position has one number on this page: the list, the table and the order box show the row's
   const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices old={page.hold ? <LookNote m={{ ...m, failing: true }} /> : null} it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={!!wallet} busy={!!m.busy} onClose={m.closeLeft} />} />;
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices old={page.hold ? <LookNote m={{ isEarly: true, earlyAt: page.heldAt, failing: true }} /> : null} it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={!!wallet && !page.hold} busy={!!m.busy} onClose={m.closeLeft} />} />;
   const other = it.bySeat ? roomElsewhere(it, m.ordered, seat.lane, buys) : null;
   const ticket = wait ? <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1"><OpeningTicket it={it} buys={buys} line={wait} /></div> : (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
@@ -113,7 +116,7 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
         : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3 md:rounded-panel"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
     </div>
   );
-  const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
+  const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : seat.view === undefined ? <p data-testid="close-unread" className="text-soft">{seat.readError ?? "Your position is being read again. You can close it as soon as it is here."}</p> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
   const chart = <LeanChart it={it} d={seat} entry={entry} />;
   if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} opening={wait} />{sheet}</>;
   return (

@@ -18,6 +18,8 @@ import { observed } from "@/lib/obs/report/server";
 import { dayAtHand } from "@/lib/engine/index/day-kept";
 import { readIds } from "@/lib/feeds/registrar";
 import { barsOf } from "@/lib/engine/early-bars";
+import { mayReadEarly } from "@/lib/chart-allowance";
+import { getClientIp } from "@/lib/get-client-ip";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 20;
@@ -93,7 +95,7 @@ async function barsAnswer(req: NextRequest, want: string): Promise<NextResponse>
   if (!has()) await handleGet(req); // fills keptHist (reply)
   const asked = want || keptHist?.first, at = asked && Object.hasOwn(keptHist?.hist ?? {}, asked) ? keptHist!.hist![asked] : undefined, k = at ? asked : undefined; // never a word back that is no market
   const urlOf = (path: string) => { const s = manifestSource(req.nextUrl.origin, { url: path, ...hosts() }); return s && "url" in s ? s.url : null; };
-  const bars = at ? await barsOf(k!, at, Date.now() - keptHist!.at < MAX_TOTAL_AGE_MS, urlOf) : null;
+  const bars = at ? await barsOf(k!, at, Date.now() - keptHist!.at < MAX_TOTAL_AGE_MS, urlOf, () => mayReadEarly(getClientIp(req))) : null;
   return NextResponse.json({ v: 1, at: Date.now(), ...(k ? { k } : {}), ...bars } satisfies BarsFile, { headers: { "Cache-Control": bars ? "public, s-maxage=20, stale-while-revalidate=40" : "public, s-maxage=10" } });
 }
 /** our own 24 h change and line, when at hand (never waited for) */

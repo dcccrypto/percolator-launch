@@ -11,6 +11,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { closingOf } from "@/lib/engine/addons/views/lock";
 import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
@@ -69,6 +70,9 @@ export const HOLD_MS = 20_000;
 /** a page that opens with a list younger than this, but too old to trade from, stands the same way from the start: the order sheet can be opened and filled in while the live list is read */
 export const STANDS_FROM_MS = 120_000;
 
+/** only a market that can be traded is held: for one that is still opening, is paused or has come to its end the page says so itself, and nothing of it is typed */
+const stands = (x: MarketItem): boolean => !x.opening && !x.halted && tradesNow(x) && !closingOf(x)?.ended;
+
 /** an adapter that is not there this long after the page started is not coming soon */
 const UNANSWERED_MS = 2_000;
 const useAfter = (on: boolean, ms: number): boolean => {
@@ -105,12 +109,14 @@ export function useTradePage(marketProp?: string) {
   // it). A market the live list has keeps its ticket whatever else was refused. "not answered": the RPC client tries a refused read again for half a minute before there is an error
   const broken = !!app.error || !!m.failing || unanswered, lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (broken || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   // the market this page stands with, in place of none at all or of one to look at only. It says nothing about the wallet, and the desk below gets no market meanwhile: nothing can be ordered from it
-  const stood = useRef<MarketItem | null>(null), gap = it === undefined || (lookOnly && !!it); if (!gap) stood.current = it ?? null;
-  // where reads fail or nothing answers, nothing is held: the page says so at once, as it always did
-  const young = !!it && m.earlyAt !== undefined && Date.now() - m.earlyAt < STANDS_FROM_MS;
-  const same = gap && !broken && (young || (!!stood.current && (want ?? stood.current.address.toBase58()) === stood.current.address.toBase58())), tooLong = useAfter(same, HOLD_MS);
-  const hold = useMemo(() => (same && !tooLong ? toLookAt([it ?? stood.current!])[0]! : null), [same, tooLong, it]);
-  const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
+  const stood = useRef<{ it: MarketItem; at: number } | null>(null), gap = it === undefined || (lookOnly && !!it); if (!gap) stood.current = it && stands(it) ? { it, at: Date.now() } : null;
+  // where reads fail or nothing answers, nothing is held: the page says so at once, as it always did. A page that starts with an old list stands only once the chain's code is here: before, it could still turn out to be late
+  const young = !!app.adapter && !!it && stands(it) && m.earlyAt !== undefined && Date.now() - m.earlyAt < STANDS_FROM_MS, was = stood.current?.it.address.toBase58();
+  // counted from the moment the live market was gone, also over a read that failed in between: a page is never held twice for one gap
+  const same = gap && !broken && (!it || stands(it)) && (young || (!!was && (want ?? was) === was)), tooLong = useAfter(gap, HOLD_MS);
+  const hold = useMemo(() => (same && !tooLong ? toLookAt([it ?? stood.current!.it])[0]! : null), [same, tooLong, it]);
+  const heldAt = hold ? hold.readAt ?? (it ? m.earlyAt : undefined) ?? stood.current?.at : undefined; // how old what stands here is
+  const seen = it ? it.address.toBase58() : hold ? hold.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
   const [side, setSide] = useSide(seen, valid || !typedFor ? path : null), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly || hold ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
@@ -130,5 +136,5 @@ export function useTradePage(marketProp?: string) {
   const name = it ? nameOf(it) : hold ? nameOf(hold) : opening ? opening.label : want ? shortKey(want) : "Trade";
   const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
-  return { app, m, w, valid, want, unanswered, it, opening, own, late, there, lookOnly, hold, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
+  return { app, m, w, valid, want, unanswered, it, opening, own, late, there, lookOnly, hold, heldAt, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
 }

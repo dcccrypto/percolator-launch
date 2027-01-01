@@ -18,8 +18,10 @@ export const markUsd = (it: Pick<MarketItem, "markPrice">): number => Number(it.
 
 type Of = Pick<MarketItem, "asset" | "markPrice" | "mint"> & Partial<Pick<MarketItem, "address">>;
 const get = async <T,>(u: string): Promise<T> => { const r = await fetch(u); if (!r.ok) throw new Error(`HTTP ${r.status}`); return (await r.json()) as T; };
+/** the early answer is on its way since the page opened: one that is not here this much later is asked for anew */
+const EARLY_WAIT_MS = 2_000;
 /** the first time the answer that was asked for before the code was here */
-const getStats = async <T,>(u: string): Promise<T> => ((await takeEarlyStats()) as T | null | undefined) ?? get<T>(u);
+const getStats = async <T,>(u: string): Promise<T> => { const early = takeEarlyStats(); return ((early && (await Promise.race([early, new Promise<null>((r) => setTimeout(r, EARLY_WAIT_MS, null))]))) as T | null | undefined) ?? get<T>(u); };
 const OFTEN = { refreshInterval: 60_000, dedupingInterval: 30_000, revalidateOnFocus: false, keepPreviousData: true };
 
 export function useIndexStats(): { /** the first answer is still on its way: a bar, not a dash */ pending: boolean; /** what was traded is not answered yet: an order by it would change once more */ volumePending: boolean; sparkOf: (it: Of) => SparkLine | null; forMarket: (it: Of) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
