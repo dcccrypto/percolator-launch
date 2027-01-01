@@ -31,7 +31,7 @@ for (let run = 0; run < +runs; run++) for (const t of run % 2 ? [...targets].rev
   await p.waitForTimeout(300); const rows = [...reqs.values()].filter((x) => bars === null || x.at < bars), kb = (f) => Math.round(rows.filter((x) => x.end && (bars === null || x.end <= bars) && f(x.u)).reduce((s, x) => s + (x.kb || 0), 0));
   const row = { run, name, ...m, cls: Math.round((m.cls || 0) * 1000) / 1000, bars, kb: kb(() => true), jsKB: kb((u) => /\/_next\/.*\.js/.test(u)), tvKB: kb((u) => u.includes("/charting_library/")), errors: errors.length ? errors : undefined };
   out.push(row); console.log(JSON.stringify(row));
-  if (run === 0) { await p.waitForTimeout(1500); fs.mkdirSync("out", { recursive: true }); await p.screenshot({ path: `out/trade-${name}.png` }); fs.writeFileSync(`out/wf-${name}.txt`, rows.sort((a, z) => a.at - z.at).map((x) => `${String(x.at).padStart(6)} ${String(x.end ?? "-").padStart(6)} ${String(Math.round(x.kb ?? 0)).padStart(4)}KB ${x.type.slice(0, 6).padEnd(6)} ${x.u.replace(origin, "").slice(0, 130)} ${x.failed ?? ""}`).join("\n")); }
+  fs.mkdirSync("out", { recursive: true }); if (run === 0) { await p.waitForTimeout(1500); await p.screenshot({ path: `out/trade-${name}.png` }); } { fs.writeFileSync(`out/wf-${name}-${run}.txt`, rows.sort((a, z) => a.at - z.at).map((x) => `${String(x.at).padStart(6)} ${String(x.end ?? "-").padStart(6)} ${String(Math.round(x.kb ?? 0)).padStart(4)}KB ${x.type.slice(0, 6).padEnd(6)} ${x.u.replace(origin, "").slice(0, 130)} ${x.failed ?? ""}`).join("\n")); }
   await c.close();
 }
 await b.close();
