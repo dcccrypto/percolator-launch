@@ -10,6 +10,7 @@ import { readBuffers } from "@/lib/engine/addons/buffer";
 import { readLeft } from "@/lib/engine/addons/my-money";
 import { planSettleOthers, readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
+import { readFunds } from "@/lib/engine/addons/views/stake";
 import { rcCfgBytes, marketBytes, portfolioBytes } from "./rc-bytes";
 
 const k = () => Keypair.generate().publicKey, core = k(), module = k(), risk = k(), owner = k(), quoteMint = k(), U = 1_000_000n;
@@ -44,4 +45,10 @@ it("a pool in another dex is refused before anything is worked out for it", asyn
   expect((await readLiquidity(ctxOf(conn, other), { cfgAddress: cfg, wallet: owner })).book?.capital).toBe(500n * U); // control: seen from its own dex
   await expect(readLiquidity(ctxOf(conn, now), { cfgAddress: cfg, wallet: owner })).rejects.toThrow();
   await expect(planSettleOthers(ctxOf(conn, now), { cfgAddress: cfg, wallet: owner })).rejects.toThrow(); await expect(planEndMarket(ctxOf(conn, now), { cfgAddress: cfg, wallet: owner })).rejects.toThrow();
+});
+it("the insurance fund of a market in another dex is none of this site's: it is not listed, and not said to be unread", async () => {
+  /** the market names its fund */ const named = (c: ReturnType<typeof chain>) => { const [pool] = [...c.accounts].find(([, a]) => a.owner.equals(module) && a.data.length === INS_POOL_SIZE)!; new PublicKey(pool).toBuffer().copy(c.accounts.get(c.market.toBase58())!.data, (MktOff as Record<string, number>).bufferAuth); return { ...c, pool }; };
+  const c = named(chain(k())), ctx = (dex: PublicKey) => ctxOf(c.conn, dex); expect(await readFunds(ctx(k()), [c.market])).toEqual({ funds: [], unread: 0 });
+  const dex = k(), own = named(chain(dex)), got = await readFunds(ctxOf(own.conn, dex), [own.market]); expect(got.unread).toBe(0); expect(got.funds.map((f) => f.money)).toEqual([100n * U]); // control
+  own.accounts.delete(own.pool); expect(await readFunds(ctxOf(own.conn, dex), [own.market])).toEqual({ funds: [], unread: 1 }); // control: one of ours that is not read is said
 });
