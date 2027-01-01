@@ -1,8 +1,8 @@
 /**
  * Several transactions under one approval, sent one after the other: each goes out only after the one before it is confirmed, and nothing is sent after a failure.
  */
-import type { Transaction } from "@solana/web3.js";
-import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
+import { PACKET_DATA_SIZE, type Transaction } from "@solana/web3.js";
+import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, markNotBroadcast, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
 import { isRefusedAfterSigning, markRefusedAfterSigning } from "@/lib/error-text";
 import { BATCH_TX_COMPUTE_UNITS, refuseEnd } from "../../send";
 import { PressChanged } from "../../press";
@@ -18,6 +18,36 @@ export const canSignTogether = (w: BatchWallet): boolean => !!w.signAllTransacti
 const LAG_TRIES = 8, LAG_MS = 1_500;
 /** web3.js, a wallet or a node, of bytes that are more than a transaction may have: they went nowhere, and the same ones never will */
 export const TOO_LONG = /transaction.*too (?:large|big)|encoding overruns/i;
+
+/** the bytes of the count that stands before a list */
+const count = (n: number): number => (n < 128 ? 1 : n < 16_384 ? 2 : 3);
+/** the bytes a transaction takes when it is sent, counted from its instructions: so one that is over the limit, which web3.js does not write, is measured too */
+export function wireSize(t: Transaction): number {
+  const keys = new Set<string>(), signers = new Set<string>(), payer = t.feePayer ?? t.signatures[0]?.publicKey;
+  if (payer) { keys.add(payer.toBase58()); signers.add(payer.toBase58()); }
+  let body = count(t.instructions.length);
+  for (const i of t.instructions) {
+    keys.add(i.programId.toBase58());
+    for (const k of i.keys) { keys.add(k.pubkey.toBase58()); if (k.isSigner) signers.add(k.pubkey.toBase58()); }
+    body += 1 + count(i.keys.length) + i.keys.length + count(i.data.length) + i.data.length;
+  }
+  return count(signers.size) + 64 * signers.size + 3 + count(keys.size) + 32 * keys.size + 32 + body;
+}
+/** the wallet made a step longer than may be sent. `steps`: which of those it was asked to sign together (0 = the first); null = it gave nothing back, or was asked for one */
+export class TooLong extends Error { override name = "TooLong"; constructor(readonly steps: number[] | null) { super("Transaction too large: the wallet made it longer than may be sent."); } }
+/** what web3.js says inside a wallet that cannot write out what it made, where TOO_LONG's words do not come */
+const OVERFLOW = /offset"? is out of (?:range|bounds)/i;
+const fits = (t: Transaction): boolean => !Array.isArray(t?.instructions) || wireSize(t) <= PACKET_DATA_SIZE;
+/** `wallet`, with what it gives back measured before anything else is done with it: a step that is too long is neither signed further nor sent, and neither is any signed with it */
+export function measured<W extends BatchWallet>(wallet: W): W {
+  const { signTransaction: one, signAllTransactions: all } = wallet;
+  const ask = async <T>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (OVERFLOW.test(e instanceof Error ? e.message : String(e))) throw markNotBroadcast(new TooLong(null)); throw e; } };
+  return {
+    ...wallet, publicKey: wallet.publicKey,
+    ...(one ? { signTransaction: async (t: Transaction) => { const r = await ask(() => one.call(wallet, t)); if (!fits(r)) throw markNotBroadcast(new TooLong(null)); return r; } } : {}),
+    ...(all ? { signAllTransactions: async (ts: Transaction[]) => { const r = await ask(() => all.call(wallet, ts)), long = r.flatMap((t, i) => (fits(t) ? [] : [i])); if (long.length) throw markNotBroadcast(new TooLong(long)); return r; } } : {}),
+  };
+}
 
 /** the wallet may add its own guard instructions; it must not have changed ours */
 function sameInstructions(ours: Transaction, signed: Transaction): boolean {
