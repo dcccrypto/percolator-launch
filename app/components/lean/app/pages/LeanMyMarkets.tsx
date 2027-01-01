@@ -2,7 +2,7 @@
 
 /** The part of the portfolio about the markets a wallet runs: what they earned, its vault and its insurance fund in them, and Enable trading where setup is unfinished. */
 import { useState, type ReactNode } from "react";
-import type { PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import { startStays } from "@/lib/engine/addons/views/start-money";
@@ -15,6 +15,7 @@ import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, isOverA
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
+import { useUnfinishedLaunches, type UnfinishedMarket } from "@/hooks/lean/addons/useUnfinishedLaunches";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, useClaim, useEarnings } from "../../addons/CreatorEarnings";
@@ -80,6 +81,19 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
   );
 }
 
+/** a launch of this wallet with its insurance stake in it and no open market: it is on no market list, so it has a card of its own */
+function UnfinishedCard({ u, wallet, w, balance }: { u: UnfinishedMarket; wallet: Wallet; w: Withdraw; balance?: bigint | null }) {
+  return (
+    <div data-testid={`lean-my-unfinished-${u.market}`} className={block}>
+      <MarketLabel it={{ mint: u.mint ?? undefined, asset: u.symbol ?? "Market" }} name={`${u.symbol ?? "Your market"}, ${u.ended ? "ended before it opened" : "not open yet"}`} size={24} sub={<AddressLine bare address={u.market} label="address" />} />
+      <div className="mt-3 flex flex-col items-start gap-3">
+        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={new PublicKey(u.market)} balance={balance} name={u.symbol ?? undefined} disabled={w.busy} over={u.ended} /> : null}
+        {!u.locked && !u.ended ? <ButtonLink href="/create" size="s">Finish launch</ButtonLink> : null}
+      </div>
+    </div>
+  );
+}
+
 export default function LeanMyMarkets({ named }: { /** what the page calls a market, listed or not */ named?: Named }) {
   const app = useLeanApp(), w = useWalletCompat(), m = useOrderedMarkets(), lm = useLeanMarkets();
   const account = useLeanAccount(), busy = lm.busy !== null;
@@ -105,6 +119,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const holding = endedAll.filter(holds), ended = endedAll.filter((it) => !holds(it));
   // a card shows the wallet's buffer in its own market; the others come below
   const carded = new Set([...active, ...holding, ...(showEnded ? ended : [])].map((it) => it.address.toBase58()).concat(closedHolding.map((c) => c.market.toBase58())));
+  const half = useUnfinishedLaunches(app.addons.ctx, wallet), unfinished = half.list.filter((u) => !carded.has(u.market) && !ended.some((it) => it.address.toBase58() === u.market));
   const claimSaid = claiming.said && claiming.said.of !== "all" && !carded.has(claiming.said.of) ? claiming.said : null; // its market left the list with its last money
   // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)
   const panelCfgs = new Set<string>(!wallet ? [] : [...active, ...holding].filter((it) => holdsLiquidity(it) && isLpAuth(it, wallet)).map((it) => it.riskCfg!.toBase58()).concat(closedHolding.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
@@ -113,7 +128,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const onEnable = lm.enableTrading ? (...a: Parameters<NonNullable<typeof lm.enableTrading>>) => void lm.enableTrading!(...a) : undefined;
   const launch = (first?: boolean) => <ButtonLink href="/create" kind={first ? "act" : undefined} size={first ? undefined : "s"} data-testid="lean-my-markets-launch">Launch a market</ButtonLink>;
   const card = (it: MarketItem, enable = false) => <MyMarketCard balance={account.tokenBalance} key={it.address.toBase58()} it={it} name={called(it.address.toBase58()).name} mint={called(it.address.toBase58()).mint} busy={busy} wallet={wallet!} onEnable={enable ? onEnable : undefined} w={wd} fees={feesOf(it.address, isCreator(it, wallet) && !!it.record)} />;
-  const none = mine.length === 0 && closedMine.length === 0, folded = ended.length + closedEmpty.length;
+  const none = mine.length === 0 && closedMine.length === 0 && unfinished.length === 0, folded = ended.length + closedEmpty.length;
   if (!wallet) return null;
 
   return (
@@ -123,13 +138,15 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
         {orphans.length > 0 ? <div data-testid="lean-my-markets-results">{orphans.map((r) => <LpResultLine key={r.id} r={r} label={resultName(r.cfg)} onDismiss={lm.dismissLpResult} />)}</div> : null}
         {claimSaid ? <Said c={claiming} of={claimSaid.of} /> : null}
         {!m.items ? ((m.error || m.addonsError) ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-my-markets-error" /> : <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>)
-          : none && partial ? <Notice tone="warn" testid="lean-my-markets-incomplete">Could not load your markets. This says nothing about what you have. Trying again.</Notice>
+          : none && (partial || half.unread) ? <Notice tone="warn" testid="lean-my-markets-incomplete">Could not load your markets. This says nothing about what you have. Trying again.</Notice>
+          : none && half.waiting ? <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>
           : none ? <NextStep testid="lean-my-markets-empty" action={launch(true)}>You have not launched a market yet. A launched market pays you a share of its fees.</NextStep> : (
-            <Card title="My markets" count={active.length + holding.length + closedHolding.length} testid="lean-my-markets-list" right={launch()}>
+            <Card title="My markets" count={active.length + holding.length + closedHolding.length + unfinished.length} testid="lean-my-markets-list" right={launch()}>
               {partial ? <p data-testid="lean-my-markets-incomplete" className="border-t border-line px-3 py-3 text-warn">Part of your list could not be loaded, so it may be incomplete. Trying again.</p> : null}
               {earned.filter((e) => e.claimable >= CLAIM_ALL_FLOOR).length > 1 || claiming.said?.of === "all" ? <EarningsTotal list={earned} c={claiming} disabled={busy} /> : null}
               {earnings.error && !earnings.data ? <p data-testid="earnings-error" className="border-t border-line px-3 py-3 text-warn">Your fees could not be read. Trying again.</p> : null}
-              <div className={active.length + holding.length + closedHolding.length > 1 ? "grid gap-px xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l" : ""}>
+              <div className={active.length + holding.length + closedHolding.length + unfinished.length > 1 ? "grid gap-px xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l" : ""}>
+              {unfinished.map((u) => <UnfinishedCard key={u.market} u={u} wallet={wallet} w={wd} balance={account.tokenBalance} />)}
               {active.map((it) => card(it, true))}
               {holding.map((it) => card(it))}
               {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} named={called} />)}
@@ -144,7 +161,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
               ) : null}
             </Card>
           )}
-        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} over={(k) => isOverAt(m.items, k)} /> : null}
+        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={new Set([...carded, ...unfinished.map((u) => u.market)])} over={(k) => isOverAt(m.items, k)} /> : null}
       </div>
     </DeploymentGate>
   );

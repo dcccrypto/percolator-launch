@@ -372,6 +372,15 @@ describe("the press", () => {
     const u = { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }; await open({ unopened: [u] }); await tick(20); const said = screen.getByTestId(`launch-unfinished-${u.record}`).textContent!;
     for (const x of [/USDC vault/, /up to \d+\.\d+ SOL setup, not returned, and more if its price feed has stopped\./, /Traders can win all of your vault\./]) expect(said).toMatch(x);
   });
+  it("one whose insurance stake is in says so, that finishing does not take it again, and where it is taken back", async () => {
+    const record = key().toBase58(), u = (state: object) => [{ launch: { record, market: key().toBase58(), mint: good, symbol: "BONK", chose: { spreadBps: "150", lpAmount: "1000000000", bufAmount: "200000000" } }, state, unsure: false }];
+    for (const [state, said] of [[{ stage: "market", buffered: true, locked: true }, "Your 200 USDC insurance stake is already in this market: finishing does not take it again."], [{ stage: "market", buffered: true }, "Your insurance stake is already in this market: finishing does not take it again."]] as const) {
+      h.unfinished = u(state); await open(); await tick(20); const card = screen.getByTestId(`launch-unfinished-${record}`), stake = screen.getByTestId("launch-stake-in"); expect(stake.textContent).toBe(`${said} Not finishing? Your portfolio says how to take it back.`); expect(stake.querySelector("a")!.getAttribute("href")).toBe("/portfolio#markets"); expect(card.textContent).not.toMatch(/USDC insurance,/); cleanup();
+    }
+    for (const state of [{ stage: "market" }, { stage: "market", buffered: true, taken: true }]) { h.unfinished = u(state); await open(); await tick(20); expect(screen.queryByTestId("launch-stake-in")).toBeNull(); cleanup(); }
+    // one that another browser began: its stake was not read here
+    h.unfinished = []; await open({ unopened: [{ record, market: key().toBase58(), mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getByTestId(`launch-unfinished-${record}`)).toBeTruthy(); expect(screen.queryByTestId("launch-stake-in")).toBeNull();
+  });
   it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether the first step arrived\. There is no market yet\./); cleanup();
     await picked(); expect(text("launch-second")).toBe("Your earlier launch may still arrive: see above. Launching here may make a second market and pay again."); });
   it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });

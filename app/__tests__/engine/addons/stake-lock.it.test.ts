@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createApproveInstruction, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { MktOff, parseMarket, parseModuleInsReceipt, resolveMarket, startWindDown } from "@percolator/lean";
+import { MktOff, companions, parseMarket, parseModuleInsReceipt, resolveMarket, startWindDown } from "@percolator/lean";
 import { SDK, U, inFourParts, liquidityShare, realWorld } from "./real-world";
 import { getTransactionDecoder } from "@solana/kit";
 const net = vi.hoisted(() => ({ broadcast: null as null | ((tx: unknown) => string), feeds: null as unknown }));
@@ -30,6 +30,7 @@ import { planStakeEnd } from "@/lib/engine/addons/seat/plans";
 import { endSlots } from "@/lib/engine/addons/seat/way-out";
 import { invalidateReads } from "@/lib/engine/poll";
 
+const RC = companions.riskController;
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
 type Any = any;
 const ELF = process.env.LEAN_LOCK_ELF, LOCKER = Keypair.generate().publicKey, HAS = 5_000n * U, LP = 1_000n * TU, DEAD = 1_000n;
@@ -127,10 +128,27 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     s.end(market); expect((await s.press({ resume: u!.launch.record })).said).toBe(inLock(ENDED_BUFFERED)); s.settle(market); const [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
     expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); invalidateReads(); expect(await s.sendPlan(planLockedTake(s.c, at))).toBe("ok"); expect(s.usdc()).toBe(HAS - DEAD);
   }, 60_000);
-  it("a market that never opened, and one that nobody trades in: after a day without a price its creator ends and settles it in one step, not before, and nobody without a lock does", async () => {
-    for (const opened of [false, true]) {
-      const s = await creatorOf(); if (!opened) s.stopBefore(PRICE); const r = await s.press(), market = r.market ?? new PublicKey((await s.left())[0]!.launch.market), of = async () => (await s.stakes(market)).find((b) => b.lock)!.lock, end = (wallet = s.me) => planStakeEnd(s.c, { market, wallet }), HELD_ = opened ? HELD : { ...HELD, noPool: true };
-      expect(await of()).toEqual(HELD_); await expect(end()).rejects.toThrow(/can still get a price/); s.w.warp((s.w.market(market).maxStaleness as bigint) + 10n); expect(await of()).toEqual(HELD_); await expect(end()).rejects.toThrow(/can still get a price/); // Core would allow it now
+  it("a market that was never opened and that nobody is in: its creator ends and settles it in one step once the program takes that, and has the stake back", async () => {
+    for (const stop of [PRICE, OPEN]) {
+      const s = await creatorOf(); s.stopBefore(stop); await s.press(); const market = new PublicKey((await s.left())[0]!.launch.market), row = async () => (await s.stakes(market)).find((b) => b.lock)!, end = (wallet = s.me) => planStakeEnd(s.c, { market, wallet }), HELD_ = { ...HELD, noPool: true }, limit = s.w.market(market).maxStaleness as bigint;
+      // an account that somebody else left at the settings' address, never made into settings, does not make it an opened market
+      if (stop === OPEN) { s.w.setData(RC.deriveRiskCfg(s.c.dep.risk.program, market, s.me)[0], s.c.dep.risk.program, Buffer.alloc(RC.RC_CFG_SIZE)); invalidateReads(); }
+      const first = await row(), wait = first.unopened!.endsIn!; expect(wait > 0n && wait <= limit + 1n).toBe(true); await expect(end()).rejects.toThrow(/can still get a price/);
+      s.w.warp(wait - 1n); invalidateReads(); expect((await row()).lock!.ends).toBeUndefined(); expect((await row()).unopened).toEqual({ endsIn: 1n }); await expect(end()).rejects.toThrow(/can still get a price/);
+      s.w.warp(1n); invalidateReads(); expect((await row()).lock!.ends).toBe("end"); expect((await row()).unopened).toEqual({});
+      await expect(end(Keypair.generate().publicKey)).rejects.toThrow(/no locked stake/); expect(await s.sendPlan(end())).toBe("ok"); expect((await row()).lock).toEqual(FREE); expect((await row()).unopened).toEqual({});
+      const [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me }; expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); invalidateReads(); expect(await s.sendPlan(planLockedTake(s.c, at))).toBe("ok"); expect(s.usdc()).toBe(HAS - DEAD);
+    }
+  }, 60_000);
+  it("a market that was never opened with somebody in it waits the day, like any other", async () => {
+    const s = await creatorOf(); s.stopBefore(PRICE); await s.press(); const market = new PublicKey((await s.left())[0]!.launch.market), core = s.w.programs.percolator, was = Buffer.from(s.w.data(market)), legs = (b: Buffer) => { try { return parseMarket(b).activeLegs; } catch { return -1n; } };
+    const at = Array.from({ length: was.length - 7 }, (_, i) => i).find((i) => { const b = Buffer.from(was); b.writeBigUInt64LE(7n, i); return legs(b) === 7n; })!, b = Buffer.from(was); b.writeBigUInt64LE(1n, at); s.w.setData(market, core, b);
+    s.w.warp((s.w.market(market).maxStaleness as bigint) + 10n); invalidateReads(); const row = (await s.stakes(market))[0]!; expect(row.lock!.ends).toBeUndefined(); expect(row.unopened).toEqual({}); await expect(planStakeEnd(s.c, { market, wallet: s.me })).rejects.toThrow(/can still get a price/);
+  }, 60_000);
+  it("a market that is open and that nobody trades in: after a day without a price its creator ends and settles it in one step, not before, and nobody without a lock does", async () => {
+    {
+      const s = await creatorOf(); const r = await s.press(), market = r.market!, of = async () => (await s.stakes(market)).find((b) => b.lock)!.lock, end = (wallet = s.me) => planStakeEnd(s.c, { market, wallet }), HELD_ = HELD;
+      expect(await of()).toEqual(HELD_); expect((await s.stakes(market)).find((b) => b.lock)!.unopened).toBeUndefined(); await expect(end()).rejects.toThrow(/can still get a price/); s.w.warp((s.w.market(market).maxStaleness as bigint) + 10n); expect(await of()).toEqual(HELD_); await expect(end()).rejects.toThrow(/can still get a price/); // Core would allow it now
       s.w.warp(endSlots()); expect(await of()).toEqual({ ...HELD_, ends: "end" }); await expect(end(Keypair.generate().publicKey)).rejects.toThrow(/no locked stake/); const plan = await end(); expect(plan.ends!.market.equals(market)).toBe(true); expect(await s.sendPlan(end())).toBe("ok"); expect(await of()).toEqual(FREE);
       await expect(end()).rejects.toThrow(/has ended/); const [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me }; expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok");
     }

@@ -24,7 +24,7 @@ import { countStep } from "@/lib/obs/steps";
 /** a question the server could not answer is asked again by itself after these waits */
 export const OFFER_AGAIN_MS = [2_000, 5_000, 10_000, 20_000];
 export interface Offer { phase: "asking" | "ready" | "refused" | "failed"; terms: FeedOffer | null; reasons: string[]; problem: string | null; /** the price servers have no place for one more token */ full?: boolean }
-export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean; /** where it stands on the chain */ stage?: TokenLaunchStage; /** what the creator chose at the start */ chose?: TokenChoices | null; /** its loss buffer is in */ buffered?: boolean; /** false = its market is there, and no lock was made for its stake: that goes in without */ lockable?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean }
+export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean; /** where it stands on the chain */ stage?: TokenLaunchStage; /** what the creator chose at the start */ chose?: TokenChoices | null; /** its loss buffer is in */ buffered?: boolean; /** ... in the program's lock */ locked?: boolean; /** ... and was taken out again */ taken?: boolean; /** false = its market is there, and no lock was made for its stake: that goes in without */ lockable?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean }
 /** what one press was for */
 export interface Press { mint: string; symbol: string; resume?: string; another?: boolean; saidUnlocked?: boolean; stakeLocked?: boolean; plainOk?: PlainOk }
 export interface TokenLaunch {
@@ -77,7 +77,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const look = useCallback(async () => {
     if (!ctx?.dep.launcher || !ctx.dep.pushFeed || !me) return;
     const list = await unfinishedHere({ ctx, store, creator: new PublicKey(me) }).catch(() => null);
-    if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure, stage: x.state.stage, chose: choicesOf(x.launch), buffered: !!x.state.buffered, lockable: x.state.stage !== "market" || !!x.state.lockReady, leaving: !!x.state.leaving })) });
+    if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure, stage: x.state.stage, chose: choicesOf(x.launch), buffered: !!x.state.buffered, locked: !!x.state.locked, taken: !!x.state.taken, lockable: x.state.stage !== "market" || !!x.state.lockReady, leaving: !!x.state.leaving })) });
   }, [ctx, me, store]);
   useEffect(() => { void look(); }, [look]);
   // a launch whose fate is not known is asked about until the chain has settled it: some minutes at most

@@ -17,6 +17,7 @@ vi.mock("@/lib/engine/addons/seat/plans", () => ({ stakeEndStillPriced: async ()
 import { BufferBlock, BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { useStakeOffered } from "@/components/lean/addons/useStakeRule";
 import type { HeldStake } from "@/lib/engine/addons/buffer";
+import { slotsToText } from "@/lib/engine/slot-time";
 import { addonDeploymentFromManifest } from "@/lib/engine/addons/deployment";
 import { addonErrorName } from "@/lib/engine/addons/errors";
 import { launchSol } from "@/lib/engine/addons/token-launch/cost";
@@ -128,6 +129,26 @@ describe("a stake in a lock, in the panel", () => {
     const free = stake(200n, FREE, 200n * U), empty = [{ ...stake(200n, FREE, 200n * U), worth: 0n }, { ...stake(200n, FREE, 200n * U), worth: 0n, unsure: true }];
     for (const ctx of [ours, {}]) { let got: ReadonlySet<string> = new Set(); const Probe = () => { got = useStakeOffered(ctx as never, wallet, [...empty, free] as never); return null; };
       render(<SWRConfig value={{ provider: () => new Map() }}><Probe /></SWRConfig>); await waitFor(() => expect([...got]).toEqual([free.address.toBase58()])); cleanup(); }
+  });
+});
+
+describe("a stake in a market that was never opened", () => {
+  const never = (lock: object = {}, unopened: object = {}) => ({ ...stake(200n, { ...LOCKED, noPool: true, ...lock }), unopened });
+  it("before its creator may end the market: says in how long that is, and that finishing is the other way", async () => {
+    h.stakes = [never({}, { endsIn: 4_500n })]; show(); const way = await screen.findByTestId("buffer-finish");
+    expect(way.textContent).toContain(`Or do not finish it: if it gets no price, you can end it here in about ${slotsToText(4_500n)}, and then withdraw your stake.`); expect(way.querySelector("a")!.getAttribute("href")).toBe("/create"); expect(screen.queryByTestId("buffer-end")).toBeNull();
+  });
+  it("with somebody in it no time is named", async () => { h.stakes = [never()]; show(); expect((await screen.findByTestId("buffer-finish")).textContent).not.toMatch(/you can end it here/); });
+  it("once it is due: the end is offered, with what it does, beside Finish launch, and no day is spoken of", async () => {
+    h.stakes = [never({ ends: "end" })]; show(); const b = await screen.findByTestId("buffer-end"), said = screen.getByTestId("buffer-ends");
+    expect(said.textContent).toBe("This market was never opened and has had no price for a while. You can end it here, and then withdraw your stake. An ended market cannot be finished."); expect(screen.getByTestId("buffer-finish").querySelector("a")!.getAttribute("href")).toBe("/create"); expect(document.body.textContent).not.toMatch(/for a day/);
+    fireEvent.click(b); fireEvent.click(screen.getByTestId("buffer-end-yes")); await settled(); expect(h.pressed).toEqual(["planStakeEnd"]);
+  });
+  it("where the press would be refused, the end is not offered and no day is spoken of", async () => {
+    h.priced = true; h.stakes = [never({ ends: "end" })]; show(); await waitFor(() => expect(screen.getByTestId("buffer-ends").textContent).toBe("This market cannot be ended now: a price can still come.")); expect(screen.queryByTestId("buffer-end")).toBeNull();
+  });
+  it("an account somebody else left where the settings would be changes nothing that is said: no notice is spoken of, and the time is named", async () => {
+    h.stakes = [{ ...stake(200n, LOCKED), unopened: { endsIn: 4_500n } }]; show(); expect((await screen.findByTestId("buffer-finish")).textContent).toContain("you can end it here in about"); expect(document.body.textContent).not.toMatch(/You give that notice/);
   });
 });
 
