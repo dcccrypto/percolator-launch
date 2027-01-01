@@ -2,7 +2,7 @@
 /** The trending card stays on the page: on its way, with nothing in it and when it could not be loaded it says which, and gives the next step. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { SWRConfig } from "swr";
+import { SWRConfig, useSWRConfig } from "swr";
 import { TrendingTokens } from "@/components/lean/addons/TrendingTokens";
 
 const mint = "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82";
@@ -37,6 +37,16 @@ describe("the trending card has words for every state", () => {
     expect((await screen.findByTestId("trending-empty")).textContent).toBe(`${words} You can still search for one above.`); cleanup();
     vi.stubGlobal("fetch", vi.fn(async () => json({ results: [token], unchecked: true }))); show();
     expect(await screen.findByTestId(`trending-${mint}`)).toBeTruthy(); expect(screen.queryByTestId("trending-empty")).toBeNull();
+  });
+  it("changes what it says when a later answer, as empty as the one before, was not checked", async () => {
+    let again = () => Promise.resolve() as Promise<unknown>;
+    const Again = () => { const { mutate } = useSWRConfig(); again = () => mutate("qualifying-tokens"); return null; };
+    vi.stubGlobal("fetch", vi.fn(async () => json({ results: [] })));
+    render(<SWRConfig value={{ provider: () => new Map() }}><TrendingTokens hasMarket={() => false} action={() => null} /><Again /></SWRConfig>);
+    expect((await screen.findByTestId("trending-empty")).textContent).toContain("No trending token is open");
+    vi.stubGlobal("fetch", vi.fn(async () => json({ results: [], unchecked: true })));
+    await act(async () => { await again(); });
+    expect(screen.getByTestId("trending-empty").textContent).toContain("could be checked just now");
   });
   it("when it could not be loaded, and Try again asks again", async () => {
     for (const bad of [() => json({ error: "Not available right now." }, 503), () => { throw new TypeError("network"); }, () => json({ nonsense: true })]) {
