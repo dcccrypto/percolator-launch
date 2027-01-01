@@ -181,7 +181,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
   const elapsed = useElapsed(T.busy);
   const note = !T.busy ? null
-    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers ready, ${QUORUM} needed. Usually a minute.` : T.status ?? "Asking for the price feed…")
+    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers ready, ${QUORUM} needed. Usually under half a minute.` : T.status ?? "Asking for the price feed…")
     : T.status ?? "Approve in your wallet.";
   const steps: Step[] = [
     { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already" },
