@@ -61,3 +61,19 @@ it("an answer says when not every token was checked", async () => {
   s.look = async () => part([], ["C"]); expect(await said()).toEqual({ results: [], unchecked: true });
   s.look = async () => []; await vi.advanceTimersByTimeAsync(11 * 60_000); expect(await said()).toEqual({ results: [] });
 });
+it("a row that the last look did not check says when it was checked; a checked one says nothing", async () => {
+  vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
+  s.look = async () => [row("A", 1), row("C", 1)]; await ask();
+  s.look = async () => part([row("A", 2)], ["C"]); await vi.advanceTimersByTimeAsync(11 * 60_000);
+  const got = ((await (await GET()).json()) as { results: { mint: string; priceAt?: number }[] }).results;
+  expect(got.map((x) => [x.mint, x.priceAt])).toEqual([["A", undefined], ["C", Date.parse("2027-01-01T12:00:00Z")]]);
+});
+it("the first rows written before the page is there carry no price of an earlier look", async () => {
+  const full = (mint: string) => ({ ...row(mint, 1), symbol: mint, change24h: 3, liquidityUsd: 5, check: { status: "ok", flags: [] } });
+  s.look = async () => [full("A"), full("C")]; await ask();
+  s.look = async () => part([full("A")], ["C"]); await vi.advanceTimersByTimeAsync(11 * 60_000);
+  const early = ((await (await GET()).json()) as { early?: { m: string; p: string; c: string }[] }).early;
+  expect(early).toBeUndefined(); // no feed list here, so no row is known to have no market
+  const { earlyTokens } = await import("@/lib/feeds/early");
+  expect(earlyTokens([full("A"), { ...full("C"), priceAt: 1 }]).map((x) => [x.m, x.p, x.c])).toEqual([["A", "$1.0000", "+3.00%"], ["C", "", ""]]);
+});

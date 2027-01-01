@@ -57,7 +57,7 @@ export const TrendingTokens: FC<{ /** not given = the market list is not there y
                 {t.check.flags.length || !compact ? <span className={ROW_NOTE}>{t.check.flags.length ? <span className="text-warn">{flagWords(t.check.flags).join(", ")}</span> : t.name}</span> : null}
               </span>
               <span className={ROW_FIGURES}>
-                <span>{t.priceUsd === null ? null : <span className="fig whitespace-nowrap">$<Figure kind="price" v={t.priceUsd} /></span>}</span>
+                <span>{t.priceUsd === null ? null : <span className="fig whitespace-nowrap">$<Figure kind="price" v={t.priceUsd} /></span>}{t.priceUsd !== null && t.priceAt ? <span data-testid={`trending-from-${t.mint}`} className="block whitespace-nowrap text-label text-warn">from {new Date(t.priceAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> : null}</span>
                 <span className="sm:text-right">{t.change24h == null ? null : <Figure kind="change" v={t.change24h} />}</span>
               </span>
               <span className={`${ROW_LIQUIDITY} ${compact ? ROW_LIQUIDITY_COMPACT : "w-16 sm:w-20 sm:text-body"}`}>
