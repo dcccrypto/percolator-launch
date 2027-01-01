@@ -50,7 +50,7 @@ async function world() {
   /** the chain's clock is at `unix` (seconds); no slot passes, so no price gets older */
   const at = (unix: bigint) => { (w as any).start.time += unix - (w.time as bigint); w.warp(0n); expect(w.time).toBe(unix); };
   const endIt = async () => { invalidateReads(); forgetScans(); net.send = deliver(w, [creator]); try { await runPlan({ ctx, wallet: walletOf(creator.publicKey), sleep: async () => {} }, "x", () => planEndMarket(ctx, { cfgAddress: x.keys.cfg, wallet: creator.publicKey })); return "sent"; } catch (e) { return whyNot(e); } };
-  return { ...s, press, bare, notice, at, endIt };
+  return { ...s, read, press, bare, notice, at, endIt };
 }
 /** nothing is offered, nothing is sent, and the programs refuse it too */
 async function held(t: Awaited<ReturnType<typeof world>>, said: RegExp) {
@@ -58,7 +58,7 @@ async function held(t: Awaited<ReturnType<typeof world>>, said: RegExp) {
   expect(await t.bare()).toEqual({ ok: false, code: 1056 });
 }
 async function out(t: Awaited<ReturnType<typeof world>>) {
-  const p = await t.press(); expect(p.kind).toBe("sent"); expect(p.all).toBeGreaterThan(49_000n * U); expect(p.came).toBe(p.all);
+  const p = await t.press(); expect(lpWays(p.st)).toEqual(["withdraw"]); expect(p.kind).toBe("sent"); expect(p.all).toBeGreaterThan(49_000n * U); expect(p.came).toBe(p.all);
 }
 afterEach(() => { vi.restoreAllMocks(); invalidateReads(); forgetScans(); });
 
@@ -70,8 +70,9 @@ describe.skipIf(!SDK)("the creator's way out of a locked pool", () => {
     t.at(end - 1n); await held(t, /^Notice given\. /);
     t.at(end); await out(t);
   }, 240_000);
-  it("the price stops for good and one trader never comes back: after the date the panel ends the market, and all of it comes out", async () => {
+  it("the price stops for good and one trader never comes back: after the date the page offers to end the market, and then all of it comes out", async () => {
     const t = await world(); await sitDown(t, 5n * U, U / 20n); t.at(await t.notice()); t.w.warp(DAY + 20_000n);
+    const dead = await t.read(); expect(dead.end).toBe(0n); expect(lpWays(dead)).toContain("end");
     expect(await t.endIt()).toBe("sent"); expect(t.w.market(t.x.market).status).toBe(STATUS.WINDDOWN); await out(t);
   }, 240_000);
   it("a market that somebody ended, with no notice yet: nothing leaves until 7 days after one", async () => {
