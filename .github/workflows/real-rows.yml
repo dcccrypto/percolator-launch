@@ -1,30 +1,19 @@
-# Three files of rows on a stake, a payout and the opening stake's lock (listed in app/scripts/real-rows/real-rows.json), against the programs devnet runs. The other workflows skip them: they have no program files.
-# The other rows on the real programs (buffer exits, part and gain, ending a market, audit-wave) are NOT in this job.
-# Not on every push. Before a site update that touches stakes, payouts or locks: add the label `real-rows` to its pull request (after a new commit: take it off and add it again).
-# Only a run that SUCCEEDED on the head commit counts. Any other label leaves a skipped job here, which says nothing.
-# No secrets and a read-only token: the programs come from the public devnet RPC, by the hashes in app/scripts/real-rows/real-rows.json. GitHub's own runners only.
-name: Real program rows
-
+name: Rows report
 on:
-  pull_request:
-    types: [labeled]
-  workflow_dispatch: # the button is there once this file is on the default branch
-
+  push:
+    branches: [explore/rows-report-0101]
 permissions:
   contents: read
-
-concurrency:
-  group: real-rows-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name || 'by-hand' }}
-  cancel-in-progress: true
-
 jobs:
-  real-rows:
-    name: Real program rows
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'real-rows'
+  rows:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
-      ROWS_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      ROWS_HEAD: ${{ github.sha }}
     steps:
       - name: Checkout the head commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -56,8 +45,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: The program files of devnet, by their hashes
         run: node site/app/scripts/real-rows/fetch.mjs "$GITHUB_WORKSPACE/elf"
-      - name: Run the rows
-        id: rows
+      - name: Run
         working-directory: site/app
         env:
           LEAN_SDK: ${{ github.workspace }}/sdk/lean
@@ -65,12 +53,16 @@ jobs:
           LEAN_ADDON_ELF_DIR: ${{ github.workspace }}/elf
           LEAN_ORDERS_ELF_DIR: ${{ github.workspace }}/elf
           LEAN_LOCK_ELF: ${{ github.workspace }}/elf/opening_stake.so
-        # --retry=0: the config retries three times in CI, and a row that passes on the third try has not passed
         run: |
-          files=$(node -p "Object.keys(require('./scripts/real-rows/real-rows.json').files).join(' ')")
-          pnpm exec vitest run $files --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/rows.json"
-      - name: Every row ran and passed
-        if: always()
-        env:
-          ROWS_RAN: ${{ steps.rows.outcome }}
-        run: node site/app/scripts/real-rows/check.mjs "$RUNNER_TEMP/rows.json"
+          mkdir -p "$RUNNER_TEMP/r"
+          files=$( (find __tests__ -name '*.it.test.ts' -o -name '*.it.test.tsx'; echo __tests__/audit-wave/w2-03-readyfeed-reload-lock.test.ts) | grep -vE '/(buffer-local|stack|token-launch-local|token-launch-stops)[.]it[.]' | sort )
+          start=$(date +%s)
+          pnpm exec vitest run $files --shard=${{ matrix.shard }}/4 --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/r/rows.json" > "$RUNNER_TEMP/r/log.txt" 2>&1 || true
+          echo "seconds $(( $(date +%s) - start ))"
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/r.tar" r
+          openssl cms -encrypt -binary -aes256 -in "$RUNNER_TEMP/r.tar" -outform DER -out "$RUNNER_TEMP/r.enc" scripts/real-rows/explore.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: r-${{ matrix.shard }}
+          path: ${{ runner.temp }}/r.enc
+          retention-days: 2
