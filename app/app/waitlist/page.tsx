@@ -998,12 +998,12 @@ function FAQ({ member }: { member: boolean }) {
   const noMail: [string, React.ReactNode] = [
     "I asked to be told about mainnet, and no mail came",
     <>
-      Look in spam first. If it isn&apos;t there, enter your address once more, or write to{" "}
+      Look in spam first. A mailbox gets at most one such mail in 30 days, so entering the address again may not
+      bring another: write to{" "}
       <a href="mailto:contact@percolator.trade" className="text-[var(--accent)] hover:underline">
         contact@percolator.trade
       </a>
-      . A mailbox gets at most one such mail a month, and we write to you about mainnet only after you press its
-      button. If you gave us your address before 2027, you are on the list and get no new mail.
+      . If you gave us your address before 2027, you are on the list and get no new mail.
     </>,
   ];
   const different: [string, React.ReactNode] = [

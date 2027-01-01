@@ -81,7 +81,7 @@ describe("public page", () => {
 
 it("the FAQ says what to do when no mail comes, and only where the field is", () => {
   const { container, unmount } = render(<WaitlistPage />);
-  expect(everyWord(container)).toMatch(/no mail came.*Look in spam first.*write to contact@percolator\.trade.*at most one such mail a month/);
+  expect(everyWord(container)).toMatch(/no mail came.*Look in spam first.*at most one such mail in 30 days.*write to contact@percolator\.trade/);
   unmount();
   vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "mainnet");
   const mainnet = render(<WaitlistPage />);
