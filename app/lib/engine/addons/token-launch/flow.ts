@@ -22,7 +22,7 @@ import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
 import { rentFor, balanceAt } from "../../rent";
 import { slotsToText } from "../../slot-time";
-import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
+import { ENDED_FILLED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planLockAgain, planMarket, planPrice, planRehearsal, planStake, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import type { Transaction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
@@ -426,7 +426,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   let plainStake: true | undefined = st.buffered && !st.locked && (st.lockReady || !!note?.saidLocked) ? true : undefined;
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
-  const finish = (state: TradingState): TokenLaunchResult => { forget(); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
+  const finish = (state: TradingState & { closed?: boolean }): TokenLaunchResult => { forget(); if (state.closed) throw new Error(ENDED_FILLED + (st.buffered ? " Withdraw your insurance stake there too." : "")); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
   if (st.stage === "closed") { forget(); throw new Error(st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine()); }
   if (record && st.stage === "none") {
     if (note && (await settle(d, note)) === "gone") { forget(); throw new Error("Your last launch did not reach the network and no market was made. You can launch again."); }
@@ -504,6 +504,8 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     // it went in with the price, without the lock, unless one that was on its way was faster (planPrice)
     if (!buffered && saidLocked && !(await readTokenLaunch(ctx, creator, record!, launchKeys(relay!).receipt.publicKey).catch(() => null))?.locked) plainStake = true;
     if (batch) {
+      // the market may have ended since the price step: the opening that was signed with it is not sent then (#4255)
+      if (await endedNow(d, market)) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED)); }
       on("open");
       try { signatures.push(await sendStep(d, batch, openAt, "Opening the market…")); } catch (e) {
         if ((await readEnableChain(ctx, market, creator).catch(() => null))?.stage !== "ready") return noPrice(e) ? whyNoPrice(d, feedAt!, env.pushFeed, e, true) : plainSetupRefusal("init-risk")(e);
