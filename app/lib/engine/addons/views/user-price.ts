@@ -75,5 +75,7 @@ const closedFor = (it: Parameters<typeof closingOf>[0]): string | null => { cons
 /** why a position cannot be opened on this market now, or null */
 export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; unlocked?: boolean; held?: boolean; lock?: Parameters<typeof closingOf>[0]["lock"] }): string | null =>
   closedFor(it) ?? (it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : it.unlocked ? UNLOCKED_BLOCK_LINE : UNLISTED_BLOCK_LINE) : it.held ? HELD_BLOCK_LINE : null);
+/** why this site keeps a market off its list: the first sentence of what its own page says */
+export const unlistedWhy = (it: { dear?: boolean; unlocked?: boolean }): string => `${openBlockLine({ unlisted: true, dear: it.dear, unlocked: it.unlocked })!.split(". ")[0]}.`;
 /** the short words a list puts beside a market's name */
 export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean; held?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : []), ...(it.held ? ["few owners may hold its pool"] : [])];

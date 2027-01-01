@@ -11,7 +11,7 @@ vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o() as object),
 vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o() as object), readPool: async () => (S.slowPool-- > 0 ? new Promise(() => {}) : { pool: { cfg: K.cfg, program: K.program, percolator: K.program, market: K.market } }), readSeat: async () => ({ address: K.at, seat: (S.seat as { seat: unknown }).seat }), readSeatView: async () => S.seat }));
 vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o() as object), laneFor: () => LANE }));
 vi.mock("@/lib/engine/addons/seat/flow", async (o) => ({ ...(await o() as object), seatOrder: async (_d: unknown, _v: unknown, w: unknown) => { S.orders.push(w); return { kind: "refused", why: "x", text: "stand-in" }; } }));
-vi.mock("@/hooks/lean/addons/useTokenLaunch", () => ({ useTokenLaunch: () => ({ offer: null, askAgain() {}, busy: false, stage: null, feed: null, status: null, error: null, paused: false, opened: null, reset() {}, unfinished: S.unfinished, launch: async (...a: unknown[]) => { S.launched.push(a); } }) }));
+vi.mock("@/hooks/lean/addons/useTokenLaunch", () => ({ useTokenLaunch: () => ({ offer: null, askAgain() {}, busy: false, stage: null, feed: null, status: null, error: null, paused: false, opened: null, reset() {}, agreed: new Map(), takeBack: () => {}, unfinished: S.unfinished, launch: async (...a: unknown[]) => { S.launched.push(a); } }) }));
 vi.mock("@/components/lean/addons/TokenPicker", () => ({ TokenPicker: () => <i />, MintChip: () => null, TokenFactsLine: () => null, TokenIcon: () => null }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => null }));
 const k = () => Keypair.generate().publicKey, U = 1_000_000n;

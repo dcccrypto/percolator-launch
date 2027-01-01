@@ -5,9 +5,11 @@
 import type { Connection } from "@solana/web3.js";
 
 export const NOMINAL_SLOT_SECONDS = 0.4;
-let seconds = NOMINAL_SLOT_SECONDS, asked: { conn: Connection; at: number; refused: Promise<boolean> } | null = null;
+let seconds = NOMINAL_SLOT_SECONDS, told = false, asked: { conn: Connection; at: number; refused: Promise<boolean> } | null = null;
 const listeners = new Set<() => void>(), AGAIN_MS = 30 * 60_000;
 export const slotSeconds = (): number => seconds;
+/** the chain has said it. Until then a time that somebody would come back by is not said as a number: counted with the nominal slot it is longer than the real one */
+export const slotSecondsKnown = (): boolean => told;
 /** the same in whole milliseconds, for sums that must come out exact */
 export const slotMs = (): number => Math.round(seconds * 1000);
 export const onSlotSeconds = (f: () => void): (() => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
@@ -25,11 +27,12 @@ export function learnSlotSeconds(conn: Connection, now = Date.now()): Promise<bo
   const mine = { conn, at: now, refused: Promise.resolve(false) };
   asked = mine;
   mine.refused = Promise.resolve().then(() => conn.getRecentPerformanceSamples(5)).then(
-    (samples) => { const v = secondsOf(samples); if (v !== null && v !== seconds) { seconds = v; listeners.forEach((f) => f()); } return false; },
+    (samples) => { const v = secondsOf(samples); if (v !== null) told = true; if (v !== null && v !== seconds) { seconds = v; listeners.forEach((f) => f()); } return false; },
     () => { if (asked === mine) asked = null; return true; });
   return mine.refused;
 }
-export const __slotSecondsForTest = (v: number = NOMINAL_SLOT_SECONDS) => { seconds = v; asked = null; listeners.forEach((f) => f()); };
+/** a number: as if the chain had said it; nothing: as before its answer */
+export const __slotSecondsForTest = (v?: number) => { seconds = v ?? NOMINAL_SLOT_SECONDS; told = v !== undefined; asked = null; listeners.forEach((f) => f()); };
 
 /** a time in slots as a person reads it: "36 s", "3 min", "1.5 h", "4 days" */
 export function slotsToText(slots: bigint): string {

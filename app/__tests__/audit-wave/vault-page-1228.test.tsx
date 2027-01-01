@@ -57,6 +57,10 @@ it("the other figures are as before: the vault, what was put in and taken out, i
   expect([text("creator-result-worth"), text("creator-result-put"), text("creator-result-taken")].join()).toMatch(/^\$10,000\.00,.*\$9,000\.00,.*\$0\.00$/);
   expect([text("creator-long"), text("creator-short")].join()).toMatch(/\$1,000\.00,.*\$0\.00$/); expect([text("pool-risk-up"), text("pool-risk-down")]).toEqual(["$100.00", "$100.00"]); expect(text("creator-pool")).toMatch(/^Vault\$10,000\.00/);
 });
+it("an ended market with trades still open: its last price stands, so nothing is said of what a move of it would do", async () => {
+  await show(1, 10n * U, () => []); expect(screen.queryByTestId("pool-risk")).toBeNull(); expect(screen.queryByTestId("creator-result-moves")).toBeNull(); expect(text("creator-long")).toMatch(/1,000\.00/); cleanup();
+  await show(0, 10n * U, () => []); expect(screen.getByTestId("pool-risk")).toBeTruthy(); expect(text("creator-result-moves")).toBe("Changes with the price while $1,000.00 of trades are open.");
+});
 it("an emptied vault: the box that opens the market again, and once its closing date has come only that it has closed", async () => {
   for (const [now, box] of [[4n, true], [5n, false]] as const) {
     await show(0, 0n, () => [], (me) => ({ creator: me, trading: { stage: "no-liquidity", lpEquity: 0n, lpAuth: me }, lock: { end: 5n, now } })); const said = text("creator-stage")!;
