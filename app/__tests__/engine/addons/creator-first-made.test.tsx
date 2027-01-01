@@ -50,6 +50,10 @@ describe("You made", () => {
     expect(says(null)).toBe("Changes with the price while trades are open."); expect(says(undefined)).toBe("Changes with the price while trades are open."); expect(says(9_999n)).toBe("Changes with the price while trades are open.");
     expect(says(0n)).toBeNull();
   });
+  it("an ended market's last price stands: nothing is said to change with it", () => {
+    for (const open of [250n * U, null, undefined]) { cleanup(); show({ open, ended: true }); expect(text("creator-result-moves")).toBeNull(); }
+    cleanup(); show({ open: 250n * U, ended: false }); expect(text("creator-result-moves")).toContain("Changes with the price");
+  });
   it("parts of a cent are cut, never rounded up", () => {
     show({ worth: 9_000n * U + 1_005_000n, pool: 9_000n * U + 1_005_000n, fees: 4_999n });
     expect(text("creator-result-net")).toBe("$1.00");

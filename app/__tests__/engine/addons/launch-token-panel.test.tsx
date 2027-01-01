@@ -15,8 +15,12 @@ import { SWRConfig } from "swr";
 import { LaunchTokenPanel, SUM_AGAIN_MS, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
-import { askNoLock, LaunchPaused, LockAsk, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
-import { JUST_OPENED, LOCK_UNSEEN, OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
+import { askNoLock, LaunchPaused, LockAsk, numbersOf, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
+import { JUST_OPENED, PRICE_GONE, LOCK_UNSEEN, OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
+import { launchSol, solUp } from "@/lib/engine/addons/token-launch/cost";
+import { SOL_FLOOR_LAMPORTS } from "@/lib/sol-floor";
+import { RENT_PER_BYTE } from "@/lib/rent";
+import { EngineRefusal } from "@/lib/engine/addons/context";
 import { resetFeedCache } from "@/lib/feeds/client";
 import { NOT_CHECKED } from "@/lib/feeds/rules";
 
@@ -126,6 +130,13 @@ describe("a pool sum the search could not read", () => {
     await tick(10 * 60_000); expect(asked()).toBe(first + 3); // read: no more is asked
     fireEvent.click(screen.getByTestId("launch-depth-read").querySelector("button")!); await tick(1); expect(lp()).toBe("680"); expect(text("launch-depth-read")).toBeNull();
   });
+  const offered = () => { const box = screen.queryByTestId("launch-depth-read"), button = box?.querySelector("button"); return box && { says: box.textContent, can: !!button && !button.disabled }; };
+  it("a dial that was touched, also back to where it stood: the sum is said all the same, and a larger vault is offered", async () => {
+    await unread(); put("200"); put("100"); await tick(SUM_AGAIN_MS[0]!);
+    expect(offered()).toEqual({ says: "This token's pools have now been read. For them 680 USDC is offered.Use 680 USDC", can: true });
+    put("680"); expect(offered()).toMatchObject({ can: false }); put("5000"); expect(offered()).toMatchObject({ can: false }); put("300"); expect(offered()).toMatchObject({ can: true }); expect(lp()).toBe("300");
+    fireEvent.click(screen.getByTestId("launch-depth-read").querySelector("button")!); await tick(1); expect(lp()).toBe("680"); expect(offered()).toBeNull(); put("200"); expect(offered()).toBeNull();
+  });
   const sent = () => (h.flow.mock.calls.at(-1)![1] as { choices: { lpAmount: bigint } }).choices.lpAmount;
   it("a press after the sum arrived sends the vault that the page showed before it", async () => {
     h.flow.mockReturnValue(new Promise(() => {})); await unread(); const shown = text("launch-pay")!.match(/You pay[\d,]+ USDC/)![0];
@@ -138,9 +149,9 @@ describe("a pool sum the search could not read", () => {
     fireEvent.click(submit()); await tick(20); answer(json({ results: [t] })); await tick(20);
     expect(sent()).toBe(100n * U); expect(text("launch-pay")).toContain("Vault100 USDC"); expect(text("launch-depth-read")).toBeNull();
   });
-  it("what was typed stays and no other vault is offered; a token that left the page is not asked about", async () => {
+  it("what was typed stays, and above what the pools allow no button offers less; a token that left the page is not asked about", async () => {
     const asked = () => api.mock.calls.filter(([u]) => u.startsWith("/api/lean/tokens")).length;
-    await unread(); put("2000"); await tick(SUM_AGAIN_MS[0]!); expect(lp()).toBe("2000"); expect(text("launch-depth-read")).toBeNull(); cleanup();
+    await unread(); put("2000"); await tick(SUM_AGAIN_MS[0]!); expect(lp()).toBe("2000"); expect(offered()).toMatchObject({ can: false }); cleanup();
     const t = token(good, "BONK", "ok"); await unread(); searches.push(async () => json({ results: [{ ...t, liquidityUsd: null }] }));
     fireEvent.click(screen.getByTestId("launch-change")); await tick(50); const left = asked(); await tick(10 * 60_000); expect(asked()).toBe(left);
   });
@@ -486,7 +497,93 @@ describe("the lock of the insurance stake", () => {
     h.wallet = { ...mine, publicKey: key() }; await again(); expect(screen.queryByTestId("launch-ask")).toBeNull();
     h.wallet = mine; await again(); expect(screen.getByTestId("launch-ask")).toBeTruthy(); // nothing changed: it still stands
     h.wallet = { ...mine, publicKey: key() }; await again(); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "900" } });
-    h.wallet = mine; await again(); expect(screen.queryByTestId("launch-ask")).toBeNull(); expect(screen.queryByTestId("launch-error")).toBeNull(); expect(h.flow).toHaveBeenCalledTimes(1);
+    h.wallet = mine; await again(); expect(screen.queryByTestId("launch-ask")).toBeNull(); expect(text("launch-error")).toMatch(/^The numbers on this page are no longer those of your BONK launch/); expect(h.flow).toHaveBeenCalledTimes(1);
+  });
+  describe("the question and the page around it", () => {
+    const chose = { spreadBps: "100", lpAmount: "1000000000", bufAmount: "50000000" }, record = key().toBase58();
+    /** the one launch that waits, of another token than the one on the page */
+    const waits = (o: object = {}) => { up.stake = true; h.unfinished = [{ launch: { record, market: key().toBase58(), mint: other, symbol: "WIF", chose }, state: { stage: "market", lockReady: true, ...o }, unsure: false }]; };
+    const asks = (of: string | null, unpriced = true) => h.flow.mockRejectedValueOnce(Object.assign(new LockAsk(of, unpriced), { answer: { finish: !!of } }));
+    const page = (p: object = {}) => <SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} {...p} /></SWRConfig>;
+    const stands = () => { expect(text("launch-error")).toBe(`WIF: ${askNoLock(true, true)}`); expect(screen.getByTestId("launch-ask")).toBeTruthy(); }, lastSent = () => h.flow.mock.calls.at(-1)![1] as { choices: { lpAmount: bigint }; resume?: { toBase58(): string }; plainOk?: object };
+    it("a question about a launch that waits stays while a token is picked, its pools are checked, numbers are changed and the token is left", async () => {
+      waits(); await open(); await tick(20); asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); stands();
+      let answer!: () => void; offers.push(() => new Promise((ok) => { answer = () => ok(json({ status: "exists", feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5_000, spreadBps: 200, priceUsd: 0.000023 })); }));
+      await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${good}`)); await tick(50); stands(); answer(); await tick(50); stands();
+      expect(locked()).toEqual(Array(8).fill(false)); put("launch-lp", "900"); await tick(10); stands(); // these are not its numbers
+      fireEvent.click(screen.getByTestId("launch-change")); await tick(20); stands();
+      h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); expect(lastSent()).toMatchObject({ choices: { lpAmount: 1_000n * U }, plainOk: { finish: true } }); expect(lastSent().resume?.toBase58()).toBe(record);
+    });
+    it("the question names what the yes sends, and the card of that launch shows the same, whatever the wallet holds by now", async () => {
+      waits(); const r = await open({ usdcBalance: 450n * U }); await tick(20); expect(screen.getByTestId(`launch-unfinished-${record}`).textContent).toContain("Finish: 400 USDC vault, 50 USDC insurance");
+      asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); r.rerender(page({ usdcBalance: 5_000n * U })); await tick(20);
+      expect(text("launch-ask-sends")).toBe("Staking without the lock sends 400 USDC into the vault and 50 USDC into the insurance fund; spread 1%, leverage automatic.");
+      expect(screen.getByTestId(`launch-unfinished-${record}`).textContent).toContain("Finish: 400 USDC vault, 50 USDC insurance"); expect(screen.getByTestId(`launch-unfinished-${record}`).textContent).toContain("You chose 1,000, your wallet had less.");
+      h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); expect(lastSent().choices.lpAmount).toBe(400n * U); cleanup();
+      // answered with "stop": the card counts with the wallet of now again
+      h.flow.mockReset(); const s2 = await open({ usdcBalance: 450n * U }); await tick(20); asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); s2.rerender(page({ usdcBalance: 5_000n * U })); await tick(20); fireEvent.click(screen.getByTestId("launch-ask-stop")); await tick(10); expect(screen.getByTestId(`launch-unfinished-${record}`).textContent).toContain("Finish: 1,000 USDC vault");
+    });
+    it("the tick of a copied name stays as it was pressed while the launch runs", async () => {
+      flags = ["copycat", "unverified"]; up.stake = true; await picked(); fireEvent.click(screen.getByTestId("launch-mint-tick")); h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(submit()); await tick(10); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).disabled).toBe(true);
+    });
+    it("a question of the launch on the page stays when its token is left and picked again, also while the token is asked about", async () => {
+      up.stake = true; h.flow.mockReset(); h.unfinished = []; asks(record, true); await picked(); fireEvent.click(submit()); await tick(10); const sent = h.flow.mock.calls[0]![1] as { choices: object };
+      fireEvent.click(screen.getByTestId("launch-change")); await tick(10); expect(screen.getByTestId("launch-ask")).toBeTruthy();
+      await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${good}`)); await tick(50); expect(screen.getByTestId("launch-ask")).toBeTruthy(); expect(text("launch-error")).not.toContain("taken back");
+      fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(10); expect(h.flow).toHaveBeenCalledTimes(2); expect((h.flow.mock.calls[1]![1] as { choices: object }).choices).toEqual(sent.choices);
+    });
+    it("a question of the launch on the page whose numbers are no longer shown goes with a word, and with the time that is left", async () => {
+      for (const of of [record, null]) {
+        up.stake = true; h.flow.mockReset(); h.unfinished = []; asks(of, !!of); const r = await picked(); fireEvent.click(submit()); await tick(10); const mine = h.wallet;
+        h.wallet = { ...mine, publicKey: key() }; r.rerender(page()); await tick(10); put("launch-lp", "900"); h.wallet = mine; r.rerender(page()); await tick(10);
+        expect(screen.queryByTestId("launch-ask")).toBeNull(); expect(h.flow).toHaveBeenCalledTimes(1);
+        expect(text("launch-error")).toBe(of ? "The numbers on this page are no longer those of your BONK launch, so its question was taken back and no USDC was sent. Press Finish launch and it is asked again. A market without a price can be closed by anybody after a time, and then it cannot be finished: finish it soon." : "The numbers on this page are no longer those of your BONK launch, so its question was taken back and no USDC was sent. Press Launch again."); cleanup();
+      }
+    });
+    it("leaving the token keeps the question of a market that is made; where nothing is made yet, nothing is left to ask", async () => {
+      for (const of of [record, null]) {
+        up.stake = true; h.flow.mockReset(); asks(of, !!of); await picked(); fireEvent.click(submit()); await tick(10); fireEvent.click(screen.getByTestId("launch-change")); await tick(10);
+        expect(!!screen.queryByTestId("launch-ask")).toBe(!!of); if (of) expect(text("launch-error")).toBe(`BONK: ${askNoLock(true, true)}`); else expect(screen.queryByTestId("launch-error")).toBeNull(); cleanup();
+      }
+    });
+    const gone = () => new LaunchPaused(PRICE_GONE, { cause: new EngineRefusal(300, "old", "x", new Error("x")) });
+    /** Finish, the question, the yes, and the price is gone */
+    const agreed = async () => { asks(record); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); h.flow.mockRejectedValueOnce(gone()); fireEvent.click(screen.getByTestId("launch-ask-unlocked")); await tick(20); expect(text("launch-error")).toBe(PRICE_GONE); h.flow.mockClear(); };
+    const SAYS = "The lock is tried again. Where it cannot take your insurance stake, that goes in without it, as you said.", finish = async () => { fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); }, plainOks = () => h.flow.mock.calls.map(([, a]) => (a as { plainOk?: object }).plainOk);
+    it("a yes whose launch stopped only for the price stands for that launch: the next Finish tries the lock, and is the answer where the question would come again", async () => {
+      waits(); await open(); await tick(20); expect(text("launch-finish-costs")).toContain("The program holds what you start with"); await agreed(); expect(text("launch-finish-costs")).toContain(SAYS); expect(text("launch-finish-costs")).not.toContain("The program holds what you start with");
+      asks(record); h.flow.mockRejectedValueOnce(gone()); await finish(); expect(plainOks()).toEqual([undefined, { finish: true }]); expect(lastSent().resume?.toBase58()).toBe(record); expect(screen.queryByTestId("launch-ask")).toBeNull(); expect(text("launch-error")).toBe(PRICE_GONE); // ... and it still stands
+      h.flow.mockClear(); h.flow.mockRejectedValueOnce(gone()); await finish(); expect(plainOks()).toEqual([undefined]); expect(text("launch-finish-costs")).toContain(SAYS); // the lock was not in the way this time
+      h.flow.mockRejectedValueOnce(new Error("User rejected the request.")); await finish(); expect(text("launch-finish-costs")).not.toContain(SAYS); // any other stop ends it
+      h.flow.mockClear(); asks(record); await finish(); expect(h.flow).toHaveBeenCalledTimes(1); expect(screen.getByTestId("launch-ask")).toBeTruthy();
+    });
+    it("where the lock takes the stake by then, it goes there and nothing else is sent", async () => {
+      waits(); await open(); await tick(20); await agreed(); h.flow.mockResolvedValueOnce({ market: key().toBase58(), record, state: {}, signatures: [] }); await finish(); expect(plainOks()).toEqual([undefined]); expect(h.flow.mock.calls[0]![1]).toMatchObject({ stakeLocked: true });
+    });
+    it("the yes was for the numbers that the question named: with another stake, vault, spread or leverage the next Finish asks again", async () => {
+      // a launch whose numbers are not in this browser goes with the page's; its spread is then always the widest (the row below has that one)
+      const typed = async (change: () => void, same: boolean) => {
+        h.flow.mockReset(); waits(); delete (h.unfinished[0] as { launch: { chose?: object } }).launch.chose; await picked(); await tick(20); put("launch-buffer", "200"); put("launch-lp", "900"); put("launch-maxlev", "5"); await tick(10); await agreed(); change(); await tick(20);
+        expect(text("launch-finish-costs")!.includes(SAYS)).toBe(same); asks(record); h.flow.mockReturnValue(new Promise(() => {})); await finish(); expect(plainOks()).toEqual(same ? [undefined, { finish: true }] : [undefined]); expect(!!screen.queryByTestId("launch-ask")).toBe(!same); cleanup();
+      };
+      await typed(() => {}, true); await typed(() => put("launch-buffer", "300"), false); await typed(() => put("launch-lp", "800"), false); await typed(() => put("launch-maxlev", "4"), false);
+    });
+    it("... each of them counts", () => {
+      const c = { lpAmount: 1_000n * U, bufAmount: 50n * U, spreadBps: 100n }, all = [c, { ...c, lpAmount: 999n * U }, { ...c, bufAmount: 51n * U }, { ...c, spreadBps: 101n }, { ...c, maxLevX100: 500n }, { ...c, maxLevX100: 400n }].map(numbersOf);
+      expect(new Set(all).size).toBe(6); expect(numbersOf({ ...c })).toBe(all[0]);
+    });
+    it("... and for that vault: where the wallet allows a larger one by then, the next Finish asks again", async () => {
+      for (const more of [false, true]) {
+        h.flow.mockReset(); waits(); const r = await open({ usdcBalance: 450n * U }); await tick(20); await agreed(); if (more) { r.rerender(page({ usdcBalance: 5_000n * U })); await tick(20); } expect(text("launch-finish-costs")!.includes(SAYS)).toBe(!more);
+        asks(record); h.flow.mockReturnValue(new Promise(() => {})); await finish(); expect(plainOks(), `${more}`).toEqual(more ? [undefined] : [undefined, { finish: true }]); expect(!!screen.queryByTestId("launch-ask")).toBe(more); expect(lastSent().choices.lpAmount).toBe(more ? 1_000n * U : 400n * U); cleanup();
+      }
+    });
+    it("a yes that stands says nothing of the lock where the press does not try it", async () => {
+      waits({ lockReady: false }); await open(); await tick(20); await agreed(); expect(text("launch-finish-costs")).not.toContain("The lock is tried again");
+    });
+    it("without a yes, a stop for the price leaves the next Finish to ask", async () => {
+      waits(); await open(); await tick(20); h.flow.mockRejectedValueOnce(gone()); await finish(); h.flow.mockClear(); asks(record); await finish(); expect(h.flow).toHaveBeenCalledTimes(1); expect(screen.getByTestId("launch-ask")).toBeTruthy();
+    });
   });
   it("while the yes runs, the page does not say that the program holds the stake", async () => {
     for (const of of [key().toBase58(), null]) {
@@ -544,10 +641,17 @@ describe("what a creator reads before paying (creator-first-0101)", () => {
     h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked({ ctx: low }); await tick(20);
     expect(submit().disabled).toBe(true); expect(submit().textContent).toContain("Not enough devnet SOL");
   });
-  it("finishing a launch counts the floor too for a wallet that signs one step at a time", async () => {
-    const record = key().toBase58(), market = key().toBase58(), quoted = async () => { h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); return Number(/\+ up to ([\d.]+) SOL setup/.exec(text("launch-finish-costs")!)![1]); };
-    const all = await quoted(); cleanup(); h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t };
-    expect((await quoted()).toFixed(3)).toBe((all + 0.01).toFixed(3));
+  it("finishing a launch: what it costs and what the wallet must hold are two figures, as the press counts them at each stage", async () => {
+    const record = key().toBase58(), market = key().toBase58(), one = { publicKey: me, signTransaction: async (t: unknown) => t }, both = h.wallet; up.stake = true; onTestFinished(() => { up.stake = false; });
+    const card = async (state: object) => { h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state, unsure: false }]; await open(); await tick(20); const t = text("launch-finish-costs")!; cleanup(); return t; };
+    for (const wallet of [both, one]) for (const stage of ["made", "market", "priced"] as const) {
+      h.wallet = wallet; const t = await card({ stage, buffered: stage !== "made", lockReady: false }), { needs } = launchSol(RENT_PER_BYTE, stage, stage === "made"), floor = wallet === one || stage === "priced";
+      expect(t, stage).toContain(`+ up to ${solUp(needs)} setup, not returned`);
+      if (floor) expect(t, stage).toContain(`Your wallet needs ${solUp(needs + SOL_FLOOR_LAMPORTS)}; what is not used stays in it.`); else expect(t, stage).not.toContain("Your wallet needs");
+    }
+    // one that only the chain knows has its price already
+    h.wallet = both; h.unfinished = []; await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); const { needs } = launchSol(RENT_PER_BYTE, "priced");
+    expect(text("launch-finish-costs")).toContain(`+ up to ${solUp(needs)} setup`); expect(text("launch-finish-costs")).toContain(`Your wallet needs ${solUp(needs + SOL_FLOOR_LAMPORTS)};`);
   });
   it("a search with nothing to pick says that this site makes no token", async () => {
     const NONE = "No token yet? This site does not make one: a market needs a token that already trades on Solana Mainnet.";

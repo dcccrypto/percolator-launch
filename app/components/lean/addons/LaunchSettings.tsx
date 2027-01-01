@@ -65,7 +65,7 @@ function useSnapped(value: number, sign: string, stops: readonly number[], put: 
 export interface LaunchSettingsProps {
   terms: FeedOffer | null;
   /** dollars in the token's own pools */ depthUsd: number | null;
-  /** a larger vault that a pool sum read late allows: set only by a press on its button */ bigger?: string;
+  /** the vault that a pool sum read late allows. Where it is larger than the one on the dial a button sets it, and nothing else does */ allows?: string; onAllows?: () => void;
   lp: string; setLp: (v: string) => void;
   buf: string; setBuf: (v: string) => void;
   spreadBps: number; setSpread: (v: number) => void;
@@ -96,7 +96,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
 );
 const big = "fig mt-1 text-price font-semibold text-ink";
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, bigger, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, held = false, named, children, more, locks, stakeLocked = false, lockHelp }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, allows, onAllows, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, held = false, named, children, more, locks, stakeLocked = false, lockHelp }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -104,7 +104,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, bigge
   const top = LEVERAGE_STOPS[LEVERAGE_STOPS.length - 1]!, levNow = maxLevX100 === undefined ? top : Number(maxLevX100) / 100;
   const putLev = (x: number) => setMaxLev(x >= top ? undefined : BigInt(x * 100)), putSpread = (pc: number) => setSpread(Math.round(pc * 100));
   const spreadBox = useSnapped(spreadBps / 100, "%", SPREAD_STOPS.map((b) => b / 100), putSpread), levBox = useSnapped(levNow, "×", LEVERAGE_STOPS, putLev);
-  const pays = depthUsd === null ? undefined : depthUsd * PUSH_PAYS_SHARE, thin = pays !== undefined && Number(lpAtoms / U) > pays;
+  const pays = depthUsd === null ? undefined : depthUsd * PUSH_PAYS_SHARE, thin = pays !== undefined && Number(lpAtoms / U) > pays, larger = !!allows && (parseUnits(allows, 6) ?? 0n) > lpAtoms;
   const width = side === null || !most ? 0 : Math.max(6, Math.sqrt(side / most) * 100);
   const above = (
     <>
@@ -118,10 +118,11 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, bigge
       </div>
       {/* its place is kept also while there is nothing to warn of: nothing moves when it comes under a hand that turns the dial */}
       {depthUsd === null && !busy && <p data-testid="launch-depth-unread" role="note" className="mt-3 text-warn">What this token&apos;s pools hold could not be read, so {Number(MIN_LAUNCH_LIQUIDITY / U)} USDC is offered. With more than they can carry, a stranger can push the price and take from your vault.</p>}
-      {bigger && !busy && !held && (
+      {allows && !busy && !held && (
         <div data-testid="launch-depth-read" role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-ink">This token&apos;s pools have now been read. For them {grouped(bigger)} USDC is offered.</p>
-          <Button onClick={() => setLp(bigger)}>Use {grouped(bigger)} USDC</Button>
+          <p className="text-ink">This token&apos;s pools have now been read. For them {grouped(allows)} USDC is offered.</p>
+          {/* its place is kept while it is off: nothing moves under a hand that turns the dial */}
+          <Button className={larger ? "" : "invisible"} disabled={!larger} onClick={() => { setLp(allows); onAllows?.(); }}>Use {grouped(allows)} USDC</Button>
         </div>
       )}
       {pays !== undefined && !busy && <p data-testid={thin ? "launch-thin" : undefined} role={thin ? "note" : undefined} aria-hidden={thin ? undefined : true} className={`mt-3 text-warn ${thin ? "" : "invisible"}`}>Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
