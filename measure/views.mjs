@@ -5,6 +5,7 @@ const PAGES = { "/": /\$0\.0\d+/, "/markets": /\$0\.0\d+/, "/stake": /Your stake
 const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), out = [];
 for (let run = 0; run < +runs; run++) for (const [path, want] of Object.entries(PAGES)) for (const t of run % 2 ? [...targets].reverse() : targets) {
   const name = t.slice(0, t.indexOf("=")), origin = t.slice(t.indexOf("=") + 1), c = await b.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true }), p = await c.newPage(), d = await c.newCDPSession(p);
+  await c.route(/googletagmanager|google-analytics|cloudflareinsights|vercel-insights/, (r) => r.abort()); // the live devnet site loads none of it
   await d.send("Network.enable"); await d.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: 1.6e6 / 8, uploadThroughput: 750e3 / 8 }); await d.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   await p.addInitScript(() => { window.__cls = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: "layout-shift", buffered: true }); });
   let ms = null, cls = null; const at = Date.now();

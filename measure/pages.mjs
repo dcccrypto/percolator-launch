@@ -18,6 +18,7 @@ for (let run = 0; run < 3; run++) for (const t of targets) {
   const [name, origin] = t.split("=");
   const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ignoreHTTPSErrors: true });
   const p = await c.newPage(), d = await c.newCDPSession(p);
+  await c.route(/googletagmanager|google-analytics|cloudflareinsights|vercel-insights/, (r) => r.abort()); // the live devnet site loads none of it
   await d.send("Network.enable");
   await d.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: 1.6e6 / 8, uploadThroughput: 750e3 / 8 });
   await d.send("Emulation.setCPUThrottlingRate", { rate: 4 });
