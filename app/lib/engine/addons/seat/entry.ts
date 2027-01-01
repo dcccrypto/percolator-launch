@@ -115,6 +115,7 @@ export function linesOf(program: PublicKey, logs: readonly string[], nth?: numbe
   return out;
 }
 type Tx = Awaited<ReturnType<Connection["getTransaction"]>>;
+const NOT_THERE = "not there yet";
 /** One transaction. Null: the node has not got it, or does not give it at this version (-32015), which it says each time it is asked. Every other failed read throws, to be asked again */
 async function readTx(conn: Pick<Connection, "getTransaction">, sig: string): Promise<Tx> {
   try { return await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION }); }
@@ -137,7 +138,7 @@ const settledIn = (t: Tx, program: PublicKey, seat: PublicKey): { px: bigint; qt
 /** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also count a close for its margin (op 22), and say what was closed against another seat (op 23) or settled on chain (op 16): `two`, which uses no number */
 export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey, portfolio?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number; two?: { px: bigint; qty: bigint } }> {
   const t = await readTx(conn, sig);
-  if (!t) throw new Error("not there yet");
+  if (!t) throw new Error(NOT_THERE);
   const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
   const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3) ?? (!e && !t.meta?.err ? settledIn(t, program, seat) : null);
   if (!e) {
@@ -233,10 +234,11 @@ export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSig
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
   for (let i = 0; i < list.length && held !== 0n; i += 5) {
     // one that cannot be read counts only if the sum gets to it: what is older than the opening of the position changes nothing
-    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio).catch(() => null)));
+    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio).catch((e: unknown) => ({ failed: e }))));
     for (const [j, f] of part.entries()) {
       if (held === 0n) continue;
-      if (!f) return false;
+      // what the node does not give is not known; every other failed read is thrown, to be asked again
+      if ("failed" in f) { if (f.failed instanceof Error && f.failed.message === NOT_THERE) return false; throw f.failed; }
       if ("others" in f) {
         if (v.slot !== undefined && BigInt(list[i + j].slot) > v.slot) continue; // after this read: not in its number, nor in its position
         if (f.two) { cut ||= !fills.length; fills.push({ buys: held < 0n, ...f.two }); held -= held < 0n ? f.two.qty : -f.two.qty; }

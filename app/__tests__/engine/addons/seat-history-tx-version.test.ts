@@ -104,4 +104,8 @@ describe("any other failed read", () => {
     await expect(closedUnder(n.conn, program, view(seat, 8n, 0n))).rejects.toThrow("Node is unhealthy");
     await expect(fillIn(n.conn, n.sig(seat, 0), seat, program)).rejects.toThrow("Node is unhealthy");
   });
+  it("is thrown by the look for the entry price too, once the sum gets to it", async () => {
+    const seat = k(), n = node([[seat, [fill(seat, 7n, 300n, 10n)]]], { code: -32005, message: "Node is unhealthy" });
+    await expect(lookBack(n.conn, program, view(seat, 8n, 10n))).rejects.toThrow("Node is unhealthy");
+  });
 });
