@@ -14,7 +14,7 @@ import type { Free } from "../launcher/lock";
 import { MIN_BUFFER } from "../token-launch/terms";
 import { lockDate } from "./lock";
 import { endSlots } from "../seat/way-out";
-import { clockSecs, lockEnded } from "./lock";
+import { clockSecs, lockEnded, lockOf } from "./lock";
 
 /** does the rule hold in this market for this wallet: no | the market runs | it has ended and positions are open */
 export type Hold = false | "runs" | "ending";
@@ -38,7 +38,8 @@ export const MAY_STAY = "If you started this market, what you first put in this 
 /** what settings that were made start with. An account that only belongs to their program proves nothing: anybody can leave an empty one at any wallet's address, and only that wallet can make settings in it */
 const MADE = Buffer.from("PLRC");
 /** `later`: no rule now in a market that is active: it may come to hold (not opened yet, or no price for a day), or the wallet is not the one it holds for */
-export async function readStand(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<{ hold: Hold; later: boolean }> {
+/** `notice`: the wallet's pool here has the program's lock, so its public notice can be given (lock.ts) */
+export async function readStand(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<{ hold: Hold; later: boolean; notice?: boolean }> {
   const risk = ctx.dep.risk?.program; if (!risk) return { hold: false, later: false }; // no program that could hold a market's settings: no market of anybody's here
   const [settings] = companions.riskController.deriveRiskCfg(risk, market, wallet);
   const [[made, account, clock], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([settings, market, SYSVAR_CLOCK_PUBKEY], "confirmed"), ctx.conn.getSlot("confirmed")]);
@@ -48,20 +49,20 @@ export async function readStand(ctx: AddonsContext, market: PublicKey, wallet: P
   const mine = !!made?.owner.equals(risk) && made.data.subarray(0, MADE.length).equals(MADE);
   // (the chain's clock, not this computer's; not read = the end has not come)
   const now = clockSecs(clock?.data), over = mine && now !== null && lockEnded(made!.data, now), hold = holdOf(mine, m, BigInt(slot), over);
-  return { hold, later: !hold && !over && m?.status === STATUS.ACTIVE };
+  return { hold, later: !hold && !over && m?.status === STATUS.ACTIVE, notice: mine && lockOf(made!.data) !== null };
 }
 export const readHold = async (ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<Hold> => (await readStand(ctx, market, wallet)).hold;
 
 const until = (own: Own) => (own === "ending" ? "until the positions are closed or the market is settled" : "while the market runs");
 /** when it stays in and when it comes back, the same everywhere it is said in full */
-const WHEN = "while the market runs, and after it ends until it is settled or no position is open. After a day without a price, or 7 days after your public notice, it can be asked back too, when no position is open";
+const when = (notice: boolean) => `while the market runs, and after it ends until it is settled or no position is open. After a day without a price${notice ? ", or 7 days after your public notice," : ""} it can be asked back too, when no position is open`;
 export const staysLine = (kept: string, own: Own): string => `${kept} stays in ${until(own)}. A rule of this site for now.`;
-export const STAYS_HELP = `This site keeps as much in this insurance fund as you started the market with, ${WHEN}. A rule of this site for now: the program does not hold it.`;
+export const staysHelp = (notice: boolean): string => `This site keeps as much in this insurance fund as you started the market with, ${when(notice)}. A rule of this site for now: the program does not hold it.`;
 /** a request that is there and is for more than may leave now: the rule came to hold, or a loss or another request made less free. Which of them is not guessed */
 export const askedTooMuch = (own: Own): string => `The request is for more than this site offers now, ${until(own)}. Press Keep staking. A rule of this site for now.`;
 export const UNREAD_AT_PRESS = "What stays in could not be read just now, so nothing was sent. Press again.";
 /** said before a launch */
-export const STAKE_RULE = `What you start with in the insurance fund stays in ${WHEN}. A rule of this site for now.`;
+export const STAKE_RULE = `What you start with in the insurance fund stays in ${when(true)}. A rule of this site for now.`;
 /** the opening stake went into the program's lock, and was no smaller than a launch here puts in: the program keeps what the market was started with, and what was added beside it is free, also once the lock has paid out */
 export const heldInLock = (rows: readonly { lock?: { amount: bigint }; beside?: bigint }[]): boolean => rows.some((s) => (s.lock?.amount ?? s.beside ?? 0n) >= MIN_BUFFER);
 /** until when the program holds a stake that is in its lock. The market's end alone is enough too when a notice stands: it is not said then, because the notice's date is what is near */

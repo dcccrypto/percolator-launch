@@ -13,6 +13,7 @@ import { errorCodeOf } from "../send";
 import { knowsAsked } from "../stopped";
 import { invalidateReads } from "../poll";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
+import { within } from "../within";
 import { planPayoutFirst, waitingIn } from "./launcher/earnings";
 import { FEE_ACCOUNT_SILENT } from "./launcher/fee-account";
 import { askLocked, lockerOf, takeLocked } from "./launcher/lock";
@@ -89,45 +90,90 @@ export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; 
 }
 /** the launcher: nothing waits to be paid out */
 const PAID_ALREADY = 909;
+export const PAID_MEANWHILE = "The fees waiting in this market were paid out a moment ago, so this was not sent. Press again.";
+/** said with a way out that went without the payout in front */
+export const FEES_STAY = "The fees waiting in this market could not be paid out first. They stay in the market, and none of them is in this.";
+/** the program keeps a receipt's shares while a part of the waiting fees is theirs */
+export const HELD_BY_FEES = "Fees still wait in this market and could not be paid out just now: the SOL of your receipt can come back once they are. Nothing was sent.";
+export const NEEDS_PAYOUT = "What your stake here is worth is in the fees that wait in this market, and they could not be paid out just now. Nothing was sent.";
+/** read before the wallet opens on a way out without the payout: the person then presses again, or not */
+export const feesStayFirst = (waiting: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. Press again within 2 minutes to go on without them, if no more than ${usdText(mostLeft(waiting))} waits then: what would have been yours of them stays in the market. Nothing was sent.`;
+/** how long the second press goes on for what the first one was told */
+export const AGREED_MS = 120_000;
+/** up to how much that waits the second press goes on: fees come in with every trade, so a tenth more than what was told, and 10 cents at least, in whole cents */
+export const mostLeft = (waiting: bigint): bigint => { const more = waiting / 10n; return ((waiting + (more > 10n * CENT ? more : 10n * CENT) + CENT - 1n) / CENT) * CENT; };
+export class FeesStayFirst extends Error { readonly upTo: bigint; constructor(waiting: bigint) { super(feesStayFirst(waiting)); this.upTo = mostLeft(waiting); } }
 /** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
 export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
   const { wallet, asked } = knowsAsked(d.wallet);
   try { return await runPlan({ ...d, wallet }, label, () => planBufferAdd(d.ctx, a)); }
-  catch (e) { if (errorCodeOf(e) !== PAID_ALREADY || asked()) throw e; return runPlan(d, label, () => planBufferAdd(d.ctx, a, true)); }
+  catch (e) {
+    if (errorCodeOf(e) !== PAID_ALREADY) throw e;
+    if (asked()) throw new Error(PAID_MEANWHILE, { cause: e });
+    return runPlan(d, label, () => planBufferAdd(d.ctx, a, true));
+  }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
 type StakeRead = Awaited<ReturnType<typeof readStake>>;
-/** `first`: the payout of the waiting fees, when it does not fit in front of the step: it is sent first, by itself */
-export type OutPlan = EnginePlan & { first?: EnginePlan };
 /**
- * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. `alone`: without the payout
- * (somebody else has just sent it)
+ * `first`: the payout of the waiting fees, when it does not fit in front of the step: it is sent first, by itself. `paying`: a payout is in this plan. `onlyBehind`: what there is to take is
+ * there only behind it. `feesStay`: the fees that wait, `waiting` in all, are left in the market with what of them would have been the leaver's
  */
-async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: boolean, step: (now: StakeView) => Promise<EnginePlan>): Promise<OutPlan> {
+export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint };
+/** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
+export type Alone = boolean | "refused";
+/** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that */
+const PART_MS = 8_000, PAYOUT_MS = 12_000;
+/**
+ * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. The way out does not hang on
+ * that payout: one that cannot be read or made is left out and the plan says `feesStay`. `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares
+ */
+async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: Alone, step: (now: StakeView) => Promise<EnginePlan>, closing = false): Promise<OutPlan> {
   // the market as it was read together with the stake: one state of the chain
-  const w = await waitingIn(ctx, s.pool.market, s.pool.marketId, read?.account(s.pool.market), true);
-  const pay = alone || !w?.fees ? null : await planPayoutFirst(ctx, { market: s.pool.market, payer: owner });
+  const waits = (part: boolean) => waitingIn(ctx, s.pool.market, s.pool.marketId, read?.account(s.pool.market), part);
+  const w = await within(waits(true), PART_MS).catch(() => waits(false));
+  let left = alone === "refused";
+  const pay = alone || !w?.fees ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
+  const stays = !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
+  if (stays && hangs) throw new Error(NEEDS_PAYOUT);
+  if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
   const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n }));
-  if (!pay) return plan;
-  const both = mergePlans(plan.label, pay, plan);
-  return planWireSize(both, owner) <= MAX_TX_BYTES ? both : { ...plan, first: pay };
+  // a used-up stake that is given up here has no part in them (above): there is nothing to tell
+  if (!pay) return stays && !closing ? { ...plan, feesStay: true, waiting: w!.fees } : plan;
+  const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
+  return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
-/** Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone */
-export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: boolean) => Promise<OutPlan>): ReturnType<typeof runPlan> {
-  const { wallet, asked } = knowsAsked(d.wallet);
-  let inTwo = false;
+/** the program said no before anything was signed, or the wallet has too little for the accounts that a payout opens */
+const refusedByChain = (e: unknown): boolean => errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
+/**
+ * Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked.
+ * A way out that leaves waiting fees behind is built for the wallet only with `agreed`: the most that may wait and be left, which the person has read and pressed again for.
+ * Without it, or with more waiting: `FeesStayFirst`
+ */
+export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>, agreed?: bigint): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true }> {
+  const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan } = {};
+  const ready = async (alone: Alone): Promise<OutPlan> => { const p = await make(alone); if (p.feesStay && (agreed === undefined || (p.waiting ?? 0n) > agreed)) throw new FeesStayFirst(p.waiting ?? 0n); return p; };
+  let again: Alone = true, stays = false;
   try {
-    const sent = await runPlan({ ...d, wallet }, label, async () => { const p = await make(false); inTwo = !!p.first; return p.first ?? p; });
-    if (!inTwo) return sent;
+    const sent = await runPlan({ ...d, wallet }, label, async () => { const p = (built.plan = await ready(false)); return p.first ?? p; });
+    if (!built.plan?.first) return built.plan?.feesStay ? { ...sent, feesStay: true } : sent;
     invalidateReads(); // the step is read again behind the payout that has just landed
-  } catch (e) { if (errorCodeOf(e) !== PAID_ALREADY || asked()) throw e; }
-  return runPlan(d, label, () => make(true));
+  } catch (e) {
+    const paid = errorCodeOf(e) === PAID_ALREADY;
+    if (asked()) throw paid && built.plan?.paying ? new Error(PAID_MEANWHILE, { cause: e }) : e;
+    if (!paid) {
+      if (!built.plan?.paying || built.plan.onlyBehind || !refusedByChain(e)) throw e;
+      again = "refused";
+    }
+  }
+  const sent = await runPlan(d, label, async () => { const p = await ready(again); stays = !!p.feesStay; return p; });
+  return stays ? { ...sent, feesStay: true } : sent;
 }
 /**
  * Ask for all of a stake, or for `amount` of it. The stake is read again at the press: what was all of it on the page (`shown`) is all of it now, also after a gain, and for a stake that a loss
  * has made more than 1 % smaller than the amount nothing is sent. Only the number of shares in the instruction differs. `keep`: money whose shares, at the price of the press, are not asked for.
  */
-export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint; keep?: bigint }, alone = false): Promise<OutPlan> {
+export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint; keep?: bigint }, alone: Alone = false): Promise<OutPlan> {
   const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }, got = await readStake(ctx.conn, k, a.receipt), asRead = got.stake;
   return behindPayout(ctx, a.owner, got, alone, async (s) => {
   let shares: bigint | undefined;
@@ -155,9 +201,9 @@ function askOf(k: PoolPrograms, s: StakeView, at: At, shares: bigint) {
 }
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
-export async function planBufferClose(ctx: AddonsContext, a: At, alone = false): Promise<OutPlan> {
+export async function planBufferClose(ctx: AddonsContext, a: At, alone: Alone = false): Promise<OutPlan> {
   const k = keys(ctx), got = await readStake(ctx.conn, k, a.receipt);
-  return behindPayout(ctx, a.owner, got, alone, async () => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner }) }));
+  return behindPayout(ctx, a.owner, got, alone, async () => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner }) }), true);
 }
 /** the same where money stays in: the stake is worth more than what of it can be asked for. A loss is one reason and not the only one, so none is named */
 const freeLess = (now: bigint, asked: bigint): string => `Only ${usdText(now)} of your stake can be withdrawn now, not ${usdText(asked)}. Nothing was sent. Look at the new amount and press again.`;
@@ -171,7 +217,7 @@ const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { m
  * All that was asked for, and the empty receipt's rent when nothing stays. What it pays is read again at the press: the program fixes the most it pays when the money is asked for, so after a
  * gain it is less than the shares are worth (`gainLeft`), and that is no reason to refuse. `shown`: the amount on the button; for clearly less than that nothing is sent.
  */
-export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone = false): Promise<OutPlan> {
+export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone: Alone = false): Promise<OutPlan> {
   const k = keys(ctx), { mint, vault } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), got = await readStake(ctx.conn, k, a.receipt), { stake } = got;
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
     const q = quotePayout(now), { payout, shares } = q, min = lessOne(payout);
@@ -191,11 +237,11 @@ const lockAt = async (ctx: AddonsContext, a: At) => {
   const k = keys(ctx), [got, { mint, vault }] = await Promise.all([readStake(ctx.conn, k, a.receipt), ctx.lean.client.vaultAccounts()]), { stake } = got;
   return { lock, got, mint, on: { market: stake.pool.market, creator: a.owner, pool: stake.pool.address, receipt: a.receipt, dex: k.dex, mint, vault, percolator: k.core, insuranceModule: k.insuranceModule } };
 };
-export async function planLockedAsk(ctx: AddonsContext, a: At, alone = false): Promise<OutPlan> {
+export async function planLockedAsk(ctx: AddonsContext, a: At, alone: Alone = false): Promise<OutPlan> {
   const { lock, got, on } = await lockAt(ctx, a);
   return behindPayout(ctx, a.owner, got, alone, async () => ({ label: "ask to withdraw your opening stake", signers: [], instructions: [askLocked(lock, on)] }));
 }
-export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone = false): Promise<OutPlan> {
+export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone: Alone = false): Promise<OutPlan> {
   const { lock, got, mint, on } = await lockAt(ctx, a), dest = getAssociatedTokenAddressSync(mint, a.owner);
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
     const q = quotePayout(now), { payout, shares } = q;

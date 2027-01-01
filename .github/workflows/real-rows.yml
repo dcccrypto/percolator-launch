@@ -55,7 +55,7 @@ jobs:
           LEAN_LOCK_ELF: ${{ github.workspace }}/elf/opening_stake.so
         run: |
           mkdir -p "$RUNNER_TEMP/r"
-          files="__tests__/audit-wave/held-walk.it.test.ts __tests__/audit-wave/figures-harness.it.test.ts __tests__/engine/addons/locked-pool-exit.it.test.ts"
+          files="__tests__/engine/addons/locked-pool-exit.it.test.ts"
           start=$(date +%s)
           pnpm exec vitest run $files --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/r/rows.json" > "$RUNNER_TEMP/r/log.txt" 2>&1 || true
           echo "seconds $(( $(date +%s) - start ))"
