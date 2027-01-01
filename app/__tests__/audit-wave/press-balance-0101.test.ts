@@ -89,6 +89,18 @@ describe("SOL that arrives while the test run is out", () => {
     expect(s.asked()).toBe(0);
   });
 
+  it("the second run gets no answer: the refusal of the first stands and the wallet stays shut", async () => {
+    const s = press({ rent: true, balance: async () => ENOUGH, sim: (n) => { if (n > 1) throw new Error("429"); return noSol(); } });
+    expect(await s.done).toBeInstanceOf(SimulationRefusal);
+    expect(s.asked()).toBe(0);
+  });
+
+  it("with no balance to go by there is no second run", async () => {
+    const s = press({ rent: true, balance: async () => { throw new Error("node down"); }, sim: () => noSol() });
+    expect(await s.done).toBeInstanceOf(SimulationRefusal);
+    expect(s.conn.simulateTransaction).toHaveBeenCalledTimes(1);
+  });
+
   it("a test run refused for something else is not run again", async () => {
     const s = press({ rent: true, balance: async () => ENOUGH, sim: () => otherRefusal() });
     expect(await s.done).toBeInstanceOf(SimulationRefusal);

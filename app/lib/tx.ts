@@ -1168,9 +1168,14 @@ async function sendTxRun({
           if (rentLamports > 0) {
             const fees = estimateFees(signedComputeUnitLimit(g.consumed, computeUnitsFromSim), PRIORITY_FEE_FALLBACK, 1 + signers.length);
             const seen = await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports, balanceAhead && { asked: balanceAhead, since: g.slot ?? 0, retryUnread: true });
-            if (seen !== undefined) balanceAhead = Promise.resolve(seen);
-            // Enough SOL, and the test run was refused for the lack of it: it arrived while that run was out. One more run, then its answer stands
-            if (SHORT_OF_SOL.test(`${safeStringify(g.err)} ${g.logs.join(" ")}`)) g = await simulateForGate(connection, feePayer, healedInstructions);
+            if (seen !== undefined) {
+              balanceAhead = Promise.resolve(seen);
+              // Enough SOL, and the test run was refused for the lack of it: it arrived while that run was out. One more run; where the node gives that one no answer, the first stands
+              if (SHORT_OF_SOL.test(`${safeStringify(g.err)} ${g.logs.join(" ")}`)) {
+                const again = await simulateForGate(connection, feePayer, healedInstructions);
+                if (!again.rpcFailed) g = again;
+              }
+            }
           }
           if (g.err) throw new SimulationRefusal(g.err, g.logs, g.simulated);
         }
