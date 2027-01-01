@@ -7,6 +7,7 @@ import { verified, type PairSeen } from "@/lib/feeds/page-pool";
 import { PageReader } from "@/lib/feeds/page-read";
 import { judge, RULES } from "@/lib/feeds/rules";
 import { SOL_MINT, SOL_USD_LEG, USDC_MINT } from "@/lib/feeds/user-policy";
+import { searchTokens } from "@/lib/feeds/tokens";
 import { World, NOW, key, poolData, programOf, put128 } from "./world";
 
 const CLOCK = "SysvarC1ock11111111111111111111111111111111", T = BigInt(NOW / 1000), SLOT = 400_000_000n;
@@ -69,6 +70,18 @@ it("a search whose read of the oracles fails says so of the tokens that have one
   expect([a!.unchecked, a!.pools.length, b!.unchecked, b!.pools.length > 0]).toEqual([true, 0, false, true]);
   resetCollectCache();
   await expect(collectFacts([mint], f)).rejects.toThrow(UpstreamError);
+});
+
+it("a search gives no pool sum, not $0, for a token whose only pool it could not read", async () => {
+  const k = KINDS[4]!, { w, mint, pool } = made(k, 0n);
+  for (const status of [429, 500]) {
+    resetCollectCache();
+    const f = (async (u: string, i?: RequestInit) => (String(i?.body ?? "").includes(oracleKey(pool)) ? new Response("no", { status }) : w.fetch(u, i))) as typeof fetch;
+    const [t] = await searchTokens(mint, RULES.devnet, f, NOW);
+    expect([t!.liquidityUsd, t!.check.status], String(status)).toEqual([null, "refused"]);
+  }
+  resetCollectCache();
+  expect((await searchTokens(mint, RULES.devnet, w.fetch, NOW))[0]!.liquidityUsd).toBe(900_000);
 });
 
 it("Orca with an adaptive fee: an oracle account that is not the pool's is no answer", async () => {
