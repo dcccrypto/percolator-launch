@@ -290,18 +290,19 @@ describe("the payout of the waiting fees in front", () => {
 
 describe("the pages", () => {
   const item = (now: bigint, open = 1n) => ({ address: MKT, riskCfg: CFG, status: 0, lock: { end: NOW, now }, limitsInput: { cfg: { rcLong: open, rcShort: 0n } } }) as never, press = vi.fn(async () => {});
-  const show = (it_: never, wallet = true) => { cleanup(); render(<ClosingNotice it={it_} wallet={wallet} busy={false} onClose={press} />); return screen.queryByTestId("lean-close-left"); };
-  it("where a press stopped before its end, the line stands beside the button until the next press, and on no other market", async () => {
-    press.mockResolvedValueOnce("Stopped with 1." as never); const at = item(NOW), view = render(<ClosingNotice it={at} wallet busy={false} onClose={press} />), line = () => screen.queryByTestId("lean-close-stopped")?.textContent;
+  const show = (it_: never, wallet = true) => { cleanup(); render(<ClosingNotice it={it_} wallet={wallet ? me.toBase58() : null} busy={false} onClose={press} />); return screen.queryByTestId("lean-close-left"); };
+  it("where a press stopped before its end, the line stands beside the button until the next press, on no other market and for no other wallet", async () => {
+    press.mockResolvedValueOnce("Stopped with 1." as never); const at = item(NOW), view = render(<ClosingNotice it={at} wallet={me.toBase58()} busy={false} onClose={press} />), line = () => screen.queryByTestId("lean-close-stopped")?.textContent;
     fireEvent.click(screen.getByTestId("lean-close-left")); await vi.waitFor(() => expect(line()).toBe("Stopped with 1. ")); expect(screen.getByTestId("lean-close-left")).toBeTruthy();
-    view.rerender(<ClosingNotice it={{ ...(at as object), riskCfg: k() } as never} wallet busy={false} onClose={press} />); expect(line()).toBeUndefined(); view.rerender(<ClosingNotice it={at} wallet busy={false} onClose={press} />); expect(line()).toBe("Stopped with 1. ");
+    view.rerender(<ClosingNotice it={{ ...(at as object), riskCfg: k() } as never} wallet={me.toBase58()} busy={false} onClose={press} />); expect(line()).toBeUndefined(); view.rerender(<ClosingNotice it={at} wallet={me.toBase58()} busy={false} onClose={press} />); expect(line()).toBe("Stopped with 1. ");
+    view.rerender(<ClosingNotice it={at} wallet={k().toBase58()} busy={false} onClose={press} />); expect(line()).toBeUndefined(); view.rerender(<ClosingNotice it={at} wallet={me.toBase58()} busy={false} onClose={press} />); expect(line()).toBe("Stopped with 1. ");
     fireEvent.click(screen.getByTestId("lean-close-left")); await vi.waitFor(() => expect(line()).toBeUndefined());
   });
   it("the trade page says the date; the button is there after it, for any wallet, while somebody holds", () => {
     expect(show(item(NOW - 1n))).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).toMatch(/^This market closes on /);
     expect(show(item(NOW, 0n))).toBeNull(); expect(show(item(NOW), false)).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).not.toContain(CLOSES_YOURS); show(item(NOW)); expect(screen.getByTestId("lean-closing").textContent).toContain(CLOSES_YOURS); fireEvent.click(show(item(NOW))!); expect(press).toHaveBeenCalledWith(CFG);
     expect(show({ ...(item(NOW) as object), status: 1 } as never)).toBeNull(); expect(screen.queryByTestId("lean-closing")).toBeNull(); // it says itself that it has ended
-    cleanup(); render(<ClosingNotice it={{ address: MKT } as never} wallet busy={false} onClose={press} />); expect(screen.queryByTestId("lean-closing")).toBeNull();
+    cleanup(); render(<ClosingNotice it={{ address: MKT } as never} wallet={me.toBase58()} busy={false} onClose={press} />); expect(screen.queryByTestId("lean-closing")).toBeNull();
   });
   it("the creator sees who holds from the notice on, and the button only after the date", async () => {
     seat(12, []); const id = CFG.toBase58().slice(0, 6), open = async (ended: boolean) => { cleanup(); render(<SWRConfig value={{ provider: () => new Map() }}><Holders ctx={ctx} cfgAddress={CFG} ended={ended} busy={false} pressCount={0} onClose={press} /></SWRConfig>); return screen.findByTestId(`lpw-holders-${id}`); };
