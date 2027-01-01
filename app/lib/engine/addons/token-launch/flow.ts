@@ -21,6 +21,7 @@ import { ourCfgs } from "../launcher/reads";
 import { TOO_LONG, canSignTogether, sendStep, signAndSendFirst, testPlan, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
+import { SOL_FLOOR_LAMPORTS } from "@/lib/sol-floor";
 import { rentFor, balanceAt } from "../../rent";
 import { slotsToText } from "../../slot-time";
 import { endedFilled, MARKET_CLOSED, MARKET_CLOSED_FILLED, MARKET_ENDED_SIGNED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type EnableChain, type TradingState } from "../views/enable";
@@ -459,11 +460,13 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
 
   // the money check comes before the first approval: a market nobody can open is worse than none
   const first = st.stage === "none", problems = (usdc: bigint) => choiceProblems(a.choices, usdc, !!st.buffered, !first);
-  const { needs } = launchSol(await rentPerByte(ctx.conn), st.stage, !!env.lock), tooLittle = (need: number, has: number) => new Error(`Launching takes about ${solUp(need)} for the new accounts; this wallet holds ${(Math.floor(has / 1e6) / 1e3).toFixed(3)}.`);
-  const [usdc, sol] = await lookTwice(d, once(early?.money, money), ([u, s]) => !problems(u).length && s >= needs);
+  // lib/tx.ts asks for its floor above the rent where it sends a step that makes an account by itself: every one for a wallet that signs one step at a time, and the opening of a market whose price is set already, whoever signs
+  const floor = !canSignTogether(d.wallet) || st.stage === "priced" ? SOL_FLOOR_LAMPORTS : 0;
+  const { needs } = launchSol(await rentPerByte(ctx.conn), st.stage, !!env.lock), tooLittle = (need: number, has: number) => new Error(`Launching takes about ${solUp(need)} for the new accounts${floor ? `, and ${solUp(floor)} more has to stay in the wallet` : ""}; this wallet holds ${(Math.floor(has / 1e6) / 1e3).toFixed(3)}.`);
+  const [usdc, sol] = await lookTwice(d, once(early?.money, money), ([u, s]) => !problems(u).length && s >= needs + floor);
   const bad = problems(usdc);
   if (bad.length) throw new Error(bad.join(" "));
-  if (!first && sol < needs) throw tooLittle(needs, sol);
+  if (!first && sol < needs + floor) throw tooLittle(needs, sol);
 
   const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps, maxMoveBps: TOKEN_TERMS.maxMoveBps };
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
@@ -473,7 +476,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   if (first || st.stage === "made") {
     await noneStopped(d, a, false, !first); // also before a yes to a second market is asked for. A Finish that was given that yes is stopped by it all the same: another tab may have put the money in since
     const before = st, quote = await goingOn(before, true, async () => offer(await (early?.quote ?? d.feed(a.mint, true)))), need = needs + (quote.status === "unfunded" ? quote.lamports : 0);
-    if (sol < need) throw tooLittle(need, sol);
+    if (sol < need + floor) throw tooLittle(need, sol);
     // said before the rent is paid, and looked at again after the wait for the price: another tab or browser may have been at it meanwhile
     const mine = await noneStoppedThere(d, a, new PublicKey(quote.feed), false, !first);
     on("feed");

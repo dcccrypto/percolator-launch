@@ -176,7 +176,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const lowSol = !!owner && lamports !== undefined && lamports < holds;
   /** the figure Details hold as "You earn" */
   const earns = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split).net : null;
-  /** a wallet that signs one step at a time is stopped at a later step without the floor, with the first ones paid: the press's own check (flow.ts) counts `needs` alone */
+  /** a wallet that signs one step at a time would be stopped at a later step without the floor, with the first ones paid: said on the button, and the press (flow.ts) counts it too */
   const stepShort = lowSol && !wallet.signAllTransactions;
   /** why the button is off, said in it; what turns it off is `canLaunch` and `stepShort` */
   const why = (canLaunch && !stepShort) || T.busy ? null
