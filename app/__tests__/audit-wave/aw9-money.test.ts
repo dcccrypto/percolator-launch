@@ -114,6 +114,7 @@ describe("the rent of a price feed, as the server names it", () => {
         getTokenAccountBalance: async () => ({ value: { amount: "2000000000" } }),
         getMinimumBalanceForRentExemption: async (n: number) => (n === FEED_SIZE ? REAL_FEED_RENT : 2_000_000),
         getBlockHeight: async () => 1000,
+        getSlot: async () => 1000,
         getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1150 }),
         getRecentPrioritizationFees: async () => [],
         getProgramAccounts: async () => [],
