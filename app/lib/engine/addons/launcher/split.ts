@@ -12,8 +12,9 @@ const pk = (b: Buffer, at: number) => new PublicKey(b.subarray(at, at + 32)), BP
 export interface Split { protocolBps: bigint; bufferBps: bigint; liquidityBps: bigint }
 /** a DataView: a browser's Buffer has no BigInt reads */
 const u64 = (b: Uint8Array, o: number): bigint => new DataView(b.buffer, b.byteOffset, b.byteLength).getBigUint64(o, true);
-export const parseRecord = (b: Buffer) => ({ ...L.parseMarketRecord(b), liquidityBps: u64(b, 208), cumLiquidity: u64(b, 216) });
-export const parseCfg = (b: Buffer) => ({ ...L.parseLauncherCfg(b), riskController: pk(b, 408), liquidityBps: u64(b, 440) });
+/** `kept`: the stakers' part of the fees that the Launcher holds for an ended market, in `keptAt` (at-end.ts); 0 in a record of a config from before */
+export const parseRecord = (b: Buffer) => ({ ...L.parseMarketRecord(b), liquidityBps: u64(b, 208), cumLiquidity: u64(b, 216), kept: u64(b, 224), keptAt: pk(b, 232) });
+export const parseCfg = (b: Buffer) => ({ ...L.parseLauncherCfg(b), riskController: pk(b, 408), liquidityBps: u64(b, 440), keepsAtEnd: b[448] === 1 });
 export type LauncherCfg = ReturnType<typeof parseCfg>;
 
 /** what is left for the creator's wallet, bps */

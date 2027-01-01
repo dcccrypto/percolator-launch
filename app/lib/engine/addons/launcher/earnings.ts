@@ -8,12 +8,16 @@ import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, ge
 import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
+import { readsOf, sharedRead } from "../../poll";
+import { keptMark, type AtEnd } from "./at-end";
 import { creatorFeeAccount, nothingThere } from "./fee-account";
 import { minPoolShares, creatorBps, feeParts, isOurBufferPool, parseCfg, parseRecord, type LauncherCfg, type Split } from "./split";
 import { isOurs, launcherRecordRows, ourCfgs, recordOfNow } from "./reads";
 import { newSharesThere } from "../views/programs-now";
 
 const { launcher: L, riskController: RC } = companions;
+/** what of the market's fee account a payout splits: all but the one unit that stays while the Launcher holds the stakers' part of an ended market */
+const unsplit = (accrued: bigint, kept: bigint): bigint => (accrued > keptMark(kept) ? accrued - keptMark(kept) : 0n);
 type Account = { owner: PublicKey; data: Uint8Array } | null | undefined;
 type Record_ = ReturnType<typeof parseRecord>;
 
@@ -67,7 +71,7 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
     const a = markets[i], m = seen[i];
     if (!a || !m || m.marketId !== r.marketId) return; // no market, or another one was made at the address since
     try {
-      const part = feeParts(r, m.rewardAccrued, { buffer: takes(ctx, { key: r.market, data: a.data }, buffers[i], minPoolShares(newShares)), pool: !!poolOf(ctx, r, pools[i]) });
+      const part = feeParts(r, unsplit(m.rewardAccrued, r.kept), { buffer: takes(ctx, { key: r.market, data: a.data }, buffers[i], minPoolShares(newShares)), pool: !!poolOf(ctx, r, pools[i]) });
       out.set(r.market.toBase58(), { market: r.market, record, creator: r.creator, claimable: part.creator, claimed: r.cumCreator, shareBps: creatorBps(r), liquidityBps: r.liquidityBps, intoLiquidity: r.cumLiquidity, liquidityWaits: part.liquidity, bufferBps: r.bufferBps });
     } catch { /* not a market */ }
   });
@@ -110,15 +114,18 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   const m = parseMarket(Buffer.from(mi.data));
   // another market was made at this address since: the program pays nothing on the old one's record (910)
   if (m.marketId !== rec.marketId) throw new Error(NOT_THIS_MARKET);
-  if (m.rewardAccrued === 0n) throw new Error(NOTHING_TO_CLAIM);
+  if (unsplit(m.rewardAccrued, rec.kept) === 0n) throw new Error(NOTHING_TO_CLAIM);
   const vault = await ctx.lean.client.vaultAccounts(), mint = vault.mint;
   const [splitPda] = L.deriveSplitPda(l.program, a.record);
   const [bufPool] = L.deriveBufferPool(ctx.lean.deployment.programs.insuranceModule, rec.market, cfg.bufCooldown, cfg.bufDelay);
   const owners = [cfg.protocolOwner, splitPda];
-  const [protocolTok, bufTok] = owners.map((o) => getAssociatedTokenAddressSync(mint, o, true));
+  const [protocolTok, transit] = owners.map((o) => getAssociatedTokenAddressSync(mint, o, true));
+  // while something is held for an ended market's stakers, the program takes no other account than the one that holds it (908)
+  const bufTok = rec.kept > 0n ? rec.keptAt : transit;
   const [there, creator] = await Promise.all([ctx.conn.getMultipleAccountsInfo([protocolTok!, bufTok!], "confirmed"), creatorFeeAccount(ctx.conn, { payer: a.payer, creator: rec.creator, mint })]);
   if (!creator) throw new Error(NO_ACCOUNT_FOR_CREATOR);
-  const make = (i: number) => (nothingThere(there[i]) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
+  // the account that holds something is there, whatever this node says, and it is not made here: it need not be the usual one
+  const make = (i: number) => (nothingThere(there[i]) && !(i === 1 && rec.kept > 0n) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
   return {
     label: "claim your fees", signers: [], ...(creator.once ? { once: creator.once } : {}), ...(creator.account.equals(getAssociatedTokenAddressSync(mint, rec.creator, true)) ? {} : { aside: true }),
     instructions: [
@@ -153,13 +160,40 @@ export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey
   });
 }
 
-/** `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's) */
-export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null }
+/** of our configs, those that keep the stakers' part in an ended market. What a config says never changes, so they are read once an hour */
+async function keepingCfgs(ctx: AddonsContext): Promise<readonly PublicKey[]> {
+  const l = ctx.dep.launcher; if (!l) return [];
+  const cfgs = await ourCfgs(ctx);
+  const got = await sharedRead(`${readsOf(ctx.conn)}keeps:${cfgs.join()}`, 3_600_000, () => ctx.conn.getMultipleAccountsInfo([...cfgs], "confirmed"), (x) => x.every(Boolean));
+  return cfgs.filter((_, i) => { const a = got[i]; if (!a || !a.owner.equals(l.program)) return false; try { return parseCfg(Buffer.from(a.data)).keepsAtEnd; } catch { return false; } });
+}
+
+/**
+ * `fees`: what waits in the market to be paid out. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
+ * `resolved`: a withdrawal request's limit does not count. `atEnd`: the market has ended and keeps the stakers' part (at-end.ts)
+ */
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; atEnd?: AtEnd }
 /** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
   const m = parseMarket(Buffer.from(a.data));
   if (m.marketId !== marketId) return null;
+  const keeping = m.status === STATUS.RESOLVED ? await keepingCfgs(ctx) : [];
+  if (keeping.length) {
+    const row = await recordAt(ctx, market, marketId);
+    if (row && keeping.some((c) => c.equals(row.rec.cfg))) {
+      // the list of records is kept for a while; what is held moves with every payout and every way out, so it is read now
+      const now = await ctx.conn.getAccountInfo(row.record, "confirmed");
+      if (!now) throw new Error(NOT_READ);
+      const rec = parseRecord(Buffer.from(now.data)), fees = unsplit(m.rewardAccrued, rec.kept);
+      const [pool, newShares] = await Promise.all([m.bufferAuth && fees ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, fees ? newSharesThere(ctx) : false]);
+      const part = fees ? feeParts(rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer : 0n;
+      // the first that is held leaves one unit of itself in the market
+      const more = rec.kept === 0n && part > 0n ? part - keptMark(part) : part;
+      // its pool's program may count the request's limit also after the end: then the page must not promise more
+      return { resolved: false, fees, toBuffer: 0n, atEnd: { record: row.record, cfg: rec.cfg, ...(rec.kept > 0n ? { keptAt: rec.keptAt } : {}), kept: rec.kept + more, unsplit: fees } };
+    }
+  }
   // the request's limit is lifted by the InsuranceModule of the same update as the launcher
   const resolved = m.status === STATUS.RESOLVED && (await newSharesThere(ctx)), fees = m.rewardAccrued;
   if (fees === 0n || !part) return { resolved, fees, toBuffer: fees === 0n ? 0n : null };

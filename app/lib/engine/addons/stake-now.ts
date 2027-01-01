@@ -6,9 +6,10 @@ import { U64_MAX, type StakeView } from "@percolator/lean";
 import type { AddonsContext } from "./context";
 import { waitingIn, type Waiting } from "./launcher/earnings";
 import { ANSWER_MS, within } from "../within";
+import type { AtEnd } from "./launcher/at-end";
 
 /** `waiting`: kept for a stake that is worth nothing as read: what waits in its market. `unsure`: given back as it was read, because its market or what waits in it could not be read in time */
-export type Stake = StakeView & { waiting?: Waiting; unsure?: true };
+export type Stake = StakeView & { waiting?: Waiting; unsure?: true; /** its market has ended and keeps the stakers' part of the fees: not in `worth`, which is the buffer's alone */ atEnd?: AtEnd };
 
 /** the wait for what waits in a market: 8 s, not 5. A wait of 4 s can lie inside it, for the length of the launcher's program */
 const WAITING_MS = 8_000;
@@ -17,8 +18,9 @@ const WAITING_MS = 8_000;
 const unsure = <S extends StakeView>(s: S): S & Stake => ({ ...s, unsure: true });
 
 /** `toBuffer`: what a payout in front puts into the buffer. `resolved`: the request's limit does not count */
-export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuffer?: bigint }): S {
+export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuffer?: bigint; atEnd?: AtEnd }): S & Stake {
   const add = x.toBuffer ?? 0n, lift = x.resolved && !!s.request;
+  if (x.atEnd) s = { ...s, atEnd: x.atEnd };
   if (add === 0n && !lift) return s;
   const total = s.pool.pool?.totalShares ?? 0n, money = s.pool.money + add;
   return {
@@ -26,6 +28,9 @@ export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuff
     request: lift ? { ...s.request!, most: U64_MAX } : s.request,
   };
 }
+
+/** an opening stake in its lock leaves through the lock, which takes nothing of the kept fees: none is shown for it */
+const keptFor = (s: object, at: AtEnd | undefined): AtEnd | undefined => ("lock" in s && s.lock ? undefined : at);
 
 /** the stakes of the page: a resolved market's in full, and one with an empty buffer as it stands once the fees that wait are paid out. When the markets cannot be read, or a node does not answer for them in ANSWER_MS, the stakes stay as they were read, and that is counted */
 export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stakes: S[], unread: () => void): Promise<(S & Stake)[]> {
@@ -39,7 +44,8 @@ export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stak
     try {
       const w = await within(waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n), WAITING_MS);
       if (!w) return s;
-      return s.worth > 0n ? asPaid(s, { resolved: w.resolved }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n }), waiting: w };
+      const atEnd = keptFor(s, w.atEnd);
+      return s.worth > 0n ? asPaid(s, { resolved: w.resolved, atEnd }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n, atEnd }), waiting: w };
     } catch { unread(); return unsure(s); }
   }));
 }

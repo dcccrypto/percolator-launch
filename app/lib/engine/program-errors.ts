@@ -98,6 +98,8 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   1134: say("The price is too small for this price move.", "Use a larger max price move."),
   1135: say("The market's price is too old for this step.", SOON),
   1136: say("The market's vault accounts did not match.", RELOAD),
+  1137: say("Fees that wait in this market have to be paid out first.", SOON),
+  1138: say("This market has not ended yet.", RELOAD),
   // feed relay
   960: FEED_MISMATCH,
   961: say("Price updates for this market are halted for safety.", "Try again later. Closing a position still works."),

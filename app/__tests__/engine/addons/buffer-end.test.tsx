@@ -39,6 +39,10 @@ it("the take is Launcher Leave, behind the payout of the fees that wait: the buf
   const p = await planBufferTake(ctx, { ...at, shown: 150n * U });
   expect(p.instructions.map(nameOf)).toEqual(["payout", "token account", `leave ${100n * U} ${99n * U}`, expect.stringContaining("pool ")]);
 });
+it("with no part of kept fees the take is the pool's own, as in any market", async () => {
+  h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = ended(0n);
+  expect((await planBufferTake(ctx, at)).instructions.map(nameOf).filter((n) => n.startsWith("leave"))).toEqual([]);
+});
 it("a used-up stake that still has a part of the fees leaves with no shares, and its receipt is closed", async () => {
   h.stakes = [stake({ cash: 0n })]; h.waiting = ended(8n);
   expect((await planBufferClose(ctx, at)).instructions.map(nameOf)).toEqual(["token account", "leave 0 0", expect.stringContaining("pool ")]);
