@@ -3,20 +3,30 @@
  * The insurance fund's Withdraw press in a settled market, through the app's own plans, on the REAL programs: what the button shows is what the wallet gets.
  * settled-stake.test.ts holds the instruction that is built; these rows hold the payment. Needs the SDK's checkout and the program files (see real-world.ts); run by the "Real program rows" workflow.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { MktOff, STATUS, resolveMarket, startWindDown } from "@percolator/lean";
 import { bufferState, planBufferAdd, planBufferAsk, planBufferTake, readBuffers } from "@/lib/engine/addons/buffer";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
+import { PROGRAM_LOADER, programDataOf } from "@/lib/engine/addons/views/programs-now";
 import { SDK, U, deliver, realWorld } from "./real-world";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
 type Any = any;
 
+/** the page lifts a settled stake only when the node says which Launcher is there, by the length of its program account (45 bytes and the program). LiteSVM keeps none: said here as devnet says it */
+function answersForTheLauncher(ctx: Any) {
+  const at = programDataOf(ctx.dep.launcher.program).toBase58(), space = 45 + readFileSync(join(process.env.LEAN_ORDERS_ELF_DIR!, "launcher.so")).length;
+  ctx.conn._rpcRequest = async (_m: string, [key]: [string]) => ({ result: { value: key === at ? { owner: PROGRAM_LOADER.toBase58(), space } : null } });
+}
+
 /** a wallet with 200 in the insurance fund of a market that runs */
 async function staked() {
   const s = await realWorld("user"), { w, x, wallet, ctx } = s, owner = wallet.publicKey;
+  answersForTheLauncher(ctx);
   const { mint } = await ctx.lean.client.vaultAccounts(), ata = getAssociatedTokenAddressSync(mint, owner), src = w.tokenAccount(owner, 300n * U);
   w.send([createAssociatedTokenAccountIdempotentInstruction(owner, ata, owner, mint), createTransferInstruction(src, ata, owner, 300n * U)], [wallet]).must();
   const send = (p: Any) => { invalidateReads(); return deliver(w, [wallet])(p.instructions, p.signers); };

@@ -199,8 +199,10 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     const d = s.w.data(market) as Buffer, v = s.w.data(s.w.vault) as Buffer, was = d.readBigUInt64LE(MktOff.buffer), to = (was * pct) / 100n;
     v.writeBigUInt64LE(v.readBigUInt64LE(64) + to - was, 64); d.writeBigUInt64LE(to, MktOff.buffer); s.w.setData(market, s.w.programs.percolator, d); s.w.setData(s.w.vault, TOKEN_PROGRAM_ID, v); invalidateReads();
   };
+  /** a creator whose page is told which Launcher is there, as devnet's node tells it: without that a settled stake is shown, and asked, at the request's own limit */
+  const onDevnets = async () => { const s = await creatorOf(); s.node.launcher = programData(readFileSync(join(process.env.LEAN_ORDERS_ELF_DIR!, "launcher.so"))); return s; };
   it.each([["up by half", 150n], ["up by 2 percent", 102n], ["down by 40 percent", 60n]] as const)("resolved and asked, then the fund goes %s: the take pays what the button shows", async (_, pct) => {
-    const s = await creatorOf(), market = (await s.press()).market!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
+    const s = await onDevnets(), market = (await s.press()).market!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
     s.end(market); s.settle(market); const asked = (await s.stakes(market))[0]!.worth; expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); fund(s, market, pct);
     s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); invalidateReads();
     const st = bufferState((await s.stakes(market)).find((b) => b.lock)!), pays = st.at === "ready" ? st.pays : 0n, had = s.usdc();
@@ -208,7 +210,7 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays);
   }, 60_000);
   it.each([["still runs", false], ["is settled", true]] as const)("asked after the creator's notice while the market runs, then the fund grows: the take pays what the button shows while the market %s", async (_, settled) => {
-    const s = await creatorOf(), market = (await s.press()).market!, risk = s.w.addons.riskController as PublicKey, cfg = (await readMarketItems(s.c, s.me)).find((m) => m.address.equals(market))!.riskCfg!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
+    const s = await onDevnets(), market = (await s.press()).market!, risk = s.w.addons.riskController as PublicKey, cfg = (await readMarketItems(s.c, s.me)).find((m) => m.address.equals(market))!.riskCfg!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
     expect(s.put([noticeIx(risk, { cfg, creator: s.me })], [s.creator])).toBe("ok"); const end = (await s.stakes(market))[0]!.lock!.end!;
     // the world's clock follows its slots, so the notice's date is set again after each step
     const over = () => { const c = s.w.svm.getClock(); c.unixTimestamp = end; s.w.svm.setClock(c); invalidateReads(); }; over();
