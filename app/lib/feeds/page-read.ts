@@ -7,6 +7,7 @@ import { MAX_BYTES, SLICE, type Fetch } from "./collect";
 import { QUOTES, SOL_USD_LEG, SOL_MINT, type DexCode } from "./user-policy";
 import { priceFromAccounts, type DecimalsCache } from "../priceStore/dexPoolReader";
 import { pickPagePool, seenPairs, verified, type Account, type PageCandidate } from "./page-pool";
+import { CLOCK_KEY, oracleOf } from "./pool-clock";
 import { MORE_PROGRAMS, parseMore, priceBperA, priceOf, type MoreDex } from "./pools-more";
 
 const MORE_OF: Partial<Record<DexCode, MoreDex>> = { rc: "raydium-cpmm", r4: "raydium-amm-v4", wp: "orca-whirlpool", m2: "meteora-damm-v2" };
@@ -86,7 +87,9 @@ export class PageReader {
     return (t.choosing ??= (async () => {
       try {
         const pairs = await seenPairs(t.mint, this.o.fetch);
-        const read = await this.accounts([...pairs.map((p) => p.pool), t.mint], SLICE), mint = read.get(t.mint);
+        const read = await this.accounts([...pairs.map((p) => p.pool), t.mint, CLOCK_KEY], SLICE), mint = read.get(t.mint);
+        const beside = pairs.flatMap((p) => oracleOf(p.pool, read.get(p.pool) ?? null) ?? []);
+        if (beside.length) for (const [k, a] of await this.accounts(beside, SLICE)) read.set(k, a);
         if (mint && mint.data.length >= 45) this.mints.set(t.mint, mint.data[44]!);
         const next = pickPagePool(verified(t.mint, pairs, read), t.pool?.pool);
         if (next?.pool !== t.pool?.pool) t.deps = [];
