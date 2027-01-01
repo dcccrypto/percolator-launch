@@ -3,7 +3,8 @@
  "files": {
   "__tests__/engine/addons/stake-lock.it.test.ts": 23,
   "__tests__/engine/addons/payout-account.it.test.ts": 5,
-  "__tests__/engine/addons/settled-press.it.test.ts": 7
+  "__tests__/engine/addons/settled-press.it.test.ts": 7,
+  "__tests__/engine/addons/buffer-exits.it.test.ts": 6
  },
  "programs": [
   {"name": "percolator", "id": "4Az46WvF3DG3pDQjrGQtZcrxMPyrhdUd4BcJGjmwSjKa", "programData": "3kE3QU38Q4oA6LG3z9gUSvRUpcEU4HdHHYhd9SuTQoQi", "len": 244824, "sha256": "905cf26507644ffd24f839e3cec3c146711e820343cd65a7ed5d6fd9949727ea"},
