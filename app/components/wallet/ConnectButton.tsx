@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { getNetwork } from "@/lib/config";
 import { ANDROID_WALLET_LINK } from "@/lib/wallet-adapter-network";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
+import { WalletReadyState, isIosAndRedirectable } from "@solana/wallet-adapter-base";
 import { usePrivyAvailable } from "@/hooks/usePrivySafe";
 import { countStep } from "@/lib/obs/steps";
 import { useWalletAdapterAvailable } from "@/hooks/useWalletAdapterAvailable";
@@ -216,9 +216,9 @@ const ConnectButtonAdapterInner: FC = () => {
   const missingWallets = SUPPORTED_WALLETS.filter(
     (s) => !readyWallets.some((w) => w.adapter.name === s.name),
   );
-  // a phone browser with no wallet: said first what to do. The bare Solflare row did nothing there that "Open in Solflare" does not
+  // a phone browser with no wallet: said first what to do. On iOS Safari the bare Solflare row goes where "Open in Solflare" goes, so it is left out there; elsewhere it loads Solflare's own connect code
   const noWallet = phone && readyWallets.every((w) => w.readyState !== WalletReadyState.Installed);
-  const offered = noWallet ? readyWallets.filter((w) => w.adapter.name !== "Solflare") : readyWallets;
+  const offered = noWallet && isIosAndRedirectable() ? readyWallets.filter((w) => w.adapter.name !== "Solflare") : readyWallets;
   return (
     <div className="relative" ref={menuRef}>
       <button
