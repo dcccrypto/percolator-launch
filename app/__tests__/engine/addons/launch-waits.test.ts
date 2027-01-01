@@ -152,6 +152,11 @@ describe("the lists of a press's looks", () => {
     expect(await w.launch(() => { w.fail.set("scan", () => { w.fail.delete("scan"); return new Error("429 Too Many Requests"); }); })).toMatch(/rejected/);
     expect(w.said).toContain("The network is busy. Trying again…");
   });
+  it("a slot that cannot be read at the press is no 'none' either", async () => {
+    const w = world(); w.recs.add("ended"); w.fail.set("slot", () => new Error("503"));
+    expect(await w.launch()).toBe(UNCHECKED);
+    expect(w.seen.wallet).toBe(0);
+  });
   it("a launch that another tab wrote down during the wait stops the press before the wallet", async () => {
     const w = world();
     const theirs = () => keepPending(w.notes, [w.cfg], w.me, { record: k().toBase58(), market: k().toBase58(), mint: k().toBase58(), symbol: "X", relay: Array.from({ length: 32 }, () => 1), at: Date.now(), until: 1_000_000 });

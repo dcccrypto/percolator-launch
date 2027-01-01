@@ -1,8 +1,8 @@
 /** Where a launch stands, read from the chain. Nothing the page remembers decides what is sent next: a record, a relay account and a risk controller each exist or do not. */
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket, parseModuleInsReceipt } from "@percolator/lean";
+import { STATUS, companions, discoverReceipts, listAccounts, noOlderThan, parseInsPool, parseMarket, parseModuleInsReceipt } from "@percolator/lean";
 import nacl from "tweetnacl";
-import type { AddonsContext } from "../context";
+import { readAgain, type AddonFlowDeps, type AddonsContext } from "../context";
 import { scanAccounts } from "../../scan";
 import { RECORD_MAGIC, isOurs, ourCfgs } from "../launcher/reads";
 import { isEmptyLock, lockedIn, readLock, stakeLockOf } from "../launcher/lock";
@@ -35,6 +35,15 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   if (!m || ended) return { stage: "closed", market: rec.market, buffered: receipt && !taken ? buffered : await hasBuffer(ctx, creator, rec.market), ...(locked ? { locked } : {}) };
   const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(locked ? { locked } : {}), ...(lockReady ? { lockReady } : {}), ...(taken ? { taken } : {}), ...(receipt && got && asksOut(got.data) ? { leaving: true } : {}), ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
+}
+/**
+ * The same chain, whose lists are asked for as of `slot` or later: the app's RPC proxy keeps some lists for 15 s (lean-gpa-programs.ts), and a question that names a slot has an answer of its own.
+ * A node that has not reached the slot says so and is asked again (the SDK's listAccounts: 40 times, 250 ms apart), a busy one as for every read of a press (readAgain). Then the read fails
+ */
+export function listedSince(d: Pick<AddonFlowDeps, "onStatus" | "sleep" | "stopped"> & { ctx: AddonsContext }, slot: number | bigint): AddonsContext {
+  const conn = d.ctx.conn, floored = Object.create(conn) as typeof conn;
+  noOlderThan(floored, BigInt(slot));
+  return { ...d.ctx, conn: Object.create(conn, { getProgramAccounts: { value: (program: PublicKey, o?: { filters?: Parameters<typeof listAccounts>[2] }) => readAgain(d, () => listAccounts(floored, program, o?.filters ?? [])) } }) as typeof conn };
 }
 /**
  * The token launches of this wallet that the chain shows with its money in them and no price, or a price and no market opened (the caller looks at the risk controller). Read from the launcher's
