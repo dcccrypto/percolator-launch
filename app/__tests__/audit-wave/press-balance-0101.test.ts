@@ -239,3 +239,54 @@ describe("a press that ends while a read is still open", () => {
     expect(read).toBe(1);
   });
 });
+
+describe("how long a press waits", () => {
+  const later = <T,>(ms: number, value: () => T) => new Promise<T>((ok, no) => setTimeout(() => { try { ok(value()); } catch (e) { no(e); } }, ms));
+  /** what the press has said by now */
+  const byNow = (p: Promise<Error | null>) => Promise.race([p, Promise.resolve("still busy" as const)]);
+
+  it("a second test run that never answers: the refusal of the first is said after ANSWER_MS", async () => {
+    vi.useFakeTimers();
+    const s = press({ rent: true, balance: async () => ENOUGH, sim: (n) => (n === 1 ? noSol() : silent()) });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
+    expect(await byNow(s.done)).toBeInstanceOf(SimulationRefusal);
+    expect(s.asked()).toBe(0);
+  });
+
+  it("no first balance and a second that never answers: the refusal is said after ANSWER_MS", async () => {
+    vi.useFakeTimers();
+    const s = press({ rent: true, balance: async (n) => { if (n === 1) throw new Error("node down"); return silent<number>(); }, sim: () => noSol() });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
+    expect(await byNow(s.done)).toBeInstanceOf(SimulationRefusal);
+  });
+
+  it("a node that says late that it is behind and then nothing: one ANSWER_MS for the whole second question", async () => {
+    vi.useFakeTimers();
+    const s = press({ balance: async (n) => (n === 1 ? 0 : n === 2 ? later<number>(ANSWER_MS - 1_000, () => { throw behind(); }) : silent<number>()) });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
+    expect(((await byNow(s.done)) as Error).message).toMatch(/Insufficient SOL/);
+  });
+
+  it("a first balance that is in by the time the test run is, is counted however long it took", async () => {
+    vi.useFakeTimers();
+    const s = press({ balance: async (n) => (n === 1 ? later(ANSWER_MS + 1_000, () => 0) : 0), sim: () => later(ANSWER_MS + 2_000, ran) });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 2_100);
+    expect(((await byNow(s.done)) as Error).message).toMatch(/Insufficient SOL/);
+    expect(s.asked()).toBe(0);
+  });
+
+  it("no first balance and a refusal that is not about SOL: the balance is not asked again", async () => {
+    const s = press({ rent: true, balance: async () => { throw new Error("node down"); }, sim: () => otherRefusal() });
+    expect(await s.done).toBeInstanceOf(SimulationRefusal);
+    expect(s.conn.getBalance).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a second run the wallet gets the compute limit of that run", async () => {
+    const units = (n: number) => ({ context: { slot: SLOT }, value: { err: null, logs: [] as string[], unitsConsumed: n } });
+    const limitOf = (s: ReturnType<typeof press>) => Buffer.from(s.wallet.signTransaction.mock.calls[0][0].instructions[1].data).toString("hex");
+    const again = press({ rent: true, balance: async () => ENOUGH, sim: (n) => (n === 1 ? noSol() : units(200_000)) });
+    const once = press({ rent: true, balance: async () => ENOUGH, sim: () => units(200_000) });
+    await Promise.all([again.done, once.done]);
+    expect(limitOf(again)).toBe(limitOf(once));
+  });
+});
