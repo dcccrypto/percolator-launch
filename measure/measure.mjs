@@ -5,8 +5,15 @@ import fs from "fs";
 const [, , dir, ...targets] = process.argv;
 const { chromium } = createRequire(dir + "/")("@playwright/test");
 const TRADE = "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC";
-const PAGES = { "/create": ["tokens", "app"], [TRADE]: ["price", "box", "app"] };
+const PAGES = { "/create": ["frame", "listIn", "painted", "tokens", "app"], [TRADE]: ["price", "box", "app"] };
 const b = await chromium.launch();
+for (const t of targets) {
+  const [name, origin] = t.split("=");
+  const c = await b.newContext({ ignoreHTTPSErrors: true }), html = await (await c.request.get(origin + "/create")).text();
+  fs.writeFileSync(`create-${name}.html`, html);
+  console.log(JSON.stringify({ html: name, rows: html.split('data-early-token=""').length - 1, preload: /rel="preload"[^>]*qualifying|qualifying[^>]*rel="preload"/.test(html) }));
+  await c.close();
+}
 const out = [];
 for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAGES)) for (const t of targets) {
   const [name, origin] = t.split("=");
@@ -25,6 +32,9 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
       const q = (s) => document.querySelector(s), m = window.__m, now = () => Math.round(performance.now());
       const set = (k, v) => { if (v && m[k] === undefined) m[k] = now(); };
       if (location.pathname === "/create") {
+        set("frame", !!q("[data-early-token]"));
+        set("listIn", !!window.__LEAN_BOOT__?.trending);
+        set("painted", [...document.querySelectorAll('[data-early-token] [data-early="p"]')].some((x) => x.textContent));
         set("tokens", [...document.querySelectorAll("[data-testid=start-qualifying] li")].some((li) => seen(li) && li.innerText.includes("$")));
         set("app", seen(q("[data-testid=launch-panel]")));
       } else {
@@ -39,7 +49,7 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
   let m = {};
   try {
     await p.goto(origin + path, { waitUntil: "commit", timeout: 60_000 });
-    await p.waitForFunction((k) => k.every((x) => window.__m[x] !== undefined), marks, { timeout: 60_000, polling: 100 });
+    await p.waitForFunction((k) => k.filter((x) => !["frame", "listIn", "painted"].includes(x)).every((x) => window.__m[x] !== undefined), marks, { timeout: 60_000, polling: 100 });
   } catch { /* what was not reached stays empty */ }
   try { m = await p.evaluate(() => ({ ...window.__m, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
   await p.waitForTimeout(500);

@@ -31,3 +31,4 @@ jobs:
           path: |
             shot-*.png
             *.log
+            *.html
