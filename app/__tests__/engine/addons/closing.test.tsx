@@ -4,22 +4,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, TransactionInstruction } from "@solana/web3.js";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import { companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, NOW = 1_800_000_000n;
 const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), LPP = k(), me = k(), RELAY = k(), FEED = k();
-const s = vi.hoisted(() => ({ crowd: null as unknown, open: 0n, sims: [] as unknown[], proof: true }));
+const s = vi.hoisted(() => ({ crowd: null as unknown, open: 0n, sims: [] as unknown[], proof: true, fees: 0n, pay: null as null | (() => Promise<unknown>) }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), planPayoutFirst: () => s.pay!() }));
 vi.mock("@/lib/engine/addons/held", async (o) => ({ ...(await o<object>()), readCrowd: async () => s.crowd }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()),
   parseOwnedRiskCfg: () => ({ percolator: P, dex: DEX, market: MKT, lpAuth: me, lpPortfolio: LPP, marketId: 1n }),
   feedProofOf: async () => (s.proof ? { relayCfg: RELAY, feed: FEED, crank: [new TransactionInstruction({ programId: RELAY, keys: [], data: Buffer.from([1]) })] } : undefined) }));
-vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@percolator/lean")>(); return { ...m, companions: { ...m.companions,
+vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@percolator/lean")>(); return { ...m, simulateRefresh: (b: { broke?: true }) => (b.broke ? { ok: false, code: 107 } : { ok: true }), companions: { ...m.companions,
   riskController: { ...m.companions.riskController, assertCfgBound: () => {}, parseRiskCfg: (b: Buffer) => ({ rcLong: b.readBigUInt64LE(0), rcShort: 0n }) },
   riskExit: { ...m.companions.riskExit, worthOf: vi.fn((_: unknown, l: { rawBasis: bigint }) => l.rawBasis) },
   poolOrders: { ...m.companions.poolOrders, seatFields: (_: unknown, i: { data: Uint8Array }) => ({ wallet: new PublicKey(i.data.slice(0, 32)), portfolio: new PublicKey(i.data.slice(32, 64)), rcfg: CFG }) } } }; });
 import { NO_SOL_FOR_FEES_MESSAGE } from "@/lib/errorMessages";
-import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, planCloseHolders, readHolders } from "@/lib/engine/addons/views/closing";
+import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, ONLY_DUST, NOT_ALL_TRIED, NOT_CLOSED_YET, THE_REST, planCloseHolders, readHolders, sendCloseHolders } from "@/lib/engine/addons/views/closing";
 import { clockKept, closingLine, closingOf, lockDate, lockDay, lockedVaultLine } from "@/lib/engine/addons/views/lock";
 import { isOver } from "@/lib/engine/addons/views/market-order";
 import { isOverAt, visibleItems } from "@/lib/engine/addons/views/read";
@@ -34,10 +36,10 @@ import { CLOSES_YOURS, ClosingNotice, Holders } from "@/components/lean/addons/C
 
 const worth = companions.riskExit.worthOf;
 const cfgBytes = (open: bigint, end: bigint | null = NOW) => { const b = Buffer.alloc(472); b.writeBigUInt64LE(open, 0); b[6] = 0x81; b.writeBigUInt64LE(end ?? 0xffffffffffffffffn, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); return b; };
-const people = (n: number) => Array.from({ length: n }, (_, i) => ({ wallet: k(), seat: k(), address: k(), raw: BigInt(n - i) * U, side: undefined as "short" | undefined }));
-const crowdOf = (l: ReturnType<typeof people>, whole = true) => ({ whole, market: { marketId: 1n, markPrice: 2n * U }, books: [
+const people = (n: number) => Array.from({ length: n }, (_, i) => ({ wallet: k(), seat: k(), address: k(), raw: BigInt(n - i) * U, side: undefined as "short" | undefined, broke: undefined as true | undefined }));
+const crowdOf = (l: ReturnType<typeof people>, whole = true) => ({ whole, market: { marketId: 1n, markPrice: 2n * U, rewardAccrued: s.fees }, books: [
   { address: LPP, book: { owner: RC_PROG, legs: [{ market: MKT, marketId: 1n, rawBasis: 5n * U, sideName: "short" }] } },
-  ...l.map((x) => ({ address: x.address, book: { owner: x.seat, legs: [{ market: MKT, marketId: 1n, rawBasis: x.raw, sideName: x.side ?? "long" }] } })) ] });
+  ...l.map((x) => ({ address: x.address, book: { owner: x.seat, broke: x.broke, legs: [{ market: MKT, marketId: 1n, rawBasis: x.raw, sideName: x.side ?? "long" }] } })) ] });
 const world = { end: NOW as bigint | null, now: NOW as bigint | null, list: people(0), sim: [] as (bigint | "refused" | "AccountNotFound")[] };
 const conn = {
   getAccountInfo: async (key: PublicKey) => { if (!key.equals(SYSVAR_CLOCK_PUBKEY)) return { data: cfgBytes(s.open, world.end), owner: RC_PROG }; if (world.now === null) return null; const b = Buffer.alloc(40); b.writeBigInt64LE(world.now, 32); return { data: b, owner: P }; },
@@ -47,7 +49,7 @@ const conn = {
 const ctx = { conn, lean: { deployment: { programs: { percolator: P }, dex: DEX } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
 const plan = () => planCloseHolders(ctx, { cfgAddress: CFG, wallet: me });
 const seat = (n: number, sim: (bigint | "refused" | "AccountNotFound")[], whole = true) => { world.list = people(n); s.crowd = crowdOf(world.list, whole); s.open = 100n; world.sim = sim; };
-beforeEach(() => { world.end = NOW; world.now = NOW; s.sims = []; s.proof = true; seat(0, []); });
+beforeEach(() => { world.end = NOW; world.now = NOW; s.sims = []; s.proof = true; s.fees = 0n; s.pay = null; seat(0, []); });
 afterEach(cleanup);
 
 describe("the date", () => {
@@ -186,6 +188,56 @@ describe("the close that anybody may send", () => {
     seat(2, [0n]); world.now = NOW - 1n; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = NOW; world.end = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); expect(s.sims).toHaveLength(0);
   });
   it("nobody left, and a list that is not complete, are two answers", async () => { await expect(plan()).rejects.toThrow(NOBODY_LEFT); seat(0, [], false); await expect(plan()).rejects.toThrow(HOLDERS_UNREAD); seat(1, []); s.proof = false; await expect(plan()).rejects.toThrow(HOLDERS_UNREAD); });
+});
+
+describe("the payout of the waiting fees in front", () => {
+  const LAUNCHER = k(), payIx = (keys = 3) => new TransactionInstruction({ programId: LAUNCHER, keys: Array.from({ length: keys }, () => ({ pubkey: k(), isSigner: false, isWritable: true })), data: Buffer.from([2]) }), pays = (...list: TransactionInstruction[]) => { s.pay = vi.fn(async () => ({ label: "pay", signers: [], instructions: list })); };
+  const made = (at: PublicKey) => createAssociatedTokenAccountIdempotentInstruction(me, at, k(), k());
+  /** `n` who hold, the one at each place of `broke` owing more than it has; fees wait */
+  const owing = (n: number, broke: number[], sim: (bigint | "refused" | "AccountNotFound")[]) => { s.fees = 5n; seat(n, sim); broke.forEach((i) => { world.list[i]!.broke = true; }); s.crowd = crowdOf(world.list); };
+  const who = (p: { instructions: TransactionInstruction[] }) => { const c = p.instructions.at(-1)!; return world.list.flatMap((x, i) => (c.keys.some((y) => y.pubkey.equals(x.address)) ? [i] : [])); }, paying = (p: { instructions: TransactionInstruction[] }) => p.instructions.some((i) => i.programId.equals(LAUNCHER));
+  /** a press: what each transaction was, and what the sender answers to it in turn */
+  const press = async (answers: (Error | "ok")[], signs = false) => {
+    const sent: { paying: boolean; n: number; alone: boolean }[] = [], said: string[] = [], lean = { ...(ctx.lean as object), isTransientError: () => false, explainError: () => "no" };
+    const sender = async (q: { plan: { instructions: TransactionInstruction[] }; wallet: { signTransaction?: (t: never) => Promise<unknown> } }) => { sent.push({ paying: paying(q.plan), n: who(q.plan).length, alone: q.plan.instructions.length === 1 }); const a = answers.shift() ?? "ok"; if (signs) await q.wallet.signTransaction!({} as never); if (a !== "ok") throw a; return `sig${sent.length}`; };
+    const r = await sendCloseHolders({ ctx: { ...ctx, lean } as never, wallet: { publicKey: me, signTransaction: async (t: unknown) => t } as never, sender: sender as never, sleep: async () => {}, onStatus: (m) => said.push(m) }, "Approve it in your wallet", { cfgAddress: CFG }).catch((e: Error) => e); return { r, sent, said };
+  };
+  const code = (n: number) => new Error(`custom program error: 0x${n.toString(16)}`);
+  it("where the buffer has to pay: in front, in the same transaction, with three closes, those who owe first wherever they stand in the list", async () => {
+    owing(9, [5, 8], [40n, 40n]); pays(payIx()); const p = await plan(); expect([p.paying, p.more, p.closes, who(p), p.instructions.length, s.sims.length]).toEqual([true, true, 3, [0, 5, 8], 2, 2]); expect(p.instructions[0]!.programId.equals(LAUNCHER)).toBe(true);
+    owing(3, [1], [40n, 40n]); pays(payIx()); expect((await plan()).more).toBeUndefined();
+  });
+  it("no fees wait, or nobody owes more than they have: no payout is even asked for, and seven go", async () => {
+    owing(9, [5], [40n]); s.fees = 0n; s.crowd = crowdOf(world.list); pays(payIx()); expect([(await plan()).closes, s.pay]).toEqual([7, s.pay]); expect(s.pay).not.toHaveBeenCalled(); owing(9, [], [40n]); expect((await plan()).closes).toBe(7); expect(s.pay).not.toHaveBeenCalled();
+  });
+  it("a payout that there is none of, that cannot be read, that the test run refuses or that is too long: the closes go alone, all seven", async () => {
+    for (const way of ["none", "fails", "refused", "changes nothing", "no answer to the test run", "too long"]) {
+      owing(9, [0], [40n, way === "changes nothing" ? 100n : "refused"]); if (way === "none") s.pay = async () => null; else if (way === "fails") s.pay = async () => { throw new Error("429"); }; else pays(payIx(way === "too long" ? 30 : 3));
+      const sim = conn.simulateTransaction; let n = 0; if (way === "no answer to the test run") conn.simulateTransaction = async (tx) => { if (n++) throw new Error("fetch failed"); return sim(tx); };
+      try { const p = await plan(); expect([way, p.paying, p.closes, paying(p), p.instructions.length]).toEqual([way, undefined, 7, false, 1]); } finally { conn.simulateTransaction = sim; }
+    }
+  });
+  it("a node that never answers about the payout holds the closes up for twelve seconds and no longer", async () => {
+    vi.useFakeTimers(); try { owing(9, [0], [40n]); s.pay = () => new Promise(() => {}); let p: Awaited<ReturnType<typeof plan>> | undefined; void plan().then((x) => { p = x; }); await vi.advanceTimersByTimeAsync(11_900); expect(p).toBeUndefined(); await vi.advanceTimersByTimeAsync(200); expect(p!.closes).toBe(7); expect(vi.getTimerCount()).toBe(0); } finally { vi.useRealTimers(); }
+  });
+  it("an account that is there is not made once more, one that is not there is; where little room is left the first who owes goes before whoever presses", async () => {
+    owing(3, [2], [40n, 40n]); const there = k(), not = k(); world.list.push({ ...people(1)[0]!, seat: there }); s.crowd = crowdOf(world.list.slice(0, 3)); pays(made(there), made(not), payIx()); const p = await plan();
+    expect(p.instructions.filter((i) => i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)).map((i) => i.keys[1]!.pubkey.toBase58())).toEqual([not.toBase58()]);
+    owing(3, [2], [40n, 40n]); world.list[0]!.wallet = me; pays(payIx(17)); const q = await plan(); expect([q.paying, q.more, who(q)]).toEqual([true, true, [2]]);
+  });
+  it("the payout is refused before or after the signature: the same press closes without it", async () => {
+    for (const c of [909, 908]) for (const signs of [false, true]) { owing(3, [0], [40n, 40n, 40n]); pays(payIx()); const { r, sent } = await press([code(c)], signs); expect([c, signs, sent]).toEqual([c, signs, [{ paying: true, n: 3, alone: false }, { paying: false, n: 3, alone: true }]]); expect(r).toMatchObject({ signature: "sig2" }); }
+    owing(3, [0], [40n, 40n, 40n]); pays(payIx()); expect((await press([new Error("Transaction too large: 1290 > 1232")], true)).sent.map((x) => x.paying)).toEqual([true, false]); // what the wallet added to it
+    owing(3, [0], [40n, 40n, 40n]); pays(payIx()); const both = await press([code(909), code(1036)]); expect(both.sent).toHaveLength(2); expect(both.r).toBeInstanceOf(Error); // the closes' own no is said
+  });
+  it("somebody who declines, and an answer that is not known, are not asked again", async () => {
+    for (const e of ["User rejected the request.", "Transaction sent but the network has not shown it yet"]) { owing(3, [0], [40n, 40n, 40n]); pays(payIx()); const { r, sent } = await press([new Error(e)], true); expect(sent).toHaveLength(1); expect((r as Error).message).toBe(e); }
+  });
+  it("those who had no place go directly after it, seven at most and without a payout, and the wallet's question says so; declined, the first one stands", async () => {
+    owing(12, [0, 1, 2, 3], [40n, 40n, 40n]); pays(payIx()); const a = await press([]); expect(a.sent).toEqual([{ paying: true, n: 3, alone: false }, { paying: false, n: 7, alone: true }]); expect(a.r).toMatchObject({ signature: "sig2" }); expect(s.pay).toHaveBeenCalledTimes(1);
+    owing(12, [0], [40n, 40n, 40n]); pays(payIx()); const b = await press(["ok", new Error("User rejected the request.")], true); expect(b.r).toMatchObject({ signature: "sig1", plan: { closes: 3 } }); expect(b.said).toContain(THE_REST);
+    owing(12, [], [40n]); expect((await press([])).sent).toEqual([{ paying: false, n: 7, alone: true }]); // no second question without a payout
+  });
 });
 
 describe("the pages", () => {

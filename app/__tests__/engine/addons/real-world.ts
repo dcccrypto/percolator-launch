@@ -14,7 +14,7 @@ const at = (f: string) => import(/* @vite-ignore */ `${SDK}/test/e2e/${f}.ts`) a
 
 /** a node's simulateTransaction: the world's own payer signs in the place of the wallet, which must not sign anything else in it */
 const simulate = (w: Any) => async (tx: VersionedTransaction, o?: { accounts?: { addresses: string[] } }) => {
-  const list = Transaction.populate(tx.message as never, []).instructions, t = new Transaction({ feePayer: w.payer.publicKey, recentBlockhash: w.svm.latestBlockhash() }).add(...list); t.sign(w.payer);
+  const payer = tx.message.staticAccountKeys[0]!, list = Transaction.populate(tx.message as never, []).instructions.map((i) => ({ ...i, keys: i.keys.map((k) => (k.isSigner && k.pubkey.equals(payer) ? { ...k, pubkey: w.payer.publicKey as PublicKey } : k)) })) as TransactionInstruction[], t = new Transaction({ feePayer: w.payer.publicKey, recentBlockhash: w.svm.latestBlockhash() }).add(...list); t.sign(w.payer);
   const r = w.svm.simulateTransaction(getTransactionDecoder().decode(t.serialize()) as never), ok = typeof r.postAccounts === "function", after = ok ? r.postAccounts() as { address: string; data: Uint8Array }[] : [];
   return { value: { err: ok ? null : "failed", logs: [], accounts: o?.accounts?.addresses.map((k) => { const a = after.find((x) => x.address === k); return a ? { data: [Buffer.from(a.data).toString("base64"), "base64"] } : null; }) } };
 };

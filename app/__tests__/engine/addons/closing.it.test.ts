@@ -10,10 +10,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const net = vi.hoisted(() => ({ send: null as null | ((ixs: unknown[], signers: unknown[]) => void), sent: 0 }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), sendTx: async (a: { instructions: unknown[]; signers?: unknown[] }) => { net.send!(a.instructions, a.signers ?? []); net.sent++; return "sig"; } }));
 import { ComputeBudgetProgram, Keypair, Transaction, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { companions } from "@percolator/lean";
-import { runPlan } from "@/lib/engine/addons/context";
-import { NOBODY_LEFT, NONE_TAKEN, NOT_CLOSED_YET, planCloseHolders, readHolders } from "@/lib/engine/addons/views/closing";
+import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { MktOff, companions } from "@percolator/lean";
+import { planBufferAdd, readBuffers } from "@/lib/engine/addons/buffer";
+import { planPayoutFirst } from "@/lib/engine/addons/launcher/earnings";
+import { planWireSize } from "@/lib/engine/addons/views/enable";
+import { NOBODY_LEFT, NONE_TAKEN, NOT_CLOSED_YET, planCloseHolders, readHolders, sendCloseHolders } from "@/lib/engine/addons/views/closing";
 import { NOTICE_SECS, lockOf, noticeIx } from "@/lib/engine/addons/views/lock";
 import { planLeave } from "@/lib/engine/addons/seat/plans";
 import { poolOf } from "@/lib/engine/addons/seat/read";
@@ -22,7 +24,7 @@ import { __clearProofsForTest, parseOwnedRiskCfg } from "@/lib/engine/addons/vie
 import { ENGINE_TX_COMPUTE_UNITS } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
-import { SDK, U, deliver, inFourParts, realWorld, sitDown, walletOf } from "./real-world";
+import { SDK, U, deliver, inFourParts, realWorld, sayTheBuilds, sitDown, walletOf } from "./real-world";
 import list from "../../../scripts/real-rows/real-rows.json";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
@@ -80,7 +82,7 @@ async function world(specs: Spec[]) {
   /** the button: what it did, or what it said */
   const press = async (by: Keypair) => {
     fresh(); const sent = net.sent, sol = w.lamportsOf(by.publicKey) as bigint; net.send = sendAs(by); let closes = 0, said: string | null = null, steps = 0;
-    try { const r = await runPlan({ ctx, wallet: walletOf(by.publicKey), sleep: async () => {} }, "x", () => planCloseHolders(ctx, { cfgAddress: x.keys.cfg, wallet: by.publicKey })); closes = (r.plan as { closes?: number }).closes!; steps = r.plan.instructions.length; } catch (e) { said = (e as Error).message; }
+    try { const r = await sendCloseHolders({ ctx, wallet: walletOf(by.publicKey), sleep: async () => {} }, "x", { cfgAddress: x.keys.cfg }); closes = r.plan.closes; steps = r.plan.instructions.length; } catch (e) { said = (e as Error).message; }
     return { closes, said, steps, sent: net.sent - sent, paid: sol - (w.lamportsOf(by.publicKey) as bigint) };
   };
   const purseOf = (k: PublicKey) => { const a = getAssociatedTokenAddressSync(w.mint.publicKey, k); return w.exists(a) ? (w.tokens(a) as bigint) : 0n; };
@@ -186,5 +188,60 @@ describe.skipIf(!SDK)("close what is left, on the real programs", () => {
     expect(refused).toBeGreaterThan(0); expect(p).toEqual({ ...ONE_TX, closes: 2, steps: 1 }); const b = t.state(); expect(b.open).toEqual(t.seats.map((_, i) => !small.includes(i))); expect(a.mark).toBeLessThan(far); paidAtTheMark(t, a, b, 1_000n);
     // under the margin line (10 % of the position) the close takes all that is left, as the page says it can (CAN_TAKE_ALL); paidAtTheMark holds that the vault has it
     for (const i of small) { expect(a.seats[i]! * 10n).toBeLessThan((150n * a.mark) / 100n); expect(a.seats[i]).toBeGreaterThan(20n * U); expect(b.seats[i]).toBe(0n); }
+  }, T);
+});
+
+/** a market past its date with a stake of $190 in its buffer, fees that wait ($245.50 of them, of which 16 % are the stakers'), and among the positions some that owe more than they have */
+async function owing(specs: Spec[], o: { /** seconds after the date */ later?: bigint } = {}) {
+  const t = await world(specs), { w, x, ctx } = t, mint = w.mint.publicKey as PublicKey; await sayTheBuilds(t);
+  const someone = (usd: bigint) => { const k = Keypair.generate(), at = getAssociatedTokenAddressSync(mint, k.publicKey); w.fund(k.publicKey); const src = w.tokenAccount(k.publicKey, usd); w.send([createAssociatedTokenAccountIdempotentInstruction(k.publicKey, at, k.publicKey, mint), createTransferInstruction(src, at, k.publicKey, usd)], [k]).must(); return k; };
+  const staking = async (usd: bigint) => { const k = someone(usd); fresh(); const p = await planBufferAdd(ctx, { market: x.market, owner: k.publicKey, amount: usd }, true); t.sendAs(k)(p.instructions, p.signers); return k; };
+  const worthOf = async (k: Keypair): Promise<bigint> => { fresh(); return (await readBuffers(ctx, k.publicKey))[0]!.worth; };
+  const buffer = () => w.market(x.market).buffer as bigint, waiting = () => w.market(x.market).rewardAccrued as bigint;
+  /** the payout as a stranger sends it: the price helper, or "Claim" */
+  const payOut = async () => { fresh(); const k = someone(U), p = await planPayoutFirst(ctx, { market: x.market, payer: k.publicKey }); if (p) t.sendAs(k)(p.instructions); return !!p; };
+  const setFees = (to: bigint) => { const d = w.data(x.market) as Buffer, v = w.data(w.vault) as Buffer; v.writeBigUInt64LE(v.readBigUInt64LE(64) + to - d.readBigUInt64LE(MktOff.rewardAccrued), 64); d.writeBigUInt64LE(to, MktOff.rewardAccrued); w.setData(x.market, w.programs.percolator, d); w.setData(w.vault, TOKEN_PROGRAM_ID, v); fresh(); };
+  const staker = await staking(190n * U); setFees(U); await payOut(); // the market has paid before, as every market with a dollar of fees has
+  t.at(t.notice() + (o.later ?? 0n)); const to = 175n * U; for (let i = 0; i < 300 && (w.mark(x) as bigint) !== to; i++) t.tick(to, 1, 25n); expect(w.mark(x)).toBe(to);
+  setFees(245_500_000n); const had = buffer(), part = ((waiting()) * 1_600n) / 10_000n;
+  /** each transaction that a press sends, as the chain sees it */
+  const txs: { paying: boolean; closes: number; bytes: number; who: string[] }[] = [], launcher = ctx.dep.launcher!.program as PublicKey;
+  const seatsIn = (c: TransactionInstruction) => t.seats.filter((q) => c.keys.some((k) => k.pubkey.equals(q.at))).map((q) => `${q.long ? "L" : "S"}${q.usd}`).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  const watch = (by: Keypair, before?: () => void, codes?: string[]) => { const send = t.sendAs(by); net.send = (ixs, signers) => { const l = ixs as TransactionInstruction[], close = l.find((i) => i.programId.equals(w.addons.riskController) && i.data[0] === 22)!; before?.(); try { send(ixs, signers); } catch (e) { codes?.push(/0x[0-9a-f]+/.exec((e as Error).message)![0]); throw e; } txs.push({ who: seatsIn(close), paying: l.some((i) => i.programId.equals(launcher)), closes: (close.keys.length - 8) / 3, bytes: planWireSize({ label: "", instructions: l, signers: [] }, by.publicKey) }); }; };
+  const go = async (by: Keypair, before?: () => void, codes?: string[]) => { fresh(); txs.length = 0; watch(by, before, codes); const sol = w.lamportsOf(by.publicKey) as bigint; const r = await sendCloseHolders({ ctx, wallet: walletOf(by.publicKey), sleep: async () => {} }, "x", { cfgAddress: x.keys.cfg }); return { txs: [...txs], first: txs[0]!.who, closes: r.plan.closes, paid: sol - (w.lamportsOf(by.publicKey) as bigint) }; };
+  return { ...t, someone, staking, worthOf, buffer, waiting, payOut, setFees, staker, had, part, go };
+}
+describe.skipIf(!SDK)("fees wait and a position owes more than it has, on the real programs", () => {
+  /** what the short of $1,000 owes at $175 beyond the money behind it: its entry fee and $750 are gone from $600 */
+  const DEBT = 161n * U, S1000 = S(1000, 600), FEES = 245_500_000n;
+  const openNow = (t: Awaited<ReturnType<typeof owing>>) => t.seats.flatMap((q) => { const l = t.w.portfolio(q.at).legs.find((y: Any) => y.rawBasis > 0n && y.sideName !== "flat"); return l ? [`${q.long ? "L" : "S"}${q.usd}`] : []; });
+  const near = (a: bigint, b: bigint) => { expect(a).toBeGreaterThanOrEqual(b - 5n); expect(a).toBeLessThanOrEqual(b + 5n); };
+  it("the payout is in front of the closes in one transaction, and the stake in the buffer has its part of the fees, less the debt, also after another stake came in", async () => {
+    const t = await owing([S1000, L(900), S(200)]); const list = (await readHolders(t.ctx, t.x.keys.cfg)).list; expect(t.waiting()).toBe(FEES);
+    const r = await t.go(t.wallet); expect(openNow(t)).toEqual([]); const has = await t.worthOf(t.staker), held = t.buffer(); await t.staking(10n * U); await t.payOut(); expect(await t.worthOf(t.staker)).toBeGreaterThanOrEqual(t.had + t.part - DEBT - 1_000n); near(held, t.had + t.part - DEBT); expect(held - has).toBeLessThan(1_000n); // (the first 1,000 shares are nobody's)
+    expect(list.map((h) => h.broke ?? false)).toEqual([true, false, false]); expect(r).toMatchObject({ closes: 3, paid: 5_010n, txs: [{ paying: true, closes: 3 }] }); expect(r.txs[0]!.bytes).toBeLessThanOrEqual(1_232);
+  }, T);
+  it("somebody else pays the fees out between the test run and the transaction: the payout is refused (909), and everybody is closed all the same", async () => {
+    const t = await owing([S1000, L(900), S(200)]), k = t.someone(U); fresh(); const p = (await planPayoutFirst(t.ctx, { market: t.x.market, payer: k.publicKey }))!; let once = 0;
+    const r = await t.go(t.wallet, () => { if (!once++) t.sendAs(k)(p.instructions); }); expect(once).toBe(2); expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 3]]); expect(openNow(t)).toEqual([]); near(t.buffer(), t.had + t.part - DEBT);
+  }, T);
+  it("the creator's token account goes to another key between the two: the payout is refused (908), and everybody is closed all the same; the fees go on waiting", async () => {
+    const t = await owing([S1000, L(900), S(200)]), at = getAssociatedTokenAddressSync(t.w.mint.publicKey, t.creator.publicKey), codes: string[] = []; let once = 0;
+    const r = await t.go(t.wallet, () => { if (!once++) { const d = Buffer.from(t.w.data(at)); Keypair.generate().publicKey.toBuffer().copy(d, 32); t.w.setData(at, TOKEN_PROGRAM_ID, d); } }, codes); expect(codes).toEqual(["0x38c"]); expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 3]]); expect(openNow(t)).toEqual([]); expect(t.waiting()).toBeGreaterThanOrEqual(FEES); near(t.buffer(), t.had - DEBT);
+  }, T);
+  it.each([["at the date", 0n], ["a day after it", DAY]] as const)("four of eleven owe more than they have, %s: one press closes three of them with the payout and the other eight by seven and one", async (_when, later) => {
+    const t = await owing([L(200), L(150), ...Array(4).fill(S(100, 60)), L(140), S(50), S(40), L(30), S(20)], { later }), all = t.seats.length; const r = await t.go(t.wallet);
+    expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[true, 3], [false, 7]]); expect(openNow(t)).toHaveLength(all - 10); expect(openNow(t)).not.toContain("S100"); expect(r.first).toEqual(["S100", "S100", "S100"]);
+    expect((await t.go(t.wallet)).txs.map((x) => [x.paying, x.closes])).toEqual([[false, 1]]); expect(openNow(t)).toEqual([]);
+  }, T);
+  it("whoever presses is beside the payout, with those who owe more than they have", async () => {
+    const t = await owing([L(200), L(150), S(100, 60), S(100, 60), S(100, 60), S(20)]), r = await t.go(t.seats[5]!.k); expect(r.first).toEqual(["S20", "S100", "S100"]); expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[true, 3], [false, 3]]); expect(openNow(t)).toEqual([]);
+  }, T);
+  it("the price on chain is 40 minutes old: the press brings it, and the payout, in front of two closes, and the rest goes directly after", async () => {
+    const t = await owing([S(100, 60), L(90), S(100, 60), S(100, 60), L(40), S(20)]); t.w.warp(6_000n); t.w.post(t.x, 175n * U); const r = await t.go(t.wallet);
+    expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[true, 2], [false, 4]]); expect(r.first).toEqual(["S100", "S100"]); expect(openNow(t)).toEqual([]); expect(Math.max(...r.txs.map((x) => x.bytes))).toBeLessThanOrEqual(1_232);
+  }, T);
+  it("fees wait and nobody owes more than they have: seven in one transaction as always, no payout in it, and the buffer stays as it is", async () => {
+    const t = await owing([L(200), L(150), S(100), S(90), L(80), S(70), L(60), S(50)]), r = await t.go(t.wallet); expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 7]]); expect(t.buffer()).toBe(t.had); expect(openNow(t)).toHaveLength(1);
   }, T);
 });

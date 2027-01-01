@@ -3,10 +3,17 @@
  * After the end the program closes a position there at the price and by the rules it has for every close; which ones it takes now is asked of the chain before anybody signs.
  */
 import { ComputeBudgetProgram, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
+import { ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { companions, parsePortfolio, simulateRefresh, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
-import { ENGINE_TX_COMPUTE_UNITS } from "../../send";
+import { ENGINE_TX_COMPUTE_UNITS, errorCodeOf } from "../../send";
+import { invalidateReads } from "../../poll";
+import { knowsAsked } from "../../stopped";
+import { within } from "../../within";
+import { runPlan, type AddonFlowDeps } from "../context";
+import { planPayoutFirst } from "../launcher/earnings";
+import { TOO_LONG } from "../launcher/open";
 import { readCrowd } from "../held";
 import { poolOf } from "../seat/read";
 import type { Pool } from "../seat/orders";
@@ -16,23 +23,24 @@ import { NO_SOL_FOR_FEES_MESSAGE } from "@/lib/errorMessages";
 
 const PO = companions.poolOrders;
 
-export interface Holder { wallet: PublicKey; seat: PublicKey; portfolio: PublicKey; side: "long" | "short"; /** at the mark, quote atoms */ notional: bigint; /** units that are worth no contract: the program's close passes them over, and another call clears them */ dust?: true }
-export interface Holders { list: Holder[]; /** the market itself counts no more than these */ whole: boolean }
+export interface Holder { wallet: PublicKey; seat: PublicKey; portfolio: PublicKey; side: "long" | "short"; /** at the mark, quote atoms */ notional: bigint; /** units that are worth no contract: the program's close passes them over, and another call clears them */ dust?: true; /** by its own books it owes more than it has at the market's price: when it is closed, the buffer pays the rest */ broke?: true }
+export interface Holders { list: Holder[]; /** the market itself counts no more than these */ whole: boolean; /** fees wait in the market to be paid out */ fees: boolean }
 const U = 1_000_000n;
 
 /** who has a position in this pool, the largest first */
 async function holdersOf(ctx: AddonsContext, pool: Pool): Promise<Holders> {
   const c = await readCrowd(ctx, pool), worthIn = (leg: Parameters<typeof companions.riskExit.worthOf>[1]) => { const n = companions.riskExit.worthOf(c.market, leg); return { notional: (n * c.market.markPrice) / U, ...(n === 0n ? { dust: true as const } : {}) }; };
+  const broke = (book: Portfolio): { broke?: true } => { try { const r = simulateRefresh(book, new Map([[pool.market.toBase58(), c.market]]), c.slot); return !r.ok && r.code === 107 ? { broke: true } : {}; } catch { return {}; } };
   const open = c.books.flatMap(({ address, book }) => {
     const leg = address.equals(pool.lpPortfolio) ? undefined : book.legs.find((l) => l.market.equals(pool.market) && l.marketId === c.market.marketId && l.rawBasis > 0n);
-    return leg && leg.sideName !== "flat" ? [{ portfolio: address, seat: book.owner, side: leg.sideName as "long" | "short", ...worthIn(leg) }] : [];
+    return leg && leg.sideName !== "flat" ? [{ portfolio: address, seat: book.owner, side: leg.sideName as "long" | "short", ...worthIn(leg), ...broke(book) }] : [];
   });
   const list: Holder[] = []; let whole = c.whole;
   for (let i = 0; i < open.length; i += 100) {
     const part = open.slice(i, i + 100), infos = await ctx.conn.getMultipleAccountsInfo(part.map((x) => x.seat), "confirmed");
     part.forEach((x, k) => { try { const s = PO.seatFields(pool.program, infos[k]!); if (!s.portfolio.equals(x.portfolio) || !s.rcfg.equals(pool.cfg)) throw new Error("another seat"); list.push({ ...x, wallet: s.wallet }); } catch { whole = false; } });
   }
-  return { list, whole };
+  return { list, whole, fees: c.market.rewardAccrued > 0n };
 }
 const poolAt = async (ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ pool: Pool; data: Uint8Array }> => {
   const info = await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), cfg = parseOwnedRiskCfg(ctx, info, "risk cfg"); return { pool: poolOf(ctx, cfgAddress, cfg, cfg.marketId), data: info!.data };
@@ -47,6 +55,7 @@ export const ONLY_DUST = "What is left here is too small for this button. Anybod
 /** the test run says no more than that none was closed: why is the program's own rule, and that can change with an update of it, so each reason is a "can" */
 export const NONE_TAKEN = "The program closes none of them right now. The price on chain can be too old or too far from the token's, or what is left can be more than the vault takes over at once. Try again in a minute. Nothing was sent.";
 
+const LABEL = "close open positions";
 const openIn = (cfg: Uint8Array): bigint => { const c = companions.riskController.parseRiskCfg(Buffer.from(cfg)); return c.rcLong + c.rcShort; };
 /** positions in one transaction: 7 fit without a lookup table, fewer with the price update in front */
 const MOST = 7, MOST_PRICED = 4;
@@ -60,27 +69,46 @@ function paired(l: readonly Holder[], mine: readonly Holder[]): Holder[] {
   while (rest.long.length || rest.short.length) { const h = (more > 0n ? rest.short.shift() ?? rest.long.shift() : more < 0n ? rest.long.shift() ?? rest.short.shift() : (rest.long[0]?.notional ?? -1n) >= (rest.short[0]?.notional ?? -1n) ? rest.long.shift() : rest.short.shift())!; out.push(h); more += h.side === "long" ? h.notional : -h.notional; }
   return out;
 }
-/** the contracts that the pool's records would hold after it; null = the chain refuses it, or it does not fit in a transaction. Not the market's count of positions: a position that is closed can leave one with the pool */
-async function openAfter(ctx: AddonsContext, cfg: PublicKey, payer: PublicKey, instructions: TransactionInstruction[]): Promise<bigint | null> {
+/** what a test run leaves: the contracts that the pool's records hold then, and of the positions tried those that it closes, and of these the ones with nothing left behind them */
+interface Tried { open: bigint; closed: Holder[]; emptied: Holder[] }
+/** null = it does not fit in a transaction: the wallet adds a line with the priority fee, and a signature */
+function written(payer: PublicKey, instructions: TransactionInstruction[]): Transaction | null {
   const tx = new Transaction().add(ComputeBudgetProgram.requestHeapFrame({ bytes: 131_072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...instructions); tx.feePayer = payer; tx.recentBlockhash = PublicKey.default.toBase58();
-  // the wallet adds a line with the priority fee, and a signature
-  try { if (tx.serializeMessage().length > 1_232 - 65 - 12) return null; } catch { return null; }
-  const { value } = await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed", accounts: { encoding: "base64", addresses: [cfg.toBase58()] } });
+  try { return tx.serializeMessage().length > 1_232 - 65 - 12 ? null : tx; } catch { return null; }
+}
+/** null = the chain refuses it, or it does not fit. Told by the contracts and not by the market's count of positions: a position that is closed can leave one with the pool */
+async function tryOut(ctx: AddonsContext, pool: Pool, payer: PublicKey, instructions: TransactionInstruction[], l: readonly Holder[]): Promise<Tried | null> {
+  const tx = written(payer, instructions); if (!tx) return null;
+  const { value } = await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed", accounts: { encoding: "base64", addresses: [pool.cfg, ...l.map((h) => h.portfolio)].map((k) => k.toBase58()) } });
   // the network's word for a payer without SOL: no other position would go either
   if (value.err === "AccountNotFound" || value.err === "InsufficientFundsForFee") throw new Error(NO_SOL_FOR_FEES_MESSAGE);
-  const after = value.accounts?.[0]?.data?.[0]; return value.err || !after ? null : openIn(Buffer.from(after, "base64"));
+  const bytes = (i: number) => { const d = value.accounts?.[i]?.data?.[0]; return d ? Buffer.from(d, "base64") : null; }, cfg = bytes(0); if (value.err || !cfg) return null;
+  const after = l.flatMap((h, i) => { try { const book = parsePortfolio(bytes(i + 1)!); return book.legs.some((x) => x.market.equals(pool.market) && x.rawBasis > 0n) ? [] : [{ h, book }]; } catch { return []; } });
+  return { open: openIn(cfg), closed: after.map((x) => x.h), emptied: after.filter((x) => x.book.capital === 0n).map((x) => x.h) };
+}
+/** positions beside the payout of the waiting fees, where they fit; and how long that payout is waited for */
+const BESIDE = 3, PAYOUT_MS = 12_000;
+export type ClosePlan = EnginePlan & { closes: number; /** the payout of the waiting fees is in front */ paying?: true; /** positions stay open that this one had no place for */ more?: true };
+/** The payout of the waiting fees, as short as it goes: an account that is there already is not made once more (`planClaim` does that in case the creator closes an empty one meanwhile; here the closes then go without the payout). null: there is none */
+async function payoutFor(ctx: AddonsContext, market: PublicKey, payer: PublicKey): Promise<TransactionInstruction[] | null> {
+  const list = (await planPayoutFirst(ctx, { market, payer }))?.instructions; if (!list) return null;
+  const made = list.filter((i) => i.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)), there = made.length ? await ctx.conn.getMultipleAccountsInfo(made.map((i) => i.keys[1]!.pubkey), "confirmed") : [];
+  return list.filter((i) => !there[made.indexOf(i)]?.data.length);
 }
 /**
  * Anybody, after the end: closes positions, up to seven in one transaction, the largest first (from a day after the end on, when the mark can be far behind, both sides together: `paired`), whoever presses among the first, and the next ones when it takes none of those; the next press goes on. The program leaves out a position it does not close now
  * without an error, so a transaction that would close nobody is found by its test run and never sent. Somebody who was quicker makes it close fewer, or nobody: that is no error either.
+ * Where one of them has nothing left behind it, the market's buffer can have to pay for it: then the fees that wait are paid out in front, in the same transaction, with up to three closes, those positions first (the order of percolator-lean
+ * companions/docs/ending-a-market.md, step 2). A payout that cannot be read, does not fit or is refused is left out. `alone`: without it.
  */
-export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan & { closes: number }> {
+export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey; alone?: boolean }): Promise<ClosePlan> {
   const { pool, data } = await poolAt(ctx, a.cfgAddress), end = lockOf(data)?.end ?? null, now = clockSecs((await ctx.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed"))?.data);
   if (end === null || now === null || now < end) throw new Error(NOT_CLOSED_YET);
-  const [{ list: all, whole }, proof] = await Promise.all([holdersOf(ctx, pool), feedProofOf(ctx, pool.market, pool)]);
+  const [{ list: all, whole, fees }, proof] = await Promise.all([holdersOf(ctx, pool), feedProofOf(ctx, pool.market, pool)]);
   if (!all.length) throw new Error(whole ? NOBODY_LEFT : HOLDERS_UNREAD);
   // (whoever presses is in the first group, and the page says so: were theirs left out, the vault would take the place of those they win from)
-  const real = all.filter((h) => !h.dust), mine = real.filter((h) => h.wallet.equals(a.wallet)), others = real.filter((h) => !mine.includes(h)), list = now >= end + LAST_CALL ? paired(others, mine) : [...mine, ...others];
+  const real = all.filter((h) => !h.dust), mine = real.filter((h) => h.wallet.equals(a.wallet)), // then those that the buffer pays for
+    first = [...mine, ...real.filter((h) => h.broke && !mine.includes(h))], others = real.filter((h) => !first.includes(h)), list = now >= end + LAST_CALL ? paired(others, first) : [...first, ...others];
   if (!list.length) throw new Error(whole ? ONLY_DUST : HOLDERS_UNREAD);
   if (!proof) throw new Error(HOLDERS_UNREAD);
   const before = openIn(data), close = (l: readonly Holder[]) => PO.closeUnder(pool, { relayCfg: proof.relayCfg, source: proof.feed, seats: l.map((h) => ({ seat: h.seat, portfolio: h.portfolio })) });
@@ -91,9 +119,34 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
   const tries = [...largest.map((l) => ({ front: [] as TransactionInstruction[], l })), ...largest.filter((l) => l.length <= MOST_PRICED).map((l) => ({ front: proof.crank, l })),
     ...Array.from({ length: Math.max(plain.length, priced.length) }, (_, i) => [...plain.slice(i, i + 1).map((l) => ({ front: [] as TransactionInstruction[], l })), ...priced.slice(i, i + 1).map((l) => ({ front: proof.crank, l }))]).flat()];
   for (const { front, l } of tries.slice(0, TRIES)) {
-    const instructions = [...front, close(l)], after = await openAfter(ctx, pool.cfg, a.wallet, instructions);
-    if (after !== null && after < before) return { label: "close open positions", signers: [], instructions, closes: l.length };
+    const instructions = [...front, close(l)], r = await tryOut(ctx, pool, a.wallet, instructions, l); if (!r || r.open >= before) continue;
+    const more = (n: number) => (list.length > n ? { more: true as const } : {}), alone: ClosePlan = { label: LABEL, signers: [], instructions, closes: l.length, ...more(l.length) }, owing = l.filter((h) => h.broke || r.emptied.includes(h));
+    if (a.alone || !fees || !owing.length) return alone;
+    const pay = await within(payoutFor(ctx, pool.market, a.wallet), PAYOUT_MS).catch(() => null); if (!pay) return alone;
+    const order = [...new Set([...mine.filter((h) => l.includes(h)), ...owing, ...r.closed, ...l])];
+    for (let n = Math.min(BESIDE, order.length); n > 0; n--) {
+      const some = n === 1 ? owing.slice(0, 1) : order.slice(0, n), both = [...front, ...pay, close(some)]; if (!written(a.wallet, both)) continue;
+      const t = await tryOut(ctx, pool, a.wallet, both, some).catch(() => null); return t && t.open < before ? { label: LABEL, signers: [], instructions: both, closes: n, paying: true, ...more(n) } : alone;
+    }
+    return alone;
   }
   if (tries.length > TRIES) throw new Error(NOT_ALL_TRIED);
   throw new Error(NONE_TAKEN);
+}
+
+/** said while the wallet is asked a second time by one press */
+export const THE_REST = "Approve it in your wallet once more: positions that had no place in the first transaction are closed, by the same rules.";
+/**
+ * One press. Is the transaction with the payout in front refused (somebody else has paid out in between, or the creator's account takes nothing any more), the closes go without it. Did it leave positions without a place,
+ * they go directly after it, with a second approval; the first one stands, whatever becomes of that.
+ */
+export async function sendCloseHolders(d: AddonFlowDeps, label: string, a: { cfgAddress: PublicKey }): Promise<{ signature: string; plan: ClosePlan }> {
+  /** null: refused with the payout in front. Whatever fails before the wallet is asked counts as that (the closes alone then say what is wrong); after it only the program's own no, and a transaction that the wallet made longer than may be sent: everything else can be the person's, or not known */
+  const go = async (say: string, alone: boolean) => {
+    const { wallet, asked } = knowsAsked(d.wallet), at: { plan?: ClosePlan } = {}, make = async () => (at.plan = await planCloseHolders(d.ctx, { ...a, wallet: d.wallet.publicKey, alone }));
+    try { const r = await runPlan({ ...d, wallet }, say, make); return { signature: r.signature, plan: at.plan! }; } catch (e) { if (alone || !at.plan?.paying || (asked() && errorCodeOf(e) === null && !TOO_LONG.test(String(e)))) throw e; return null; }
+  };
+  const first = (await go(label, false)) ?? (await go(label, true))!;
+  if (!first.plan.paying || !first.plan.more) return first;
+  try { invalidateReads(); return (await go(THE_REST, true))!; } catch { return first; }
 }

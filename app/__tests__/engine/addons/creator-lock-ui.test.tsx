@@ -7,7 +7,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 
 const me = Keypair.generate().publicKey, CFG = Keypair.generate().publicKey;
 const s = vi.hoisted(() => ({ liq: null as unknown, live: false, run: vi.fn(), plan: vi.fn(async () => ({})), holders: { list: [] as unknown[], whole: true } }));
-vi.mock("@/lib/engine/addons/views/closing", async (o) => ({ ...(await o<object>()), planCloseHolders: (...a: unknown[]) => (s.plan as (...x: unknown[]) => unknown)(...a), readHolders: async () => s.holders }));
+vi.mock("@/lib/engine/addons/views/closing", async (o) => ({ ...(await o<object>()), sendCloseHolders: (...a: unknown[]) => (s.plan as (...x: unknown[]) => unknown)(...a), readHolders: async () => s.holders }));
 vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: s.live, newShares: s.live, again: () => {} }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), readLiquidity: async () => s.liq }));
 vi.mock("@/lib/engine/addons/views/start-money", async (o) => ({ ...(await o<object>()), readStart: async () => 100_000_000n }));
@@ -69,9 +69,9 @@ describe("who still holds, and the close that anybody may send", () => {
   });
   it("a day without a price before the date: the market can be ended here", async () => { await panel({ end: 0n, lock: { end: NOW + 90_000n, ended: false, now: NOW } }); fireEvent.click(q("lpw-end")!); expect(end).toHaveBeenCalledWith(CFG); });
   it("the press plans the close of this market for this wallet", async () => {
-    s.run.mockReset(); s.run.mockResolvedValueOnce({ signature: "sig" }); const { result } = renderHook(() => useMarketLimits({} as never, me));
-    await act(async () => { await result.current.closeLeft!(CFG); }); await (s.run.mock.calls[0]![2] as () => Promise<unknown>)();
-    expect(s.plan).toHaveBeenCalledWith(expect.anything(), { cfgAddress: CFG, wallet: me }); expect(result.current).toMatchObject({ statusOf: CFG.toBase58(), statusTx: "sig", pressCount: 1 });
+    s.plan.mockResolvedValueOnce({ signature: "sig" }); const { result } = renderHook(() => useMarketLimits({} as never, me));
+    await act(async () => { await result.current.closeLeft!(CFG); });
+    expect(s.plan).toHaveBeenCalledWith(expect.objectContaining({ wallet: expect.objectContaining({ publicKey: me }) }), expect.stringMatching(/^Approve it in your wallet: positions that are left here are closed/), { cfgAddress: CFG }); expect(result.current).toMatchObject({ statusOf: CFG.toBase58(), statusTx: "sig", pressCount: 1 });
   });
 });
 
