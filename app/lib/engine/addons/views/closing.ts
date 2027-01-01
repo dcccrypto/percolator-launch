@@ -156,24 +156,26 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
   throw new Error(status === STATUS_ACTIVE ? NONE_TAKEN : ENDED_ALREADY);
 }
 
-/** said while the wallet is asked a second time by one press */
-export const THE_REST = "Approve it in your wallet once more: this closes up to 7 positions that were not in the first transaction, by the same rules.";
+/** said while the wallet is asked again by one press */
+export const THE_REST = "Approve it in your wallet once more: this closes up to 7 more positions, by the same rules.";
 /** said with the wallet's question where the payout in front opens token accounts */
 export const opensLine = (n: number): string => `It first pays out the fees waiting in this market, and for that you pay the network's deposit for ${n === 1 ? "a token account" : `${n} token accounts`}. You do not get it back.`;
-/** how often one press plans at the most (sendWithRetry's own number); where that is used up, each thing it still has to do is tried once */
+/** how often one press may be refused and try again (sendWithRetry's own number); where that is used up, each thing it still has to do is tried once */
 const ATTEMPTS = 6;
+/** transactions of one press at the most, each with its own approval */
+const MOST_ASKED = 12;
 /**
  * One press. Is the transaction with the payout in front refused (somebody else has paid out in between, or the creator's account takes nothing any more), the closes go without it. Does another one belong behind it (`next`),
- * it goes directly after it, with a second approval; the first one stands, whatever becomes of that.
+ * it goes directly after it, each with its own approval, until those who owe are closed too; what has gone stands, whatever becomes of the next.
  */
 export async function sendCloseHolders(d: AddonFlowDeps, label: string, a: { cfgAddress: PublicKey }): Promise<{ signature: string; plan: ClosePlan }> {
-  let plans = 0;
+  let failed = 0;
   /** null: refused with the payout in front. Whatever fails before the wallet is asked counts as that (the closes alone then say what is wrong); after it only the program's own no, and a transaction that the wallet made longer than may be sent: everything else can be the person's, or not known */
   const go = async (say: string, alone: boolean) => {
-    const { wallet, asked } = knowsAsked(d.wallet), at: { plan?: ClosePlan } = {}, make = async () => { plans++; return (at.plan = await planCloseHolders(d.ctx, { ...a, wallet: d.wallet.publicKey, alone })); }, tell = d.onStatus, onStatus = tell && ((m: string) => tell(m === say && at.plan?.opens ? `${m} ${opensLine(at.plan.opens)}` : m));
-    try { const r = await runPlan({ ...d, wallet, onStatus }, say, make, Math.max(1, ATTEMPTS - plans)); return { signature: r.signature, plan: at.plan! }; } catch (e) { if (alone || !at.plan?.paying || (asked() && errorCodeOf(e) === null && !TOO_LONG.test(String(e)) && !OVERFLOW.test(String(e)))) throw e; return null; }
+    const { wallet, asked } = knowsAsked(d.wallet), at: { plan?: ClosePlan } = {}, make = async () => { failed++; return (at.plan = await planCloseHolders(d.ctx, { ...a, wallet: d.wallet.publicKey, alone })); }, tell = d.onStatus, onStatus = tell && ((m: string) => tell(m === say && at.plan?.opens ? `${m} ${opensLine(at.plan.opens)}` : m));
+    try { const r = await runPlan({ ...d, wallet, onStatus }, say, make, Math.max(1, ATTEMPTS - failed)); failed--; return { signature: r.signature, plan: at.plan! }; } catch (e) { if (alone || !at.plan?.paying || (asked() && errorCodeOf(e) === null && !TOO_LONG.test(String(e)) && !OVERFLOW.test(String(e)))) throw e; return null; }
   };
-  const press = async (say: string) => (await go(say, false)) ?? (await go(say, true))!, first = await press(label);
-  if (!first.plan.next) return first;
-  try { invalidateReads(); return await press(THE_REST); } catch { return first; }
+  const press = async (say: string) => (await go(say, false)) ?? (await go(say, true))!; let r = await press(label);
+  for (let n = 1; r.plan.next && n < MOST_ASKED; n++) { try { invalidateReads(); r = await press(THE_REST); } catch { break; } }
+  return r;
 }

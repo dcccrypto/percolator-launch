@@ -16,7 +16,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { Button, Notice, moneyText } from "@/components/lean/kit";
 
 /** what a press can cost beside the network's fee: three accounts of 165 bytes at the network's deposit of 754,475 lamports each, where the fees of this market were never paid out, and one where its creator has closed theirs */
-export const FEES_FIRST = "Fees waiting here can be paid out on the way. If that opens token accounts (up to three), you pay the network's deposit for them, about 0.0023 SOL at most, and do not get it back.";
+export const FEES_FIRST = "Fees waiting here can be paid out on the way: then one press can ask your wallet several times, and what you have approved stands if you stop. If that opens token accounts (up to three), you pay the network's deposit for them, about 0.0023 SOL at most, and do not get it back.";
 /** beside each button that closes what is left (planCloseHolders): said before the press */
 export const CLOSES_YOURS = `The button closes up to 7 open positions at a time, yours with them if you have one here; one that owes more than it has can come last. ${CLOSE_PRICE} The market's price can be behind the token's: a win can be smaller then, or a loss larger. ${CAN_TAKE_ALL} The program can leave some open: then press again, as long as the market runs. ${FEES_FIRST}`;
 type Close = ((cfgAddress: PublicKey) => Promise<void>) | undefined;

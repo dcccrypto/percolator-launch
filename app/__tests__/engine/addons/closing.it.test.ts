@@ -230,10 +230,13 @@ describe.skipIf(!SDK)("fees wait and a position owes more than it has, on the re
     const t = await owing([S1000, L(900), S(200)]), at = getAssociatedTokenAddressSync(t.w.mint.publicKey, t.creator.publicKey), codes: string[] = []; let once = 0;
     const r = await t.go(t.wallet, () => { if (once++ === 1) { const d = Buffer.from(t.w.data(at)); Keypair.generate().publicKey.toBuffer().copy(d, 32); t.w.setData(at, TOKEN_PROGRAM_ID, d); } }, codes); expect(codes).toEqual(["0x38c"]); expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 2], [false, 1]]); expect(openNow(t)).toEqual([]); expect(t.waiting()).toBeGreaterThanOrEqual(FEES); near(t.buffer(), t.had - DEBT);
   }, T);
-  it.each([["at the date", 0n], ["a day after it", DAY]] as const)("four of eleven owe more than they have, %s: one press closes the seven others, then three of the four with the payout; the next one the last", async (_when, later) => {
+  it.each([["at the date", 0n], ["a day after it", DAY]] as const)("four of eleven owe more than they have, %s: one press closes the seven others, then three of the four with the payout, then the last", async (_when, later) => {
     const t = await owing([L(200), L(150), ...Array(4).fill(S(100, 60)), L(140), S(50), S(40), L(30), S(20)], { later }), all = t.seats.length; const r = await t.go(t.wallet);
-    expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 7], [true, 3]]); expect(openNow(t)).toHaveLength(all - 10); expect(openNow(t)).toEqual(["S100"]); expect(r.first).not.toContain("S100"); expect(r.txs[1]!.bytes).toBeLessThanOrEqual(1_232);
-    expect((await t.go(t.wallet)).txs.map((x) => [x.paying, x.closes])).toEqual([[false, 1]]); expect(openNow(t)).toEqual([]);
+    expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 7], [true, 3], [false, 1]]); expect(all).toBe(11); expect(openNow(t)).toEqual([]); expect(r.first).not.toContain("S100"); expect(r.txs[1]!.bytes).toBeLessThanOrEqual(1_232);
+  }, T);
+  it("more than seven who owe nothing, a day after the date: one press closes them in two transactions and goes on to the payout with those who owe", async () => {
+    const t = await owing([S(100, 60), L(150), S(120), L(130), S(100, 60), L(100), S(80), L(90), S(100, 60), L(60), S(60), L(40)], { later: DAY }), r = await t.go(t.wallet); expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 7], [false, 2], [true, 3]]);
+    expect(r.txs[2]!.who).toEqual(["S100", "S100", "S100"]); expect(openNow(t)).toEqual([]); expect(t.w.market(t.x.market).status).toBe(0); expect(r.paid).toBe(15_030n);
   }, T);
   it("whoever presses and owes nothing is in the first transaction", async () => {
     const t = await owing([L(200), L(150), S(100, 60), S(100, 60), S(100, 60), S(20)]), r = await t.go(t.seats[5]!.k); expect(r.first).toEqual(["S20", "L150", "L200"]); expect(r.txs.map((x) => [x.paying, x.closes])).toEqual([[false, 3], [true, 3]]); expect(openNow(t)).toEqual([]);
