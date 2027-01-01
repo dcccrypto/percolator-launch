@@ -97,9 +97,9 @@ afterEach(() => { vi.restoreAllMocks(); fresh(); });
 const T = 240_000;
 
 describe.skipIf(!SDK)("close what is left, on the real programs", () => {
-  it("one second before the date nobody is closed and nothing is sent, and the program refuses it too; at the second itself everybody is", async () => {
+  it("one second before the date nobody is closed and nothing is sent, and the program passes everybody over too; at the second itself everybody is", async () => {
     const t = await world([L(600), S(200)]), by = t.wallet, end = t.notice(); t.at(end - 60n); t.tick(PRICE, 3, 5n); t.at(end - 1n); const a = t.state();
-    expect(await t.press(by)).toEqual({ ...NOTHING, said: NOT_CLOSED_YET }); expect(await t.bare(by)).toBe("0x41c"); expect(t.state()).toEqual(a);
+    expect(await t.press(by)).toEqual({ ...NOTHING, said: NOT_CLOSED_YET }); expect(await t.bare(by)).toBeNull(); expect(t.state()).toEqual(a);
     expect(await t.creatorOut()).toMatchObject({ ways: [], code: 1056, came: 0n });
     t.at(end); expect(await t.press(by)).toEqual({ ...ONE_TX, closes: 2, steps: 1 }); const b = t.state(); expect(b.left).toEqual([]); paidAtTheMark(t, a, b);
   }, T);

@@ -12,8 +12,10 @@ jobs:
   rows:
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
-        what: [none]
+        elf: [elf, elf-next]
+        what: [date, presser, nobody, front, sides, few, mixed, none]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -29,14 +31,17 @@ jobs:
       - { run: pnpm install --frozen-lockfile, working-directory: site }
       - { run: pnpm install --frozen-lockfile, working-directory: sdk/lean }
       - run: node site/app/scripts/real-rows/fetch.mjs "$GITHUB_WORKSPACE/elf" "$GITHUB_WORKSPACE/elf-next"
-      - run: python3 -I site/proof/mutate.py "${{ matrix.what }}" site/app/lib/engine/addons/views/closing.ts
+      - env: { WHAT: "${{ matrix.what }}" }
+        run: python3 -I site/proof/mutate.py "$(case "$WHAT" in repeat-*) echo none;; *) echo "$WHAT";; esac)" site/app/lib/engine/addons/views/closing.ts
       - name: rows
         working-directory: site/app
         env:
           LEAN_SDK: ${{ github.workspace }}/sdk/lean
-          TIMES: ${{ vars.NOTHING || '1' }}
+          WHAT: ${{ matrix.what }}
+          ELF: ${{ github.workspace }}/${{ matrix.elf }}
         run: |
+          case "$WHAT" in repeat-*) n=5;; *) n=1;; esac
           bad=0
-          for e in elf elf-next; do d="$GITHUB_WORKSPACE/$e"; for i in $(seq $TIMES); do echo "== ${{ matrix.what }} $e $i"
-            LEAN_ELF_DIR=$d LEAN_ADDON_ELF_DIR=$d LEAN_ORDERS_ELF_DIR=$d LEAN_LOCK_ELF=$d/opening_stake.so pnpm exec vitest run __tests__/engine/addons/closing.it.test.ts --retry=0 --reporter=verbose || bad=1; done; done
+          for i in $(seq $n); do echo "== $WHAT ${{ matrix.elf }} $i"
+            LEAN_ELF_DIR=$ELF LEAN_ADDON_ELF_DIR=$ELF LEAN_ORDERS_ELF_DIR=$ELF LEAN_LOCK_ELF=$ELF/opening_stake.so pnpm exec vitest run __tests__/engine/addons/closing.it.test.ts --retry=0 --reporter=verbose || bad=1; done
           exit $bad
