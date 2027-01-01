@@ -227,7 +227,7 @@ describe("the page is loaded again between the deposit and its order", () => {
       return { ...v, seat: { ...v.seat, keys }, account: { ...v.account, capital: cap, equity: cap, positions: heldPos } };
     });
     t.itemA.seat = { ...t.itemA.seat, account: { ...t.itemA.seat.account, positions: heldPos } };
-    const sent = vi.fn(() => new Promise(() => {}));
+    const sent = vi.fn((_d: unknown, _o: unknown, _k: unknown, stage: (s: "sent") => void) => { stage("sent"); return new Promise(() => {}); });
     mockState.lane = { ...mockState.lane, send: sent };
     mockState.runPlan.mockImplementation(async () => ({ signature: "allow-1", plan: { label: "allow" } }));
     const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap });
@@ -256,7 +256,7 @@ describe("the page is loaded again between the deposit and its order", () => {
     const t = setup(), seats = mockState.readSeatView.getMockImplementation()!;
     let cap = 500n * U, seq = 1n, keys: { place: number; key: PublicKey; end: bigint }[] = [];
     mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await (seats as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, seat: { ...v.seat, keys, seq }, account: { ...v.account, capital: cap, equity: cap } }; });
-    const sent = vi.fn(() => new Promise(() => {}));
+    const sent = vi.fn((_d: unknown, _o: unknown, _k: unknown, stage: (s: "sent") => void) => { stage("sent"); return new Promise(() => {}); });
     mockState.lane = { ...mockState.lane, send: sent };
     mockState.runPlan.mockImplementation(async () => ({ signature: "allow-1", plan: { label: "allow" } }));
     const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap });
