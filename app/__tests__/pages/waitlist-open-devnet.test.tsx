@@ -1,11 +1,14 @@
 /**
  * The page percolator.trade opens on: devnet is open, with one button to it.
- * The signup card is not on it; people who signed up still find it at ?member=1.
+ * The signup card is not on it; people who signed up still find it at ?member=1,
+ * and a shared /r/<code> link opens the front page instead of the signup form.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ whoami: { status: "idle" } as Record<string, unknown> }));
+const h = vi.hoisted(() => ({ whoami: { status: "idle" } as Record<string, unknown>, redirect: vi.fn() }));
+
+vi.mock("next/navigation", () => ({ redirect: h.redirect }));
 
 vi.mock("@privy-io/react-auth", () => ({
   usePrivy: () => ({ ready: true, authenticated: false, user: null, login: vi.fn(), logout: vi.fn() }),
@@ -19,6 +22,7 @@ vi.mock("@/hooks/usePrivySafe", () => ({ usePrivyAvailable: () => true }));
 vi.mock("@/hooks/useWaitlistWhoami", () => ({ useWaitlistWhoami: () => h.whoami }));
 vi.mock("@/components/waitlist/TurnstileGate", () => ({ TurnstileGate: () => null }));
 
+import ReferralLandingPage from "@/app/r/[code]/page";
 import WaitlistPage from "@/app/waitlist/page";
 
 beforeEach(() => {
@@ -62,10 +66,21 @@ describe("?member: what somebody who signed up before had", () => {
     expect(screen.getByRole("link", { name: "Open devnet" })).toBeInTheDocument();
   });
 
+  it("shows no old wording in its tabs that an open devnet makes false", () => {
+    const { container } = render(<WaitlistPage />);
+    expect(everyWord(container)).not.toMatch(/is invite-only|gets a code to share|early (waitlist )?members|access is recognised/i);
+    expect(screen.getByRole("button", { name: "Updates" })).toBeInTheDocument();
+  });
+
   it("still shows a recognised member their position and referral code", async () => {
     h.whoami = { status: "found", referralCode: "AB23XYZ9", position: 12 };
     render(<WaitlistPage />);
     expect(await screen.findByText("AB23XYZ9")).toBeInTheDocument();
     expect(screen.getByText("#12")).toBeInTheDocument();
   });
+});
+
+it("a shared /r/<code> link opens the front page", async () => {
+  await (ReferralLandingPage as unknown as (p: unknown) => unknown)({ params: Promise.resolve({ code: "AB23XYZ9" }) });
+  expect(h.redirect).toHaveBeenCalledWith("/");
 });

@@ -1,6 +1,6 @@
 /**
- * Which hosts carry the Playground surfaces (nav tab, /playground gate page,
- * /api/playground/*).
+ * Which hosts carry the Playground surfaces (/playground gate page,
+ * /api/playground/*). On percolator.trade the page itself redirects to "/".
  *
  * This repo's `main` branch is built by TWO Vercel projects: percolator-launch
  * (percolator.trade, the waitlist) and percolator-mainnet

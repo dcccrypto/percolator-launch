@@ -123,6 +123,14 @@ const buildMessage = (pubkey: string) =>
 // ============================================================================
 
 export default function WaitlistPage() {
+  // The signup card is not on the public page: devnet is open to everyone. People
+  // who signed up before still find it at /waitlist, which middleware sends to
+  // /waitlist?member=1 on percolator.trade.
+  const [member, setMember] = useState(false);
+  useEffect(() => {
+    setMember(new URL(window.location.href).searchParams.has("member"));
+  }, []);
+
   return (
     <div className="relative min-h-[calc(100dvh-48px)] overflow-hidden">
       <BackdropArt />
@@ -130,13 +138,14 @@ export default function WaitlistPage() {
       <main className="relative mx-auto max-w-[1100px] px-6 pt-16 pb-24 sm:pt-20">
         <section className="grid items-start gap-x-12 gap-y-12 lg:grid-cols-[1.1fr_1fr]">
           <Hero />
-          {/* id="reserve": share links (/r/[code]) land on /waitlist?referrer=…#reserve. */}
-          <div id="reserve" className="flex scroll-mt-20 justify-start lg:justify-end lg:pt-2">
-            <SignupCard />
-          </div>
+          {member && (
+            <div id="reserve" className="flex scroll-mt-20 justify-start lg:justify-end lg:pt-2">
+              <SignupCard />
+            </div>
+          )}
         </section>
         <SeparatorMono label="More about Percolator" />
-        <MoreInfo />
+        <MoreInfo member={member} />
         <Footer />
       </main>
     </div>
@@ -242,9 +251,14 @@ function Hero() {
         <span className="text-[var(--text)]">Anatoly Yakovenko&apos;s</span> Percolator · External audit before mainnet
       </p>
 
-      <p className="mt-8 font-mono text-[11px] uppercase tracking-[0.16em] text-[var(--text-secondary)]">
-        Invite-only · referral code required
+      <p className="mt-8 text-[16px] font-semibold leading-[1.6] text-[var(--text)] sm:text-[17px]">
+        Devnet is open. Trade or launch a market with test money.
       </p>
+      <div className="mt-4 max-w-[280px]">
+        <a className={ctaPrimary} href="https://devnet.percolator.trade">
+          Open devnet
+        </a>
+      </div>
     </div>
   );
 }
@@ -1514,16 +1528,17 @@ const swrFetcher = (url: string) =>
  *    NOT in the current program — don't reintroduce them.
  *  - No proof counts until the current Kani run publishes its final summary.
  */
-function MoreInfo() {
+function MoreInfo({ member }: { member: boolean }) {
   return (
     <InfoTabs
       tabs={[
         { id: "how", label: "How it works", content: <HowItWorks /> },
         { id: "roadmap", label: "Roadmap", content: <Roadmap /> },
-        { id: "security", label: "Security", content: <Security /> },
+        { id: "security", label: "Security", content: <Security member={member} /> },
         { id: "origin", label: "Origin", content: <Origin /> },
-        { id: "updates", label: "Updates", content: <Updates /> },
-        { id: "faq", label: "FAQ", content: <FAQ /> },
+        // "Updates" is only about the list, so only the member view has it.
+        ...(member ? [{ id: "updates", label: "Updates", content: <Updates /> }] : []),
+        { id: "faq", label: "FAQ", content: <FAQ member={member} /> },
       ]}
     />
   );
@@ -1573,7 +1588,7 @@ function HowItWorks() {
 
 function Roadmap() {
   const steps: [string, string, boolean][] = [
-    ["Devnet v2", "Live for early waitlist members", true],
+    ["Devnet v2", "Open to everyone", true],
     ["External audit", "Before mainnet", false],
     ["Mainnet beta", "No date yet", false],
     ["Mainnet v1", "After the beta", false],
@@ -1598,7 +1613,7 @@ function Roadmap() {
   );
 }
 
-function Security() {
+function Security({ member }: { member: boolean }) {
   return (
     <div>
       <InfoRow title="Open source">
@@ -1610,10 +1625,12 @@ function Security() {
         possible input rather than only the cases a test happens to try.
       </InfoRow>
       <InfoRow title="External audit">Planned before mainnet; no date yet.</InfoRow>
-      <InfoRow title="Signing up is safe">
-        The wallet path asks you to sign a short message, never a transaction. No gas, no token approvals, and we
-        never see your private key.
-      </InfoRow>
+      {member && (
+        <InfoRow title="Signing up is safe">
+          The wallet path asks you to sign a short message, never a transaction. No gas, no token approvals, and we
+          never see your private key.
+        </InfoRow>
+      )}
     </div>
   );
 }
@@ -1640,10 +1657,6 @@ function Origin() {
 function Updates() {
   return (
     <div>
-      <InfoRow title="Automatic access">
-        Come back to percolator.trade with the wallet you signed up with and your access is recognised. Email
-        signups get a Solana wallet created under their email, so this works for them too.
-      </InfoRow>
       <InfoRow title="Wallet signups">
         We may send a memo-only transaction from our project wallet for major news. It carries a short message and
         a link, no value and no approval request.
@@ -1656,23 +1669,19 @@ function Updates() {
   );
 }
 
-function FAQ() {
-  const items: [string, React.ReactNode][] = [
-    [
-      "When does mainnet open?",
-      <>There is no date yet. An external audit comes first, and we&apos;ll announce mainnet on X and to the waitlist.</>,
-    ],
-    [
-      "What do waitlist members get?",
-      <>Early members can use devnet v2 now, and everyone on the list hears about new releases.</>,
-    ],
-    [
-      "Why do I need a referral code?",
-      <>
-        The waitlist is invite-only. Every member gets a code to share. If you don&apos;t have one, follow{" "}
-        <ExtLink href="https://x.com/percolatortrade">@percolatortrade</ExtLink>; we post codes there.
-      </>,
-    ],
+function FAQ({ member }: { member: boolean }) {
+  const mainnet: [string, React.ReactNode] = [
+    "When does mainnet open?",
+    <>There is no date yet. An external audit comes first, and we&apos;ll announce mainnet on X{member ? " and to the waitlist" : ""}.</>,
+  ];
+  const different: [string, React.ReactNode] = [
+    "How is this different from other perp exchanges?",
+    <>
+      On most perp venues, the venue decides which markets exist. On Percolator, anyone can launch a market for
+      any SPL token with a supported DEX pool.
+    </>,
+  ];
+  const forMembers: [string, React.ReactNode][] = [
     [
       "Wallet or email?",
       <>
@@ -1685,13 +1694,6 @@ function FAQ() {
       <>No. Signing a message is free and sends nothing on chain.</>,
     ],
     [
-      "How is this different from other perp exchanges?",
-      <>
-        On most perp venues, the venue decides which markets exist. On Percolator, anyone can launch a market for
-        any SPL token with a supported DEX pool.
-      </>,
-    ],
-    [
       "How do I leave the waitlist?",
       <>
         Message <ExtLink href="https://x.com/percolatortrade">@percolatortrade</ExtLink> on X or email{" "}
@@ -1702,6 +1704,7 @@ function FAQ() {
       </>,
     ],
   ];
+  const items = member ? [mainnet, ...forMembers, different] : [mainnet, different];
   return (
     <div>
       {items.map(([q, a]) => (

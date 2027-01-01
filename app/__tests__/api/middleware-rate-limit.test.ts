@@ -444,9 +444,9 @@ describe("middleware — playground surfaces never reach the mainnet app", () =>
     expect([to.pathname, to.search]).toEqual(["/", ""]);
   });
 
-  it("CONTROL: a path that only starts with the word is not sent home", async () => {
+  it("CONTROL: a path that only starts with the word is treated like any other", async () => {
     const res = await middleware(at("percolator.trade", "/playgrounds"));
-    expect(new URL(res.headers.get("location")!).pathname).toBe("/waitlist");
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/");
   });
 
   it("CONTROL: the mainnet host's own pages are untouched", async () => {

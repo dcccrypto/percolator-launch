@@ -238,7 +238,7 @@ const REDIRECT_HOSTS = new Set([
   "www.percolatorlaunch.com",
 ]);
 // Paths that ARE allowed on the waitlist host (percolator.trade). Anything else
-// → redirect to /waitlist. Trading-product surfaces (markets, dashboard,
+// → redirect to "/". Trading-product surfaces (markets, dashboard,
 // portfolio, wallet, trade, create, stake, devnet-mint, faucet) stay blocked
 // here — they continue to live on mainnet.percolatorlaunch.com.
 const WAITLIST_HOST_ALLOWED_PREFIXES = [
@@ -327,9 +327,24 @@ export async function middleware(request: NextRequest) {
       url.pathname = "/waitlist";
       return NextResponse.rewrite(url);
     }
+    // Devnet is open at devnet.percolator.trade, so the gate page is not shown
+    // on the public site. Its code and APIs stay.
+    if (path === "/playground" || path.startsWith("/playground/")) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/";
+      url.search = "";
+      return NextResponse.redirect(url, { status: 302 });
+    }
+    // /waitlist itself is no longer linked from the site. It is where the emails
+    // to people who signed up point, so it opens the view with their card.
+    if (path === "/waitlist" && !request.nextUrl.searchParams.has("member")) {
+      const url = request.nextUrl.clone();
+      url.searchParams.set("member", "1");
+      return NextResponse.redirect(url, { status: 302 });
+    }
     if (!isAllowedOnWaitlistHost(path)) {
       const url = request.nextUrl.clone();
-      url.pathname = "/waitlist";
+      url.pathname = "/";
       url.search = "";
       return NextResponse.redirect(url, { status: 302 });
     }
