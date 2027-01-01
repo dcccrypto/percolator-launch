@@ -153,7 +153,7 @@ export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: 
   const kept = read() !== null, mine = (): boolean => !!read()?.startsWith(`${me}:`); // a store that keeps nothing says nothing
   if (!lock) await sleep(CLAIM_SETTLE_MS); // two that wrote at once: the later word stands. With the browser's lock held there is no second one
   if (theirs()) { free(); return null; }
-  const still = (): boolean => { if (lock) return true; if (kept && !mine()) return false; store.set(k, `${me}:${now()}`); return true; };
+  const still = (): boolean => { if (lock) return true; if (kept && !mine()) return false; return true; };
   return Object.assign(() => { if (mine()) store.remove(k); free(); }, { still });
 }
 
