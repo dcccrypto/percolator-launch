@@ -17,6 +17,7 @@ import { POOL_LOOK_LINE } from "@/lib/engine/addons/views/user-price";
 import { isOver } from "@/lib/engine/addons/views/market-order";
 import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { BufferAdd } from "../../addons/BufferPanel";
+import { othersMarket } from "@/lib/engine/addons/views/opening-stake";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import type { useOrderedMarkets } from "../shared";
@@ -87,7 +88,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           </div>
         )}
         </div>
-        {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} over={isOver(it)} /> : null}
+        {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} over={isOver(it)} others={othersMarket(w.publicKey ?? null, it.creator, it.lpAuth ?? it.trading?.lpAuth)} /> : null}
         <MarketAddresses it={it} />
       </details>
     </div>

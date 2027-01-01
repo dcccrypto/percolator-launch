@@ -20,7 +20,7 @@
  */
 import { decodeBackingBucket } from "@/lib/limits/earn-split-pot";
 import { marketOffsetsOrNull } from "./market-offsets";
-import { SLOT_MS } from "@/lib/limits/resolved-eta";
+import { slotMs } from "@/lib/engine/slot-time";
 
 /** `constants::LP_VAULT_BACKING_EXPIRY_SLOT` (percolator-prog aca02ba6 v16_program.rs:967). */
 export const LP_VAULT_BACKING_EXPIRY_SLOT = (2n ** 64n - 1n) / 2n;
@@ -151,7 +151,7 @@ export function ownerWindow(m: Pick<ClaimMarketState, "resolvedSlot" | "forceClo
   const endsAtSlot = m.resolvedSlot + m.forceCloseDelaySlots;
   if (nowSlot === null) return { configured: true, ownerOnly: false, endsAtSlot, endsAtMs: null };
   const ownerOnly = nowSlot < endsAtSlot;
-  return { configured: true, ownerOnly, endsAtSlot, endsAtMs: ownerOnly ? nowMs + Number(endsAtSlot - nowSlot) * SLOT_MS : null };
+  return { configured: true, ownerOnly, endsAtSlot, endsAtMs: ownerOnly ? nowMs + Number(endsAtSlot - nowSlot) * slotMs() : null };
 }
 
 // ── Stake recovery ─────────────────────────────────────────────────────────────────────────────

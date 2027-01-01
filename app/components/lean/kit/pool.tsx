@@ -3,6 +3,7 @@
  * The pool meter: how much room each side of a market has now. One bar for all the pool can stand behind: long from the left, short from the right, bright what is taken, pale what is free.
  * What is not known is grey and a dash. Never computes a limit: the page hands in what the program allows.
  */
+import Link from "next/link";
 import type { FC, ReactNode } from "react";
 import { moneyText } from "./figures";
 import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
@@ -43,10 +44,10 @@ export const PoolMeter: FC<PoolFigures & { pool: bigint | null | undefined; size
   );
 };
 /** the three that go under it, always in these words */
-export const PoolFacts: FC<{ spread?: ReactNode; sizeCost?: ReactNode; sizeSide?: "long" | "short" | null; /** what its "?" says (seat/size-cost.ts) */ sizeHelp?: ReactNode; /** size costs something now */ costs?: boolean; buffer?: bigint | null }> = ({ spread, sizeCost, sizeSide, sizeHelp, costs, buffer }) => (
+export const PoolFacts: FC<{ spread?: ReactNode; sizeCost?: ReactNode; sizeSide?: "long" | "short" | null; /** what its "?" says (seat/size-cost.ts) */ sizeHelp?: ReactNode; /** size costs something now */ costs?: boolean; buffer?: bigint | null; /** where this market's insurance fund takes a stake */ stakeHref?: string }> = ({ spread, sizeCost, sizeSide, sizeHelp, costs, buffer, stakeHref }) => (
   <>
     <Fact label="Spread" help="The difference between the price of the market and the price you get, before the size cost. It goes into the vault.">{spread ?? "–"}</Fact>
     <Fact label={sizeSide ? `${SIZE_COST}, ${sizeSide} side` : SIZE_COST} testid="pool-size-cost" tone={costs ? "warn" : null} help={sizeHelp ?? sizeCostHelp()}>{sizeCost ?? "–"}</Fact>
-    <Fact label="Insurance fund" help="Money that pays first when a trader loses more than they put in.">{moneyText(buffer, { whole: true })}</Fact>
+    <Fact label={stakeHref ? <>Insurance fund <Link href={stakeHref} data-testid="pool-stake" className="-my-2 ml-1 inline-block py-2 text-act underline">Stake</Link></> : "Insurance fund"} help="Money that pays first when a trader loses more than they put in.">{moneyText(buffer, { whole: true })}</Fact>
   </>
 );

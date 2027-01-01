@@ -12,7 +12,7 @@ import { LEVERAGE_CHOICES } from "@/lib/engine/addons/token-launch/explain";
 import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, Card, Fact, Facts, Help, Notice } from "@/components/lean/kit";
-import { LOCK_RULE, LOCK_START, NO_END, START_RULE, START_STAYS } from "@/lib/engine/addons/views/start-money";
+import { LOCK_PLAIN, LOCK_RULE, NO_END, START_RULE, START_STAYS } from "@/lib/engine/addons/views/start-money";
 import { useProgramRules } from "@/hooks/lean/addons/useProgramRules";
 import { RULE_CHANGED, RULE_UNREAD } from "@/lib/engine/addons/views/programs-now";
 import { HELD_RULE, STAKE_RULE } from "@/lib/engine/addons/views/opening-stake";
@@ -21,13 +21,15 @@ import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, MIN_LAUNCH_LIQUIDITY, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
-import { FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD, inLock } from "@/lib/engine/addons/token-launch/flow";
+import { LOCK_UNSEEN, FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD, inLock } from "@/lib/engine/addons/token-launch/flow";
 import { namedPools } from "@/lib/feeds/by-name";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplit } from "@/lib/engine/addons/launcher/earnings";
-import { LaunchSettings } from "./LaunchSettings";
+import { LaunchSettings, EXAMPLE_OPEN, cents, dollars } from "./LaunchSettings";
+import { openMoney } from "@/lib/engine/addons/token-launch/explain";
+import { SOL_FLOOR_LAMPORTS } from "@/lib/sol-floor";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
+import { searchTokens, flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
 import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
 import { Refusal, UNCHECKED } from "./Refusal";
 
@@ -81,6 +83,9 @@ const Steps: FC<{ steps: Step[]; at: TokenStage | null; note: string | null }> =
   );
 };
 
+/** a pool sum that was not read: asked for again after these, then once a minute */
+export const SUM_AGAIN_MS = [3_000, 10_000, 30_000, 60_000];
+
 export interface LaunchTokenPanelProps {
   ctx: AddonsContext;
   /** the wallet's USDC; undefined = not known here */ usdcBalance?: bigint | null;
@@ -103,9 +108,24 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   };
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null, rules = useProgramRules(ctx);
   // a press that was refused for words that are old: the words are read again at once
-  useEffect(() => { if (T.error?.includes(RULE_CHANGED) || T.error?.includes(RULE_UNREAD)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (T.error?.includes(RULE_CHANGED) || T.error?.includes(RULE_UNREAD) || T.error?.includes(LOCK_UNSEEN)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
   running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
+  // a pool sum that was not read is asked for again while its token is on the page. It moves no amount that a press sends: a larger vault that it allows is offered with a button of its own
+  const [late, setLate] = useState<{ mint: string; usd: number } | null>(null), depth = token ? token.liquidityUsd ?? (late?.mint === token.mint ? late.usd : null) : null;
+  const unread = token && depth === null && !T.opened ? token.mint : null;
+  useEffect(() => {
+    if (!unread) return;
+    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const again = (n: number): void => { timer = setTimeout(async () => {
+      // not asked while nobody looks, nor while a launch runs
+      const found = document.hidden || running.current ? [] : await searchTokens(unread).catch(() => []), sum = found.find((x) => x.mint === unread)?.liquidityUsd ?? null;
+      if (!alive) return;
+      if (sum === null) again(n + 1); else setLate({ mint: unread, usd: sum });
+    }, SUM_AGAIN_MS[Math.min(n, SUM_AGAIN_MS.length - 1)]); };
+    again(0);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [unread]);
   // what was launched belongs to the wallet that pressed, like its run in useTokenLaunch: another wallet on this page must not give its market another token's name
   const me = wallet.publicKey?.toBase58(), [sent, setSent] = useOfWallet<Launched | null>(me, null), [finishing, setFinishing] = useOfWallet(me, false), /** what the last press was for: the launch it finished, or the token of a new one */ [last, setLast] = useOfWallet(me, "");
   useEffect(() => {
@@ -128,11 +148,16 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const [lpTyped, setLp] = useState<string | null>(null), lp = lpTyped ?? amount(token && token.liquidityUsd === null ? MIN_LAUNCH_LIQUIDITY : offeredLiquidity(token?.liquidityUsd ?? null)), /* a pool sum that was not read: the smallest vault is offered, and LaunchSettings says why */ [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
   // one fee split for every new market
-  const split = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
+  const splitRead = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }), split = splitRead.data ?? null;
   // another token is another launch: nothing that was typed for the last one goes into it
   useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); setLp(null); setBuf(amount(DEFAULT_BUFFER)); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
+  /** the vault that a pool sum read late allows, where it is more than the one on the page and nothing was typed */
+  const allows = token && token.liquidityUsd === null && depth !== null && lpTyped === null ? offeredLiquidity(depth) : 0n, bigger = allows > MIN_LAUNCH_LIQUIDITY ? amount(allows) : undefined;
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
+  // The yes sends what the press that asked had sent. So the numbers are locked while the question stands (`held`), and should the page show others all the same (they are not per wallet), the question is gone
+  const held = !!T.ask, shown = [token?.mint, ticked, choices.lpAmount, choices.bufAmount, choices.spreadBps, choices.maxLevX100].join(" "), [askedAt, setAskedAt] = useOfWallet(me, "");
+  useEffect(() => { if (held && askedAt !== shown) T.reset(); }, [held, askedAt, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [];
   const powers = [flags.includes("mintable") ? "can mint more of it" : "", flags.includes("freezable") ? "can freeze it" : ""].filter(Boolean);
@@ -142,7 +167,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
     const picked = token?.mint === of.mint ? token : null;
     setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null, testOnly: !!picked && !!terms?.testOnly });
-    setFinishing(!!of.resume); setLast(of.resume ?? of.mint);
+    setFinishing(!!of.resume); setLast(of.resume ?? of.mint); setAskedAt(shown);
     // "another": the page says beside the button that there is one that is not open, and what a second one costs
     void T.launch(c, { ...of, another: of.resume ? last === of.resume && !!T.error && FINISH_AGAIN().some((x) => T.error!.startsWith(x)) : openAlready || told, saidUnlocked: !rules.lock, stakeLocked: lock && !(of.resume && T.unfinished.some((x) => x.record === of.resume && x.lockable === false)) });
   };
@@ -166,16 +191,23 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const alone = !token || other || T.offer?.phase === "refused";
 
   // devnet SOL, only to offer the free test money where it is missing: it blocks nothing. Not known = nothing is said
-  const perByte = useSWR("launch-rent", () => rentPerByte(ctx.conn), { revalidateOnFocus: false }).data, lock = !!rules.stakeLock, takes = launchSol(perByte, "none", lock);
+  const perByte = useSWR("launch-rent", () => rentPerByte(ctx.conn), { revalidateOnFocus: false }).data, lock = !!rules.stakeLock && !T.plain /* the yes puts it in without */, takes = launchSol(perByte, "none", lock);
   const needLamports = takes.needs + (terms?.status === "unfunded" ? terms.lamports : 0), owner = wallet.publicKey;
-  const lamports = useSWR(owner && typeof ctx.conn?.getBalance === "function" ? ["launch-sol", owner.toBase58()] : null, () => ctx.conn.getBalance(owner!), { refreshInterval: (d) => (d !== undefined && d < needLamports ? 5_000 : 0) }).data;
-  const lowSol = !!owner && lamports !== undefined && lamports < needLamports;
-  /** why the button is off, said in it; what turns it off is `canLaunch` alone */
-  const why = canLaunch || T.busy ? null
+  /** what the wallet must hold: a wallet that signs one step at a time is asked for the floor of lib/tx.ts at each step that makes an account */
+  const holds = needLamports + (owner && !wallet.signAllTransactions ? SOL_FLOOR_LAMPORTS : 0);
+  const lamports = useSWR(owner && typeof ctx.conn?.getBalance === "function" ? ["launch-sol", owner.toBase58()] : null, () => ctx.conn.getBalance(owner!), { refreshInterval: (d) => (d !== undefined && d < holds ? 5_000 : 0) }).data;
+  const lowSol = !!owner && lamports !== undefined && lamports < holds;
+  /** the figure Details hold as "You earn" */
+  const earns = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split).net : null;
+  /** a wallet that signs one step at a time would be stopped at a later step without the floor, with the first ones paid: said on the button, and the press (flow.ts) counts it too */
+  const stepShort = lowSol && !wallet.signAllTransactions;
+  /** why the button is off, said in it; what turns it off is `canLaunch` and `stepShort` */
+  const why = (canLaunch && !stepShort) || T.busy ? null
     : T.offer?.phase === "failed" ? (T.offer.full ? "No room for new tokens now" : "The check did not finish")
     : T.offer?.phase !== "ready" ? "Checking the pool's owners"
     : short ? `Not enough test USDC: you have ${usdc(usdcBalance!)}`
     : problems.length ? "Change the amounts"
+    : stepShort ? "Not enough devnet SOL"
     : mustTick && !ticked ? "Copied name: tick the check" : null;
 
   /** what the button and "You pay" do not say already: too little money is said by them */
@@ -194,12 +226,24 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
   if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={/* a finished launch may stand under an earlier config, with that one's split */ finishing ? null : split} plainStake={T.plainStake} onAgain={leave} />;
 
+  /** what stopped the last press. Where that is a question, it has its two answers under it */
+  const stopped = !T.error ? null : (
+    <div className="flex flex-col gap-2">
+      <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.ask ? `${T.ask.symbol}: ` : ""}{T.error}</p>
+      {T.ask && <div data-testid="launch-ask" className="flex flex-wrap gap-2">
+        {/* what stops the yes is told of that launch: its next Finish launch is the yes to it */}
+        <Button data-testid="launch-ask-unlocked" onClick={() => { if (T.ask!.record) setLast(T.ask!.record); T.ask!.yes(); }}>Stake without the lock</Button>
+        <Button data-testid="launch-ask-stop" kind="quiet" onClick={T.ask.no}>Stop here, {T.ask.made ? "finish" : "launch"} later</Button>
+      </div>}
+    </div>
+  );
+
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-1">
       {!T.busy && half.map((u) => (
         <Notice key={u.record} tone="warn" testid={`launch-unfinished-${u.record}`} className="flex-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made", lock).needs)} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. ${rules.lock ? `${LOCK_START} ${LOCK_RULE}` : `One open position, however small, keeps it locked in. ${START_STAYS}`}${lock && !u.buffered && u.lockable !== false ? ` ${HELD_RULE}` : ""}`}</span></p>
+            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made", lock).needs + (wallet.signAllTransactions ? 0 : SOL_FLOOR_LAMPORTS))} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. ${rules.lock ? LOCK_PLAIN : `One open position, however small, keeps it locked in. ${START_STAYS}`}${lock && !u.buffered && u.lockable !== false ? ` ${rules.lock ? "The program holds what you start with in the insurance fund too. Until then it pays traders' losses, so it can get smaller." : HELD_RULE}` : ""}`}{rules.lock ? <> <Help label="the lock">{LOCK_RULE}</Help></> : null}</span></p>
             <div className="flex gap-2">
               <Button data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
               {u.unsure && <Button kind="quiet" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}
@@ -231,7 +275,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           {needsMintCheck(flags) && !asked && <p data-testid="launch-flags" className="mt-2 text-warn">Token is {flagWords(flags).join(", ")}: <span className="break-all text-ink">{token.mint}</span></p>}
           {!!powers.length && (!needsMintCheck(flags) || asked) && <p data-testid="launch-powers" className="mt-2 text-warn">Whoever controls this token {powers.join(" and ")}.</p>}
           {asked && (
-            <label className="mt-2 flex min-h-10 items-start gap-2"><input data-testid="launch-mint-tick" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-act" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
+            <label className="mt-2 flex min-h-10 items-start gap-2"><input data-testid="launch-mint-tick" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-act" checked={ticked} disabled={held} onChange={(e) => setTicked(e.target.checked)} />
               <span>This name copies a known token. This is the one I mean: <span className="break-all">{token.mint}</span></span></label>
           )}
         </Card>
@@ -241,11 +285,11 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!token && !T.busy && <CreateStart onPick={pick} hasMarket={marketsOn && ((x) => !!marketsOn(x).length)} latest={latest} />}
 
       {token && !other && T.offer?.phase !== "refused" && (
-        <LaunchSettings locks={rules.lock} stakeLocked={lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
+        <LaunchSettings lockHelp={<Help label="when it comes back">{LOCK_RULE} {lock ? HELD_RULE : STAKE_RULE}</Help>} locks={rules.lock} stakeLocked={lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={depth} bigger={bigger} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} held={held}
           more={<div className="flex flex-col gap-3 border-t border-line pt-3">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}
             {!T.busy && <div data-testid="launch-prompts"><p data-testid="launch-approvals" className="mb-1 text-ink">{approvals} wallet approval{approvals === 1 ? "" : "s"}</p><Approvals lock={lock} newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} /></div>}
-            <TokenFactsLine token={token} />
+            <TokenFactsLine token={{ ...token, liquidityUsd: depth }} />
           </div>}>
           <Card pad>
             <div className="flex flex-col gap-3">
@@ -253,27 +297,29 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               {/* what is finished is another launch, with amounts of its own: these are not they */}
               {T.busy && finishing ? <p data-testid="launch-finishing" className="text-ink">Finishing {sent?.symbol}{sent ? `: ${usdc(sent.choices.lpAmount)} USDC into its vault` : ""}.</p> : <div data-testid="launch-terms">
                 <Facts boxed testid="launch-pay">
-                  <Fact label="You pay" /* what the press asks the wallet to have: a launch spends less, and what is not spent stays there */ sub={<>{`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`} setup, not returned</>}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact>
+                  <Fact label="You pay" /* what the press asks the wallet to have: a launch spends less, and what is not spent stays there */ sub={<>{`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`} setup, not returned{terms && holds > needLamports ? `. Your wallet needs ${sol(holds)}, as it signs one step at a time` : ""}</>}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact>
                   {/* the dial is put away while a launch runs: the vault is said here then */}
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
-                  <Fact label="Incl. insurance" sub={`can be lost, like the vault; ${lock ? "the program holds it until the market has ended, or 7 days after a public notice" : "stays in while the market runs, a rule of this site for now"}`}>{usdc(choices.bufAmount)} USDC</Fact>
+                  <Fact label="Incl. insurance" sub={`can be lost, like the vault; ${!lock ? "stays in while the market runs, a rule of this site for now" : rules.lock ? "locked in too" : "the program holds it until the market has ended, or 7 days after a public notice"}`}>{usdc(choices.bufAmount)} USDC</Fact>
+                  {!T.busy && ctx.dep?.launcher ? <Fact label="You earn" sub={<>per {dollars(Number(EXAMPLE_OPEN / 1_000_000n))} traders open,{" "}<br />mostly into your vault <Help label="what you earn" align="right">Counted before the price moves. Most of it is the spread, which stays in your vault; your share of the fees is yours to claim.</Help></>}>{earns === null ? (splitRead.error ? "–" : "…") : <span className={earns < 0n ? "text-short" : "text-long"}>{earns < 0n ? `−${cents(-earns)}` : `+${cents(earns)}`}</span>}</Fact> : null}
                 </Facts>
-                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{rules.lock ? LOCK_START : `${START_STAYS} ${NO_END}`} <Help label="when it comes back">{rules.lock ? LOCK_RULE : `${START_RULE} What is above it you can take out while nobody has a position.`} {lock ? HELD_RULE : STAKE_RULE}</Help></p>}
+                {/* a locked pool says when in the sentence beside what can be lost (LaunchRisk) */}
+                {!T.busy && !rules.lock && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{`${START_STAYS} ${NO_END}`} <Help label="when it comes back">{`${START_RULE} What is above it you can take out while nobody has a position.`} {lock ? HELD_RULE : STAKE_RULE}</Help></p>}
               </div>}
-              {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
+              {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && !T.goingOn && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">{sureHalf ? "Launching here makes a second market and pays again. Finish launch is above." : "Your earlier launch may still arrive: see above. Launching here may make a second market and pay again."}</p>}
               {!wallet.publicKey ? (
                 <div className="flex flex-col [&_button]:min-h-11 [&_button]:w-full"><ConnectButton /></div>
-              ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
-              {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough devnet SOL for setup.</p>}
+              ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch || stepShort} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
+              {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough devnet SOL for setup: you have {(Math.floor(lamports! / 1e6) / 1e3).toFixed(3)}, your wallet needs {terms ? "" : "at least "}{(Math.ceil(holds / 1e6) / 1e3).toFixed(3)}.</p>}
               {!T.busy && (short || lowSol) ? faucet : null}
-              {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.error}</p>}
+              {stopped}
             </div>
           </Card>
         </LaunchSettings>
       )}
-      {alone && T.error && <p data-testid="launch-error" role="alert" className="px-3 text-warn">{T.error}</p>}
+      {alone && T.error && (T.ask ? <div className="px-3">{stopped}</div> : <p data-testid="launch-error" role="alert" className="px-3 text-warn">{T.error}</p>)}
       {alone && T.busy && <Card pad><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /><p data-testid="launch-elapsed" className="mt-2 tabular-nums text-soft">Working: {elapsed} s.</p></Card>}
     </div>
   );

@@ -99,7 +99,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const earnings = useEarnings(app.addons.ctx, mine.flatMap((it) => (it.record ? [it.record] : [])));
   const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
-  const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Earned" value={earnings.data || earnings.error ? null : undefined} /> : null; };
+  const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Your fees" value={earnings.data || earnings.error ? null : undefined} /> : null; };
   // fees that wait are money too, and the answer of a claim is read on the card it was pressed on
   const holds = (it: MarketItem) => { const k = it.address.toBase58(); return holdsLiquidity(it) || earned.some((e) => e.market.equals(it.address) && e.claimable > 0n) || claiming.busy === k || claiming.said?.of === k; };
   const holding = endedAll.filter(holds), ended = endedAll.filter((it) => !holds(it));

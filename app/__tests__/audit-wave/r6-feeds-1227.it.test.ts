@@ -33,7 +33,7 @@ const person = async (sol?: number) => {
   const o = { stop: "" }, sender = async ({ plan }: Any) => { if (plan.label === o.stop) throw new Error("User rejected the request."); const had = lamports(), r = put(plan.instructions, [creator, ...plan.signers]); if (r !== "ok") throw new Error(r); took[plan.label] = had - lamports(); invalidateReads(); return "sig"; };
   let t = 1_000_000; const deps = { ctx: c, wallet: { publicKey: me, signTransaction: async (tx: Transaction) => tx }, store, feed: async () => feed, sender, now: () => t, sleep: async (ms: number) => { t += ms; } } as Any;
   const token = Keypair.generate().publicKey.toBase58(), launch = (resume?: string) => { invalidateReads(); return launchTokenFlow(deps, { mint: token, symbol: "TOK", choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(resume ? { resume: new PublicKey(resume) } : {}) }).then((r) => r.state.stage as string, (e: Error) => e.message); };
-  return { w, c, creator, store, perByte, lamports, took, put, launch, o };
+  return { w, c, creator, store, perByte, lamports, took, put, launch, o, wallet: deps.wallet };
 };
 afterEach(() => { invalidateReads(); resetRentCache(); });
 
@@ -45,7 +45,8 @@ describe.skipIf(!SDK)("what a launch takes in SOL", () => {
     expect(all).toBeLessThanOrEqual(s.needs); expect(s.needs - all).toBeLessThan(2_000_000);
   }, 60_000);
   it("a wallet with a little less than is asked for is told before anything is paid; with just that the market opens", async () => {
-    const need = said((await person()).perByte).needs, less = await person(need - 1); expect(await less.launch()).toMatch(/^Launching takes about 0\.0\d\d SOL/); expect(less.took).toEqual({});
+    // this wallet signs one step at a time: lib/tx.ts asks 0.01 SOL above the rent at the steps that make an account
+    const need = said((await person()).perByte).needs + 10_000_000, less = await person(need - 1); expect(await less.launch()).toMatch(/^Launching takes about 0\.0\d\d SOL/); expect(less.took).toEqual({});
     expect(await (await person(need)).launch()).toBe("ready");
   }, 90_000);
   it("a launch that stopped is not gone on with when the SOL for its other steps is not there", async () => {
@@ -55,6 +56,14 @@ describe.skipIf(!SDK)("what a launch takes in SOL", () => {
     p.w.fund(p.creator.publicKey); expect(await p.launch(record)).toBe("ready");
   }, 60_000);
 });
+it.skipIf(!SDK)("a finish at the opening of a market asks the 0.01 SOL also of a wallet that signs together: that step is sent alone", async () => {
+  const p = await person(); p.o.stop = "open the market"; await p.launch(); p.o.stop = ""; invalidateReads();
+  const record = (await unfinishedHere({ ctx: p.c, store: p.store, creator: p.creator.publicKey }))[0]!.launch.record, before = Object.keys(p.took).length, needs = (LAUNCH as Any).launchSol(p.perByte, "priced").needs as number;
+  (p.wallet as Any).signAllTransactions = async (x: unknown) => x;
+  expect(p.put([SystemProgram.transfer({ fromPubkey: p.creator.publicKey, toPubkey: p.w.payer.publicKey, lamports: p.lamports() - needs - 5_000 })], [p.creator])).toBe("ok");
+  expect(await p.launch(record)).toMatch(/more has to stay in the wallet; this wallet holds /); expect(Object.keys(p.took)).toHaveLength(before);
+  p.w.fund(p.creator.publicKey); expect(await p.launch(record)).toBe("ready");
+}, 60_000);
 it.skipIf(!SDK)("a stake whose withdrawal is asked for is said to be leaving where Finish launch is offered", async () => {
   const p = await person(); p.o.stop = "open the market"; await p.launch(); invalidateReads(); const left = async () => { invalidateReads(); return (await unfinishedHere({ ctx: p.c, store: p.store, creator: p.creator.publicKey }))[0]!; }, u = await left(); expect((u.state as Any).leaving).toBeFalsy();
   const mine = (await readBuffers(p.c, p.creator.publicKey)).find((b: Any) => b.pool.market.toBase58() === u.launch.market)! as Any, ask = await planBufferAsk(p.c, { receipt: mine.address, owner: p.creator.publicKey } as Any) as Any;

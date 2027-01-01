@@ -40,6 +40,7 @@ import { resolveMarketMetadata } from "@/lib/market-metadata";
 import { backingSeedPerDomain, leverageFromMarginBps } from "@/lib/market-params";
 import type { DexPoolResult } from "@/hooks/useDexPoolSearch";
 import type { TokenMeta } from "@/lib/tokenMeta";
+import { MAX_TX_VERSION } from "@/lib/tx-version";
 
 // ── The creation transaction, read from chain ────────────────────────────────────────────────────
 
@@ -132,7 +133,7 @@ export async function readCreationFromChain(connection: TxConn, slab: string, wr
     if (launch.length === 0) return { ok: false, reason: "no-creation-tx" };
     const txs: { sig: string; tx: VersionedTransactionResponse | null }[] = [];
     for (const s of launch) {
-      const tx = await connection.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+      const tx = await connection.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION });
       // A signature the RPC listed but cannot return is a read problem, not proof that the launch
       // carries no registration: report it as one rather than as "no memo".
       if (!tx) return { ok: false, reason: "rpc" };

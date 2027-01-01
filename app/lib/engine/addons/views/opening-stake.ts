@@ -35,6 +35,9 @@ export function holdOf(made: boolean, m: Core | null, slot: bigint, lockOver = f
 /** what starting a market puts under the rule, said before money goes in while no rule holds yet and one still can: what is read there does not say whether the wallet is the one it will hold for */
 export const MAY_STAY = "If you started this market, what you first put in this fund stays in while it runs, a rule of this site for now. Otherwise you can ask to withdraw at any time";
 
+/** the market's creator is known, and is another wallet: what is said for a creator alone is not said to this one */
+export const othersMarket = (wallet: PublicKey | null, ...makers: (PublicKey | null | undefined)[]): boolean => !!wallet && makers.some(Boolean) && !makers.some((k) => k?.equals(wallet));
+
 /** what settings that were made start with. An account that only belongs to their program proves nothing: anybody can leave an empty one at any wallet's address, and only that wallet can make settings in it */
 const MADE = Buffer.from("PLRC");
 /** `later`: no rule now in a market that is active: it may come to hold (not opened yet, or no price for a day), or the wallet is not the one it holds for */

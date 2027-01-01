@@ -168,7 +168,7 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
   const id = e.market.toBase58();
   return (
     <div data-testid={`earnings-${id}`} className="flex min-w-0 flex-col items-start gap-2">
-      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share([e])}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="fig text-ink">{money(e.claimable)}</span> to claim</>} />
+      <StatTile label="Your fees" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share([e])}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="fig text-ink">{money(e.claimable)}</span> to claim</>} />
       {e.liquidityBps > 0n && <p className="text-label text-soft">Into your vault: <span data-testid={`earnings-liquidity-${id}`} className="fig text-ink">{money(e.intoLiquidity)}</span>{e.liquidityWaits > 0n ? <>, <span className="fig text-ink">{money(e.liquidityWaits)}</span> on its way</> : null}</p>}
       <Button kind={e.claimable > 0n ? "act" : "plain"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</Button>
       <Said c={c} of={id} />

@@ -8,8 +8,8 @@
  * The app-facing names (`readBandRentView`, `closeBlockedByBand`, ...) are kept so the surfaces do not change.
  */
 import { bandWalkEstimate } from "@/lib/limits/catchup-estimate";
+import { slotMs } from "@/lib/engine/slot-time";
 import {
-  rentPercentPerDayV22,
   rentRateE9FailClosedV22,
   SLOTS_PER_DAY_V22,
   tryReadBandRentViewV22,
@@ -24,7 +24,7 @@ export const rentRateE9 = rentRateE9FailClosedV22;
 /** `users_side_oi_q`: a side's open interest without the vault LP's own leg. */
 export const usersSideOi = usersSideOiQV22;
 /** Percent of notional charged per day for a per-slot e9 rate (0.04 = 0.04%). */
-export const rentPercentPerDay = rentPercentPerDayV22;
+export const rentPercentPerDay = (rateE9PerSlot: bigint): number => (Number(rateE9PerSlot) / 1e9) * (86_400_000 / slotMs()) * 100;
 
 export interface BandRentView {
   assetIndex: number;

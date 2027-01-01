@@ -1,4 +1,5 @@
 import { isLeanEngine } from "./engine/config";
+import { SOL_FLOOR_LAMPORTS } from "./sol-floor";
 import { errorText, markRefusedAfterSigning } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
@@ -935,7 +936,7 @@ export async function pollConfirmation(
  */
 
 /** Flat safety buffer stacked on top of exact fees/rent (BUG 17). */
-const MIN_SOL_BALANCE_LAMPORTS = 10_000_000; // 0.01 SOL safety buffer
+const MIN_SOL_BALANCE_LAMPORTS = SOL_FLOOR_LAMPORTS;
 
 /**
  * BUG 17: Sum the lamports moved by any SystemProgram CreateAccount instructions

@@ -11,6 +11,7 @@ import type { Connection, PublicKey } from "@solana/web3.js";
 import { TICKET_COPY } from "@/lib/limits/copy";
 import { sizeLots, sizeTokens } from "@/lib/v22/growth-room";
 import { decodeTxEventsV22, FILL_FLAG_V22, type FillRecordV22 } from "@/lib/v22/sdk/v22-fill-events";
+import { MAX_TX_VERSION } from "@/lib/tx-version";
 
 export interface ClippedFill {
   /** |requested| and |executed| in position units (what the ticket's size formatter takes). */
@@ -56,7 +57,7 @@ export async function readClippedFill(
 ): Promise<ClippedFill | null> {
   for (let i = 0; i < tries; i++) {
     try {
-      const tx = await connection.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+      const tx = await connection.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION });
       if (tx?.meta) return clippedFillFromLogs(tx.meta.logMessages, wrapper, { ...o, succeeded: tx.meta.err === null });
     } catch { /* retry */ }
     if (i < tries - 1) await sleep(700);

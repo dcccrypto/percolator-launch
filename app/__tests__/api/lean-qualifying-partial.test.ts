@@ -36,20 +36,25 @@ it("a look that went past the first tokens is not made again for ten minutes, al
   await ask(); for (let i = 0; i < 9; i++) { await vi.advanceTimersByTimeAsync(61_000); await ask(); } expect(looks).toBe(1);
   await vi.advanceTimersByTimeAsync(61_000 * 2); await ask(); expect(looks).toBe(2);
 });
-it("a list that is empty because tokens were not checked is looked for again after a minute, also after such a look", async () => {
+it("a list that is empty because tokens were not checked is looked for again after six minutes, also after such a look", async () => {
   let looks = 0; s.look = async (...a) => { looks++; far(a); return part([], ["C"]); };
-  await ask(); await vi.advanceTimersByTimeAsync(30_000); await ask(); expect(looks).toBe(1); // not before the minute is over
-  s.look = async (...a) => { looks++; far(a); return [row("C", 2)]; }; await vi.advanceTimersByTimeAsync(31_000); expect(await ask()).toBe("C 2"); expect(looks).toBe(2);
+  await ask(); await vi.advanceTimersByTimeAsync(5 * 60_000); await ask(); expect(looks).toBe(1); // not before the six minutes are over
+  s.look = async (...a) => { looks++; far(a); return [row("C", 2)]; }; await vi.advanceTimersByTimeAsync(61_000); expect(await ask()).toBe("C 2"); expect(looks).toBe(2);
 });
-it("a first look that fails after going far is made again after a minute", async () => {
+it("a first look that fails after going far is made again after six minutes", async () => {
   let looks = 0; s.look = async (...a) => { looks++; far(a); throw new Error("away"); };
   expect(await ask()).toBe("503"); s.look = async () => { looks++; return [row("C", 2)]; };
-  await vi.advanceTimersByTimeAsync(30_000); expect(await ask()).toBe("503"); expect(looks).toBe(1);
-  await vi.advanceTimersByTimeAsync(31_000); expect(await ask()).toBe("C 2"); expect(looks).toBe(2);
+  await vi.advanceTimersByTimeAsync(5 * 60_000); expect(await ask()).toBe("503"); expect(looks).toBe(1);
+  await vi.advanceTimersByTimeAsync(61_000); expect(await ask()).toBe("C 2"); expect(looks).toBe(2);
 });
 it("a whole look that finds nothing keeps the ten minutes after going far", async () => {
   let looks = 0; s.look = async (...a) => { looks++; far(a); return []; };
   await ask(); for (let i = 0; i < 9; i++) { await vi.advanceTimersByTimeAsync(61_000); await ask(); } expect(looks).toBe(1);
+});
+it.each([["fails", async () => { throw new Error("away"); }], ["checks nothing", async () => part([], ["C"])], ["finds nothing", async () => []]] as const)("an empty list, while each look %s, is looked for ten times an hour at most", async (_how, answer) => {
+  let looks = 0; s.look = async () => { looks++; return answer(); };
+  for (let i = 0; i < 3_600; i++) { await ask(); await vi.advanceTimersByTimeAsync(1_000); }
+  expect(looks).toBeGreaterThan(5); expect(looks).toBeLessThanOrEqual(10);
 });
 it("an answer says when not every token was checked", async () => {
   const said = async () => (await (await GET()).json()) as { results: unknown[]; unchecked?: boolean };

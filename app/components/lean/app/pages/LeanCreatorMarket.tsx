@@ -56,8 +56,9 @@ export function useSameMoment(worth: bigint | null | undefined, pool: bigint | n
   return typeof worth === "bigint" && last.current.then !== undefined && last.current.then === pool ? worth : pool;
 }
 
-/** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
-export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null }> = ({ sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n }) => {
+/** what the market made its owner, as one figure: what the vault made or lost (from the chain's own record of what went in and came out) and the fees. What of it is not paid yet is said under it */
+export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null; /** of `fees`, what is still to be claimed */ claimable?: bigint; /** what traders paid into the vault when they opened */ spread?: bigint | null; /** what traders hold open against the vault now, both sides at the market's price; not given = not known */ open?: bigint | null }> = (p) => {
+  const { sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n, claimable = 0n, open } = p;
   const [late, setLate] = useState(false);
   const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED }, late ? 3_000 : undefined);
   const missing = !!events.rows && behind(events.rows, sent);
@@ -67,19 +68,26 @@ export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: r
   const net = result === undefined || fees === undefined ? undefined : result === null || fees === null || waits === null ? null : result + fees + waits;
   const money = (v: bigint | null | undefined) => (v === undefined ? "…" : moneyText(v));
   const due = typeof worth === "bigint" && pool !== null ? worth - pool : null;
+  const lost = typeof net === "bigint" && net < 0n;
+  const unpaid = claimable + (waits ?? 0n) + (due !== null && due > 0n ? due : 0n);
   return (
-    <Card title="Your vault" testid="creator-result" pad className="max-lg:order-3">
-      <div className="flex flex-wrap gap-x-10 gap-y-3">
-        <Stat label="Net, with your fees"><span data-testid="creator-result-net" className={`fig text-price font-semibold ${toneOf(net) === "long" ? "text-long" : toneOf(net) === "short" ? "text-short" : ""}`}>{signed(net)}</span></Stat>
+    <Card title="Your vault" testid="creator-result" pad className="max-lg:order-1">
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-3">
+        <Stat label={lost ? "You lost so far" : "You made so far"} help="Your fees, and what your vault made or lost. A stake of yours in the insurance fund is not counted."><span data-testid="creator-result-net" className={`fig text-price font-semibold ${toneOf(net) === "long" ? "text-long" : toneOf(net) === "short" ? "text-short" : ""}`}>{money(lost ? -net : net)}</span></Stat>
         <Stat label="In the vault"><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(pool ?? worth)}</span></Stat>
       </div>
+      {open === 0n ? null : <p data-testid="creator-result-moves" className="mt-2 text-ink">Changes with the price while {typeof open === "bigint" && open >= 10_000n ? <><span className="fig">{moneyText(open)}</span> of trades are</> : "trades are"} open.</p>}
+      {typeof net === "bigint" && unpaid >= 10_000n ? <p data-testid="creator-result-unpaid" className="mt-2 text-soft">Counted in it and not paid yet: <span className="fig">{moneyText(unpaid)}</span>.</p> : null}
       <Facts className="mt-3">
+        <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
+        <Fact label="Vault result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the vault and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses, the spread and the vault's part of the trading fees did to it. That part counts from the day it is paid in.">{signed(result)}</Fact>
+        {"spread" in p ? <Fact label="Spread and size cost, counted in it" testid="creator-paid-in" help="What traders paid so far when they opened a position. It is in the vault already, and in the vault result.">{money(p.spread)}</Fact> : null}
+        {waits !== null && waits >= 10_000n ? <Fact label="Fees on their way to the vault" testid="creator-result-waits" help="The vault's part of the trading fees that is not paid in yet. It goes in with the next payout.">{money(waits)}</Fact> : null}
+      </Facts>
+      <Facts className="mt-3 border-t border-line pt-3">
         <Fact label="You put in" testid="creator-result-put">{money(io === undefined ? undefined : io?.put ?? null)}</Fact>
         <Fact label="Taken out" testid="creator-result-taken">{money(io === undefined ? undefined : io?.taken ?? null)}</Fact>
         {due !== null && (due >= 10_000n || due <= -10_000n) ? <Fact label="Not paid in yet" testid="creator-result-due" help="What open positions owe the vault at this price. It is yours in the result and is paid in as they close or settle.">{signed(due)}</Fact> : null}
-        <Fact label="Vault result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the vault and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses, the spread and the vault's part of the trading fees did to it. That part counts from the day it is paid in.">{signed(result)}</Fact>
-        <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
-        {waits !== null && waits >= 10_000n ? <Fact label="Fees on their way to the vault" testid="creator-result-waits" help="The vault's part of the trading fees that is not paid in yet. It goes in with the next payout.">{money(waits)}</Fact> : null}
       </Facts>
     </Card>
   );
@@ -118,14 +126,14 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
     <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:content-start lg:items-start">
       <div className={col}>
         {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox ctx={ctx} item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} status={lm.status} /> : <Notice tone="warn">{stageLine(it.trading, over)}</Notice>}</div> : null}
-        <Card testid="creator-pool" pad className="max-lg:order-1">
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} claimable={earned?.claimable ?? 0n} spread={paid} open={held ? worthOf(held.long, mark) + worthOf(held.short, mark) : null} /> : null}
+        <Card testid="creator-pool" pad className={lp ? "max-lg:order-3" : "max-lg:order-1"}>
           <PoolMeter size="l" title="Vault" pool={pool} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
-        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} /> : null}
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>
@@ -148,9 +156,6 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
         ) : <div className="max-lg:order-2">{wallet ? <Card pad testid="creator-readonly"><p className="text-soft">Only the wallet that owns this market&apos;s vault can move it.</p></Card> : <ConnectPrompt what="see this market's result and move your money" testid="creator-connect" />}</div>}
         {creator && earned ? (
           <Card title="Fees" testid="creator-fees" pad className="max-lg:order-5">
-            <Facts className="mb-3">
-              <Fact label="Spread and size cost, into the vault" testid="creator-paid-in" help="What traders paid so far when they opened a position. It is in the vault already, and in the vault result.">{paid === undefined ? "…" : moneyText(paid)}</Fact>
-            </Facts>
             <MarketEarnings e={earned} c={claiming} disabled={busy} />
             <Facts className="mt-3">
               <Fact label="To you">{pct(earned.shareBps)}</Fact>

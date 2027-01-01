@@ -86,7 +86,7 @@ describe("a locked pool", () => {
     expect(chain.asked[0]!.some((x) => x.equals(SYSVAR_CLOCK_PUBKEY))).toBe(true);
     expect(st.lock).toEqual({ end: shown, ended: false, now: NOW });
     for (const wait of [undefined, 1n]) expect(lpWays({ ...st, end: wait, left: 2 })).toEqual([]); expect(lpWays({ ...st, end: 0n, left: 2 })).toEqual(["end"]); expect(freeOf(st, 1n)).toBe(0n); expect(freeOf({ ...st, status: STATUS.RESOLVED }, null)).toBe(0n);
-    expect(lockLine(st)).toMatch(shown === null ? /until 7 days after you give public notice/ : /^Notice given\. You can take nothing out before /);
+    expect(lockLine(st)).toMatch(shown === null ? /until 7 days after you give public notice here and nobody holds a position\./ : /^Notice given\. You can take nothing out before .+, or while anybody holds a position\.$/);
   });
   it.each([["no notice", NEVER], ["notice given", NOW + 100n]])("%s: a press sends nothing, not even the test run", async (_, end) => {
     chain.cfg = bytes(end);
