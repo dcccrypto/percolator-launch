@@ -1,5 +1,6 @@
 // @vitest-environment node
 /** A launch and the lock of the opening stake: the lock is used only where the page said so and the chain confirms it at the press, and it never stops a launch. On the real programs: stake-lock.it.test.ts */
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ gate: true, asked: 0, chain: { stage: "none" } as Record<string, unknown>, env: null as unknown, sent: [] as string[], price: [] as unknown[], signed: [] as string[][], again: null as unknown, batchFails: null as null | ((label: string) => void),
@@ -41,6 +42,8 @@ function browser() {
   return { press, store: m };
 }
 beforeEach(() => { Object.assign(h, { gate: true, asked: 0, chain: { stage: "none" }, sent: [], signed: [], again: null, batchFails: null, enable: { stage: "no-risk" }, opened: { stage: "ready" }, endedAfter: null, openSays: null, silent: false }); });
+/** what is said of the insurance stake after the money went into a market that is over: a locked one cannot be withdrawn yet */
+const LOCKED_LATER = "Your insurance stake can be withdrawn once this market has ended and is settled.", PLAIN_NOW = "Withdraw your insurance stake in your portfolio too.";
 /** the launch notes this browser keeps */
 const notesOf = (m: Map<string, string>) => [...m].filter(([x]) => x.startsWith("percolator:token-launch")).flatMap(([, v]) => JSON.parse(v) as unknown[]);
 
@@ -120,7 +123,7 @@ describe("a launch and the lock", () => {
       Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], opened: { stage: "ready", closed: true } });
       const b = browser();
       const r = await b.press({ together });
-      expect(r.said).toBe(`${ENDED_FILLED} Withdraw your insurance stake there too.`);
+      expect(r.said).toBe(`${ENDED_FILLED} ${LOCKED_LATER}`);
       expect(notesOf(b.store)).toEqual([]);
     }
   });
@@ -136,7 +139,7 @@ describe("a launch and the lock", () => {
     for (const says of [MARKET_ENDED_SIGNED, MARKET_CLOSED]) {
       Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], openSays: says, enable: { stage: "ready", closed: true } });
       const b = browser(), r = await b.press({ said: false });
-      expect(r.said).toBe(`${ENDED_FILLED} Withdraw your insurance stake there too.`);
+      expect(r.said).toBe(`${ENDED_FILLED} ${PLAIN_NOW}`);
       expect(notesOf(b.store)).toEqual([]);
     }
   });
@@ -144,12 +147,19 @@ describe("a launch and the lock", () => {
     Object.assign(h, { openSays: MARKET_CLOSED, silent: true });
     expect((await browser().press({ said: false })).said).toBe(ENDED_BUFFERED);
   });
+  it("the money that went into a locked vault is not said to be there to take: the way to it is named, with its 7 days", () => {
+    expect(ENDED_FILLED).toContain("Press Manage on it under My markets"); expect(ENDED_FILLED).toContain("a locked vault pays 7 days after you give notice there"); expect(ENDED_FILLED).not.toMatch(/take it out in your portfolio/);
+  });
+  it("the limits page does not say that money can be added to an insurance fund after the date, which the page refuses", () => {
+    const risks = readFileSync(new URL("../../../../docs/lean-beta/risks.md", import.meta.url), "utf8");
+    expect(risks).not.toMatch(/add money to your account in that market, or to its insurance fund/); expect(risks).toContain("No new stake can be added to its insurance fund then");
+  });
   it("(h) the stake went in with the price: the press that filled an ended market names it too", async () => {
     for (const together of [true, false]) {
       Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [], opened: { stage: "ready", closed: true } });
       const b = browser(); h.batchFails = null;
       const stop = once("price", new Error("User rejected the request.")); await b.press({ said: false, fails: stop }); h.chain = { ...h.chain, buffered: false };
-      expect((await b.press({ resume: true, said: false, together })).said).toBe(`${ENDED_FILLED} Withdraw your insurance stake there too.`);
+      expect((await b.press({ resume: true, said: false, together })).said).toBe(`${ENDED_FILLED} ${PLAIN_NOW}`);
       expect(h.sent.filter((x) => x.startsWith("price"))).toEqual(["price with stake"]);
     }
   });
