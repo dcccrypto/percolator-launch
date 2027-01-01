@@ -1,8 +1,8 @@
 // node front.mjs <port> <appPort> : https + h2 in front of `next start`. /api and the chart library come from the live devnet site (reading only; anything that would write is answered
 // here); an answer is held 20 s (the library for good), so that all targets get the same ones.
-import http from "node:http"; import http2 from "node:http2"; import { readFileSync } from "node:fs"; import { gzipSync } from "node:zlib";
+import http from "node:http"; import http2 from "node:http2"; import https from "node:https"; import { readFileSync } from "node:fs"; import { gzipSync } from "node:zlib";
 const [, , PORT, APP] = process.argv, LIVE = "https://devnet.percolator.trade", held = new Map();
-http2.createSecureServer({ allowHTTP1: true, key: readFileSync("/tmp/front.key"), cert: readFileSync("/tmp/front.crt") }, async (req, res) => {
+(process.env.H1 ? https.createServer.bind(https) : http2.createSecureServer.bind(http2))({ allowHTTP1: true, key: readFileSync("/tmp/front.key"), cert: readFileSync("/tmp/front.crt") }, async (req, res) => {
   const path = req.url, headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":") && !["host", "connection", "transfer-encoding"].includes(k)));
   const chunks = []; try { for await (const c of req) chunks.push(c); } catch { return; } const body = Buffer.concat(chunks);
   try {
