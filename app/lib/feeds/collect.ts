@@ -453,7 +453,8 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now, by.ttl), []),
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f, { share: by.now || by.share === "launch" || !by.who ? "first" : "rest", who: by.who }), [])).find((t) => t.id === mint),
   })));
-  const accounts = await mainnetAccounts([CLOCK_KEY, ...rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)])], f, (a) => a);
+  // the chain's clock only where there is a pool whose start it could be held against
+  const accounts = await mainnetAccounts([...(rows.some((r) => r.pairs.length) ? [CLOCK_KEY] : []), ...rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)])], f, (a) => a);
   const beside = rows.flatMap((r) => r.pairs.flatMap((p) => oracleOf(p.pool, accounts.get(p.pool) ?? null) ?? []));
   const oracles = beside.length ? await mainnetAccounts(beside, f, (a) => a) : new Map<string, Account | null>();
   const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {
