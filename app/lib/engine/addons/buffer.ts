@@ -97,16 +97,21 @@ export const FEES_STAY = "The fees waiting in this market could not be paid out 
 export const HELD_BY_FEES = "Fees still wait in this market and could not be paid out just now: the SOL of your receipt can come back once they are. Nothing was sent.";
 export const NEEDS_PAYOUT = "What your stake here is worth is in the fees that wait in this market, and they could not be paid out just now. Nothing was sent.";
 /** read before the wallet opens on a way out without the payout: the person then presses again, or not. `waiting`: what waits in the market at this press; `own`: the most of it that would be paid to the leaver now, in whole cents */
-export const feesStayFirst = (waiting: bigint, own: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. ${own === 0n ? "None of them would be paid to you with this." : `Up to ${usdText(own)} of them would be yours, and that stays in the market.`} Press again within 2 minutes to go on without them: if more than ${usdText(mostLeft(waiting))} waits by then, you are asked again. Nothing was sent.`;
+export const feesStayFirst = (waiting: bigint, own: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. ${own === 0n ? "None of them would be paid to you with this." : `Up to ${usdText(own)} of them would be yours, and that stays in the market.`} Press again within 2 minutes to go on without them: if more than ${usdText(mostLeft(waiting))} waits by then, ${mostLeft(own) < mostLeft(waiting) ? `or more than ${usdText(mostLeft(own))} of it would be yours, ` : ""}you are asked again. Nothing was sent.`;
 /** the same of a way out that has gone, with what waited at its press */
 export const feesStayed = (waiting: bigint): string => (waiting < CENT ? FEES_STAY : `The ${usdText(waiting)} of fees waiting in this market could not be paid out first. They stay in the market, and none of them is in this.`);
 /** how long after the question the yes stands */
 export const AGREED_MS = 120_000;
-/** up to how much that waits one yes goes on: fees come in with every trade, so a tenth more than what was told, and 10 cents at least, in whole cents */
+/** up to how much one yes goes on, of what waits and of the leaver's part of it: fees come in with every trade, so a tenth more than what was told, and 10 cents at least, in whole cents */
 export const mostLeft = (waiting: bigint): bigint => { const more = waiting / 10n; return ((waiting + (more > 10n * CENT ? more : 10n * CENT) + CENT - 1n) / CENT) * CENT; };
-/** The yes to `feesStayFirst`: one way out of one stake, asked `at`, while no more than `upTo` waits in the market. It holds until a press of it has gone through */
-export interface Yes { at: number; upTo: bigint }
-export class FeesStayFirst extends Error { readonly upTo: bigint; constructor(waiting: bigint, own: bigint) { super(feesStayFirst(waiting, own)); this.upTo = mostLeft(waiting); } }
+/**
+ * The yes to `feesStayFirst`: one way out of one stake, asked `at`, while no more than `upTo` waits in the market and no more than `own` of it would be the leaver's. It holds until a press of it
+ * has gone through. `of`, `fund`: what waited at the question, and what of that the market's record gives the buffer (null: not read)
+ */
+export interface Yes { at: number; upTo: bigint; own: bigint; of: bigint; fund: bigint | null }
+export class FeesStayFirst extends Error { readonly yes: Omit<Yes, "at">; constructor(waiting: bigint, own: bigint, fund: bigint | null = null) { super(feesStayFirst(waiting, own)); this.yes = { upTo: mostLeft(waiting), own: mostLeft(own), of: waiting, fund }; } }
+/** the leaver's part at this press, to hold against the yes. Where the buffer's part is not read now and was at the question, it is the same part of what waits now: the record's split is for good */
+const ownNow = (p: OutPlan, yes: Yes): bigint => (p.fund === null && yes.fund != null ? p.ownOf!((yes.fund * p.waiting! + yes.of - 1n) / yes.of) : p.own!);
 /**
  * The most that is lost to the leaver by fees that stay: the part of them that the market's record gives the buffer, for the shares that go (`shares`). Where no record was read, all that waits counts.
  * A take in a running market pays no more than its request fixed, so no more than the room under that is lost. In whole cents, upwards
@@ -130,9 +135,10 @@ type At = { receipt: PublicKey; owner: PublicKey };
 type StakeRead = Awaited<ReturnType<typeof readStake>>;
 /**
  * `first`: the payout of the waiting fees, when it does not fit in front of the step: it is sent first, by itself. `paying`: a payout is in this plan. `onlyBehind`: what there is to take is
- * there only behind it. `feesStay`: the fees that wait, `waiting` in all, are left in the market, and with them up to `own` of the leaver's
+ * there only behind it. `feesStay`: the fees that wait, `waiting` in all, are left in the market, and with them up to `own` of the leaver's. `fund`: what of them the record gives the buffer,
+ * null where it was not read; `ownOf`: what `own` is if that is this much
  */
-export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; own?: bigint };
+export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; own?: bigint; fund?: bigint | null; ownOf?: (fund: bigint | null) => bigint };
 /** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
 export type Alone = boolean | "refused";
 /** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that */
@@ -153,7 +159,11 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
   const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n }));
   // a used-up stake that is given up here has no part in them (above): there is nothing to tell
-  if (!pay) return stays && !closing ? { ...plan, feesStay: true, waiting: w!.fees, own: ownPart(s, w!, goes ?? s.request?.shares ?? s.receipt.shares) } : plan;
+  if (!pay && stays && !closing) {
+    const ownOf = (atMost: bigint | null) => ownPart(s, { ...w!, atMost }, goes ?? s.request?.shares ?? s.receipt.shares), fund = w!.atMost ?? null;
+    return { ...plan, feesStay: true, waiting: w!.fees, own: ownOf(fund), fund, ownOf };
+  }
+  if (!pay) return plan;
   const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
   return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
@@ -161,14 +171,14 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
 const refusedByChain = (e: unknown): boolean => errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
 /**
  * Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked.
- * A way out that leaves waiting fees behind is built for the wallet only with `yes`: the person has read the question and pressed again. Without it, or with more waiting than it covers: `FeesStayFirst`.
+ * A way out that leaves waiting fees behind is built for the wallet only with `yes`: the person has read the question and pressed again. Without it, or with more waiting, or more of that the leaver's, than it covers: `FeesStayFirst`.
  * With it, the sum that waits at this press is said with the wallet's own word, and returned as `waiting`
  */
 export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>, yes?: Yes): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true; waiting?: bigint }> {
   const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan; leaves?: bigint } = {};
   const ready = async (alone: Alone): Promise<OutPlan> => {
     const p = await make(alone);
-    if (p.feesStay && (!yes || p.waiting! > yes.upTo)) throw new FeesStayFirst(p.waiting!, p.own!);
+    if (p.feesStay && (!yes || p.waiting! > yes.upTo || ownNow(p, yes) > yes.own)) throw new FeesStayFirst(p.waiting!, p.own!, p.fund);
     built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; return p;
   };
   const say = d.onStatus, from: AddonFlowDeps = say ? { ...d, onStatus: (m) => say(m === label && built.leaves !== undefined ? `${built.leaves < CENT ? "Fees" : `${usdText(built.leaves)} of fees`} stay in the market. ${m}` : m) } : d;
