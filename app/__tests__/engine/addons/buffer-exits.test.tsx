@@ -84,11 +84,11 @@ it.each([["ask", () => planBufferAsk(ctx, at), undefined], ["take", () => planBu
   await expect(plan()).rejects.toThrow("What your stake here is worth is in the fees that wait in this market");
 });
 /** the yes of somebody who was told of these $5.00 */
-const AGREED = { at: 0, upTo: 6n * U };
+const AGREED = { at: 0, upTo: 550n * 10_000n };
 const desk = () => ({ ctx, wallet: { publicKey: wallet, signTransaction: async (x: unknown) => x } }) as never;
 const take = (alone: Alone) => planBufferTake(ctx, at, alone);
 const running = (o: { cash?: bigint } = {}) => { h.stakes = [stake({ unlock: 900n, most: 100_000n, ...o })]; h.payout = front(); h.waiting = { resolved: false, fees: 5n * U, toBuffer: 5n * U, atMost: 5n * U }; h.refuse = 1; };
-const TOLD = "$5.00 of fees wait in this market and could not be paid out ahead of this. Up to $5.00 of them would be yours, and that stays in the market. Press again within 2 minutes to go on without them: if more than $6.00 of them would be yours by then, you are asked again. Nothing was sent.";
+const TOLD = "$5.00 of fees wait in this market and could not be paid out ahead of this. Up to $5.00 of them would be yours, and that stays in the market. Press again within 2 minutes to go on without them: if more than $5.50 waits by then, you are asked again. Nothing was sent.";
 const saidNow = () => screen.getByTestId("buffer-said").textContent;
 const press = async (id: string) => { const b = await screen.findByTestId(id); await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(b); };
 it("the chain refuses the payout before the wallet is asked: the page says that the fees would stay, and the second press goes without them", async () => {
@@ -113,12 +113,12 @@ it("a payout that cannot be read: the first press sends nothing and says what wa
 const waits = (fees: bigint) => { h.waiting = { resolved: false, fees, toBuffer: fees, atMost: fees }; };
 const toldThen = async (fees = 5n * U, id = "buffer-take") => { running(); h.refuse = 0; h.payout = new Error(FEE_ACCOUNT_SILENT); waits(fees); show(); await press(id); await waitFor(() => expect(saidNow()).toContain("wait in this market")); };
 const again = async (id = "buffer-take") => { await press(id); await waitFor(() => expect(saidNow()).not.toBe("")); await new Promise((r) => setTimeout(r, 40)); };
-it.each([["$0.02", 20_000n, 500n * U, "$500.00"], ["$1.00", U, 5_000n * U, "$5,000.00"]] as const)("told of %s and far more waits at the second press: it is said again and nothing is sent", async (_, first, then, sum) => {
+it.each([["$0.02", 20_000n, 500n * U, "$500.00"], ["$5.00, a cent over what was named", 5n * U, 5_510_000n, "$5.51"]] as const)("told of %s and more waits at the second press: it is said again and nothing is sent", async (_, first, then, sum) => {
   await toldThen(first); waits(then); await again();
   expect(h.sent).toEqual([]); expect(saidNow()).toContain(`Up to ${sum} of them would be yours`);
   await again(); await waitFor(() => expect(h.sent.length).toBe(1)); // the new sum is agreed to by one more press
 });
-it.each([["$5.00", 5n * U, 6n * U, "$6.00"], ["$0.02", 20_000n, 1_020_000n, "$1.02"], ["under a cent", 9_999n, 1_010_000n, "$1.01"]] as const)("told of %s, and no more than was named waits at the second press: it goes, and the page says what waited then", async (_, first, then, sum) => {
+it.each([["$5.00", 5n * U, 5_500_000n, "$5.50"], ["$0.02", 20_000n, 120_000n, "$0.12"], ["under a cent", 9_999n, 110_000n, "$0.11"]] as const)("told of %s, and no more than was named waits at the second press: it goes, and the page says what waited then", async (_, first, then, sum) => {
   await toldThen(first); waits(then); await press("buffer-take");
   await waitFor(() => expect(saidNow()).toContain(`The ${sum} of fees waiting`)); expect(h.sent).toEqual([["step", "step"]]);
 });

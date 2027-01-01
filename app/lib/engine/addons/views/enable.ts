@@ -244,7 +244,7 @@ const OVER = { opening: "This market ended while you were opening it.", adding: 
  * says of one that was given; null: it was not read, so no time is named
  */
 export const endedFilled = (how: keyof typeof OVER, notice?: EnableChain["notice"] | null): string => {
-  const way = notice === null || notice?.ran ? " to see what you can take out" : `: a locked vault pays ${notice ? `from ${lockDate(notice.end)}` : "7 days after you give notice there"}, once nobody has a position`;
+  const way = notice === null || notice?.ran ? " to see what you can take out" : `: a locked vault pays ${notice ? `from ${lockDate(notice.end)}` : "7 days after you give notice there"} and once nobody has a position`;
   return `${OVER[how]} ${IN_VAULT} Press Manage on it under My markets${way}.`;
 };
 export const ENDED_FILLED = endedFilled("opening");
@@ -286,7 +286,7 @@ const sent = new Map<string, number[]>();
 export const OPENED_BEFORE = "This market was opened before and has an empty vault now. Nothing was sent. You can add to your vault on your portfolio.";
 export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
 /** the same where its vault holds money, from another tab or an earlier press */
-export const MARKET_CLOSED_FILLED = "This market has closed, so nothing was sent. Your vault on it is under My markets.";
+export const MARKET_CLOSED_FILLED = "This market has closed, so nothing was sent. The USDC in your vault on it is under My markets.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
 export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
 /**

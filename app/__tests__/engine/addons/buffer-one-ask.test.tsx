@@ -64,15 +64,15 @@ async function presses(w: Way, between?: (n: number) => void) {
   }
   return Infinity;
 }
-/** `grow`: 20 cents more of fees wait before each further press; `lose`: the fund is a cent smaller */
-const busy = (w: Way, grow = true, lose = true) => { let fees = 2n * CENT, money = 100n * U; h.stakes = [stake(w, money)]; waits(fees); return () => { if (grow) fees += 20n * CENT; if (lose) money -= CENT; h.stakes = [stake(w, money)]; waits(fees); }; };
+/** `grow`: 5 cents more of fees wait before each further press (inside the limit of one yes); `lose`: the fund is a cent smaller */
+const busy = (w: Way, grow = true, lose = true) => { let fees = 2n * CENT, money = 100n * U; h.stakes = [stake(w, money)]; waits(fees); return () => { if (grow) fees += 5n * CENT; if (lose) money -= CENT; h.stakes = [stake(w, money)]; waits(fees); }; };
 
-const MARKETS = [["fees grow by 20 cents", true, false], ["the fund loses a cent", false, true], ["both", true, true]] as const;
+const MARKETS = [["fees grow by 5 cents", true, false], ["the fund loses a cent", false, true], ["both", true, true]] as const;
 it.each(WAYS.flatMap((w) => MARKETS.map(([what, grow, lose]) => [w.name, what, w, grow, lose] as const)))("%s, %s between presses: out at the second press", async (_, __, w, grow, lose) => {
   const next = busy(w, grow, lose); show(w);
   expect(await presses(w, next)).toBe(2);
 });
-it.each([[500n * U, 9n], [5n * U, 12n]] as const)("take: fees of %s grow by %s%% between presses: out at the second press", async (first, percent) => {
+it.each([[500n * U, 9n], [5n * U, 9n]] as const)("take: fees of %s grow by %s%% between presses: out at the second press", async (first, percent) => {
   const w = WAYS[1]!; let fees = first; h.stakes = [stake(w, 100n * U)]; waits(fees); show(w);
   expect(await presses(w, () => { fees += (fees * percent) / 100n; waits(fees); })).toBe(2);
 });
@@ -84,10 +84,10 @@ it("nobody leaves fees unsaid: asked with the sum of then before the wallet, and
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(2n * CENT); show(w);
   await press(w);
   expect(h.sent).toEqual([]); expect(screen.getByTestId("buffer-said").textContent).toContain("$0.02 of fees wait");
-  expect(screen.getByTestId("buffer-said").textContent).toContain("if more than $1.02 of them would be yours by then, you are asked again");
-  waits(52n * CENT); h.steps = []; await press(w);
-  expect(h.steps.find((s) => s.includes("Waiting for your wallet"))).toContain("$0.52");
-  expect(screen.getByTestId("buffer-said").textContent).toContain("$0.52");
+  expect(screen.getByTestId("buffer-said").textContent).toContain("if more than $0.12 waits by then, you are asked again");
+  waits(12n * CENT); h.steps = []; await press(w);
+  expect(h.steps.find((s) => s.includes("Waiting for your wallet"))).toContain("$0.12");
+  expect(screen.getByTestId("buffer-said").textContent).toContain("$0.12");
 });
 it.each(WAYS)("$name: a wallet that is closed does not use the yes up", async (w) => {
   const next = busy(w); show(w);
@@ -117,30 +117,25 @@ async function waited(w: Way) {
   await act(async () => { await vi.advanceTimersByTimeAsync(2_000); }); vi.useRealTimers();
   return ms;
 }
-it("a silent node: the 12 s payout wait runs once, not again after the yes, also behind a closed wallet", async () => {
+it("a silent node: every press waits for the payout in full, also after the yes and behind a closed wallet", async () => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(5n * U); h.payout = "silent"; show(w);
   expect(await waited(w)).toBe(12_000); expect(h.sent).toEqual([]);
-  h.walletClosed = 1; expect(await waited(w)).toBe(3_000);
-  expect(await waited(w)).toBe(3_000); expect(h.sent).toEqual([["step", "step"]]); expect(h.reads).toBe(3);
+  h.walletClosed = 1; expect(await waited(w)).toBe(12_000);
+  expect(await waited(w)).toBe(12_000); expect(h.sent).toEqual([["step", "step"]]); expect(h.reads).toBe(3);
 });
-it("a node that falls silent only after the question: waited for in full once", async () => {
-  const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(5n * U); h.payout = new Error("429 Too Many Requests"); show(w);
-  await press(w); h.payout = "silent"; h.walletClosed = 1;
-  expect(await waited(w)).toBe(12_000); expect(await waited(w)).toBe(3_000);
+it("after a silent node, a payout that answers in 5 s after the yes still goes in front", async () => {
+  const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(5n * U); h.payout = "silent"; show(w);
+  await waited(w);
+  const b = await enabled(pressId(w)); vi.useFakeTimers(); h.payout = new Promise((r) => setTimeout(() => r(front()), 5_000)); fireEvent.click(b);
+  for (let i = 0; i < 20; i++) await act(async () => { await vi.advanceTimersByTimeAsync(500); }); vi.useRealTimers();
+  expect(h.sent).toEqual([["payout", "step", "step", "step"]]);
 });
 it("after a silent node, a payout that answers quickly at the second press still goes in front", async () => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(5n * U); h.payout = "silent"; show(w);
   await waited(w); h.payout = front(); await press(w);
   expect(h.sent).toEqual([["payout", "step", "step", "step"]]);
 });
-it("after a silent node, the buffer's part in the fees is still waited for in full: the amount goes with the payout in front", async () => {
-  h.stakes = [stake(WAYS[1]!, 0n)]; h.waiting = { resolved: false, fees: 50n * U, toBuffer: 8n * U }; h.payout = front(); h.partAfter = 4_000; vi.useFakeTimers();
-  const built = planBufferTake(ctx, { receipt: address, owner: wallet }, "brief").then((p) => p.instructions.find((ix) => ix.data.length === 17)!.data.readBigUInt64LE(9), (e: Error) => e.message);
-  await vi.advanceTimersByTimeAsync(4_000);
-  expect(await built).toBe(7_920_000n);
-});
-
-// what one yes covers: the leaver's own part of the waiting fees, up to what was said and 10 % or $1 more, whichever is more
+// what one yes covers: the fees that wait in the market, up to what waited at the question and 10 % more, 10 cents at least (the limit the site had before)
 const said = () => screen.getByTestId("buffer-said").textContent!;
 const change = async (then: () => void) => { then(); await act(async () => { await forget(() => true); }); };
 const JUMPS = [[2n * CENT, 500n * U, "$0.02", "$500.00"], [U, 5_000n * U, "$1.00", "$5,000.00"]] as const;
@@ -151,42 +146,44 @@ it.each(WAYS.flatMap((w) => JUMPS.map(([first, then, a, b]) => [w.name, a, b, w,
   expect(h.sent).toEqual([]); expect(said()).toContain(`Up to ${b} of them would be yours`);
   await press(w); expect(h.sent.length).toBe(1);
 });
-it.each([[20_000n, 1_020_000n, 1], [20_000n, 1_020_001n, 0], [5n * U, 6n * U, 1], [5n * U, 6_000_001n, 0], [100n * U, 110n * U, 1], [100n * U, 110_000_001n, 0]] as const)("told of a part of %s, %s at the next press: sent %i times", async (first, then, sent) => {
+it.each([[2n * CENT, 12n * CENT, 1], [2n * CENT, 12n * CENT + 1n, 0], [U, 110n * CENT, 1], [U, 110n * CENT + 1n, 0], [5n * U, 550n * CENT, 1], [5n * U, 550n * CENT + 1n, 0], [100n * U, 110n * U, 1], [100n * U, 110_000_001n, 0]] as const)("told when %s waits, %s at the next press: sent %i times", async (first, then, sent) => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(first); show(w);
   await press(w); await change(() => waits(then)); await press(w);
   expect(h.sent.length).toBe(sent);
 });
+it("the question names the sum above which it is asked again", async () => {
+  const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(2n * CENT); show(w);
+  await press(w); expect(said()).toContain("if more than $0.12 waits by then, you are asked again");
+});
 it("the new question's yes is counted from the new sum", async () => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(U); show(w);
-  await press(w); await change(() => waits(500n * U)); await press(w); expect(said()).toContain("if more than $550.00");
+  await press(w); await change(() => waits(500n * U)); await press(w); expect(said()).toContain("if more than $550.00 waits by then");
   await change(() => waits(551n * U)); await press(w); expect(h.sent).toEqual([]);
   await change(() => waits(600n * U)); await press(w); expect(h.sent.length).toBe(1);
 });
-it.each([[2n * U, 50n * U, 1], [2n * U, 500n * U, 0]] as const)("a leaver with a hundredth of the fund: told at %s, then %s waits in the market: sent %i times", async (first, then, sent) => {
+it.each([[2n * U, 220n * CENT, 1], [2n * U, 50n * U, 0]] as const)("a leaver with a hundredth of the fund is asked by the same sum as a sole one: told at %s, then %s waits: sent %i times", async (first, then, sent) => {
   const w = WAYS[1]!; h.stakes = [stake(w, 10_000n * U, { total: 10_000n * U })]; waits(first); show(w);
   await press(w); expect(said()).toContain("Up to $0.02 of them would be yours");
   await change(() => waits(then)); await press(w); expect(h.sent.length).toBe(sent);
 });
-it("only what the insurance fund would get of the fees counts", async () => {
+it("the question names the leaver's part: only what the insurance fund would get of the fees", async () => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(U, 30n * CENT); show(w);
   await press(w); expect(said()).toContain("Up to $0.30 of them");
-  await change(() => waits(5_000n * U, U)); await press(w); expect(h.sent.length).toBe(1);
 });
-it("the fund's part not read: all the waiting fees count", async () => {
-  const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(U, null); show(w);
-  await press(w); expect(said()).toContain("Up to $1.00 of them");
-  await change(() => waits(5_000n * U, null)); await press(w); expect(h.sent).toEqual([]);
+it.each([[100n * U, 16n * U], [5_000n * U, 800n * U]] as const)("%s waits, the fund's part not read at the next press: no second question", async (fees, part) => {
+  const w = WAYS[1]!; h.stakes = [stake(w, 10_000n * U)]; waits(fees, part); show(w);
+  await press(w); await change(() => waits(fees, null)); await press(w); expect(h.sent.length).toBe(1);
 });
-it("a take whose payout was fixed when it was asked for: the fees change nothing of it, and it goes", async () => {
+it("a take whose payout was fixed when it was asked for: none of the fees are theirs, and more of them waiting is still asked again", async () => {
   const w = WAYS[1]!, fixed = stake(w, 100n * U, { most: 100n * U }); h.stakes = [fixed]; waits(U); show(w);
   await press(w); expect(said()).toContain("None of them would be paid to you with this.");
-  await change(() => waits(5_000n * U)); await press(w); expect(h.sent.length).toBe(1);
+  await change(() => waits(5_000n * U)); await press(w); expect(h.sent).toEqual([]);
 });
 it("the same take in a market that is settled: nothing fixes it, so it is asked again", async () => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U, { most: 100n * U })]; waits(U, U, true); show(w);
   await press(w); await change(() => waits(5_000n * U, 5_000n * U, true)); await press(w); expect(h.sent).toEqual([]);
 });
-it.each([[50n * U, 1], [500n * U, 0]] as const)("one dollar asked of a hundred, told when five wait, then %s: sent %i times", async (then, sent) => {
+it.each([[550n * CENT, 1], [50n * U, 0]] as const)("one dollar asked of a hundred, told when five wait, then %s: sent %i times", async (then, sent) => {
   h.stakes = [stake(WAYS[0]!, 100n * U)]; waits(5n * U); show(WAYS[0]!);
   fireEvent.click(await enabled("buffer-ask"));
   const ask = async () => { fireEvent.click(await enabled("buffer-out-submit")); await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).toBeTruthy()); };
@@ -205,17 +202,17 @@ it("a closed wallet keeps the yes, not a larger one", async () => {
   await press(w); h.walletClosed = 1; await press(w); await change(() => waits(5_000n * U)); await press(w);
   expect(h.sent).toEqual([]); expect(said()).toContain("Up to $5,000.00 of them");
 });
-it("a silent node, asked again for a larger sum: still no second 12 s wait", async () => {
+it("a silent node, asked again for a larger sum: the payout is waited for in full each time", async () => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(U); h.payout = "silent"; show(w);
   expect(await waited(w)).toBe(12_000); await change(() => waits(5_000n * U));
-  expect(await waited(w)).toBe(3_000); expect(h.sent).toEqual([]);
-  expect(await waited(w)).toBe(3_000); expect(h.sent.length).toBe(1);
+  expect(await waited(w)).toBe(12_000); expect(h.sent).toEqual([]);
+  expect(await waited(w)).toBe(12_000); expect(h.sent.length).toBe(1);
 });
 it.each([429n, 503n, 1_429n, 32_429n])("a question that names $%s is shown as it is written", (n) => {
-  const e = new (FeesStayFirst as unknown as new (a: bigint, b: bigint) => Error)(n * U, n * U);
+  const e = new FeesStayFirst(n * U, n * U);
   expect(friendlyRpcError(e)).toBe(e.message);
 });
-it("a slow read of the fund's part is not the payout running out of time: the next press waits for the payout in full", async () => {
+it("a slow read of the fund's part does not shorten the next press's wait for the payout", async () => {
   const w = WAYS[1]!; h.stakes = [stake(w, 100n * U)]; waits(5n * U); h.payout = new Error("429 Too Many Requests"); h.partAfter = 9_000; show(w);
   expect(await waited(w)).toBe(8_000); h.partAfter = 0; h.payout = "silent";
   expect(await waited(w)).toBe(12_000);
