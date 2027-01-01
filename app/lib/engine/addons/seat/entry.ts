@@ -7,6 +7,7 @@ import { Ed25519Program, type Connection, type PublicKey } from "@solana/web3.js
 import { ORDER_SIZE, fillEvent, orderMessage, parseOrder, type Order } from "./orders";
 import type { SeatView } from "./read";
 import { readU64LE } from "@/lib/u64le";
+import { MAX_TX_VERSION } from "@/lib/tx-version";
 
 /** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill.
  *  `mark`, `k`: the same sums of the market's price and of the side's running counter (price moves and funding) at each fill, for the split of the result (pnl.ts); only known for fills of this browser */
@@ -114,6 +115,11 @@ export function linesOf(program: PublicKey, logs: readonly string[], nth?: numbe
   return out;
 }
 type Tx = Awaited<ReturnType<Connection["getTransaction"]>>;
+/** One transaction. Null: the node has not got it, or does not give it at this version (-32015), which it says each time it is asked. Every other failed read throws, to be asked again */
+async function readTx(conn: Pick<Connection, "getTransaction">, sig: string): Promise<Tx> {
+  try { return await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION }); }
+  catch (e) { if ((e as { code?: unknown } | null)?.code === -32015) return null; throw e; }
+}
 /** every account of a transaction in its order, those of its lookup tables behind the others */
 const keysOf = (t: Tx): PublicKey[] => { const l = t?.meta?.loadedAddresses; return [...(t?.transaction?.message.staticAccountKeys ?? []), ...(l ? [...l.writable, ...l.readonly] : [])]; };
 /** where the program looks for the seat in the instructions that `opsOn` is asked about: an order, a wish to close, its settling, the pool's close */
@@ -130,7 +136,7 @@ const settledIn = (t: Tx, program: PublicKey, seat: PublicKey): { px: bigint; qt
 };
 /** The fill in a transaction of this seat, or how many of its numbers something else took. A fill's side comes from the order that was signed; a close settled on chain has none and always makes the position smaller. `portfolio`: also count a close for its margin (op 22), and say what was closed against another seat (op 23) or settled on chain (op 16): `two`, which uses no number */
 export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey, portfolio?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number; two?: { px: bigint; qty: bigint } }> {
-  const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  const t = await readTx(conn, sig);
   if (!t) throw new Error("not there yet");
   const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
   const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3) ?? (!e && !t.meta?.err ? settledIn(t, program, seat) : null);
@@ -150,7 +156,7 @@ const signedBy = (t: Tx, who: PublicKey): boolean => { const m = t?.transaction?
 /** Core's own closing of an account that owes more than it has (op 12). It names no seat, so it is only in the list of the seat's portfolio, and Core refuses it for one that can pay */
 async function closedBroke(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, core: PublicKey, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
   const list = (await conn.getSignaturesForAddress(v.seat.portfolio, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
-  for (let i = 0; i < list.length; i += i ? 5 : 1) for (const [j, t] of (await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => conn.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })))).entries()) {
+  for (let i = 0; i < list.length; i += i ? 5 : 1) for (const [j, t] of (await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => readTx(conn, s.signature)))).entries()) {
     const m = t?.transaction?.message, keys = keysOf(t); if (!t || !m || signedBy(t, v.seat.wallet) || fillEvent(linesOf(program, t.meta?.logMessages ?? []))) return null;
     if (m.compiledInstructions.some((x) => x.data[0] === 12 && keys[x.programIdIndex]?.equals(core) && keys[x.accountKeyIndexes[1]!]?.equals(v.seat.portfolio))) return { sig: list[i + j].signature, broke: true, px: 0n, qty: 0n };
   }
@@ -169,7 +175,7 @@ async function closedHere(conn: Pick<Connection, "getTransaction" | "getSignatur
   let settled: Closed | null = null;
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err), me = mark8(v.seat.portfolio);
   for (let i = 0; i < list.length; i += i ? 5 : 1) { // the newest alone first: it nearly always tells
-    const part = await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => conn.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })));
+    const part = await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => readTx(conn, s.signature)));
     for (const [j, t] of part.entries()) {
       if (settled) {
         if (!t || opsOn(t, program, v.address, 15).length || opsOn(t, program, v.address, 14).length) return null; // the owner's own wish, or an order: before it nothing of this close
@@ -226,9 +232,11 @@ export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSig
   let cut = wasCut(v);
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
   for (let i = 0; i < list.length && held !== 0n; i += 5) {
-    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio)));
+    // one that cannot be read counts only if the sum gets to it: what is older than the opening of the position changes nothing
+    const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio).catch(() => null)));
     for (const [j, f] of part.entries()) {
       if (held === 0n) continue;
+      if (!f) return false;
       if ("others" in f) {
         if (v.slot !== undefined && BigInt(list[i + j].slot) > v.slot) continue; // after this read: not in its number, nor in its position
         if (f.two) { cut ||= !fills.length; fills.push({ buys: held < 0n, ...f.two }); held -= held < 0n ? f.two.qty : -f.two.qty; }
