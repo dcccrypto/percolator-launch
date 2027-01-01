@@ -13,11 +13,11 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: 6ba1b096a84ac652d9e107df3ecec8d8a0bf1883
+          ref: 0e7604f64d28c3f7da218cbf5cd03abcb034d4b6
           path: base
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: c08c2366129d768c8e3ed360d344400bbf7a07f7
+          ref: 33885a5f289ad3a821a62c1b146a3e63738bcbb3
           path: head
       - run: npm install -g pnpm@9
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
