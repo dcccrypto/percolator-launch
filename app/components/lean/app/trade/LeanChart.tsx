@@ -5,12 +5,12 @@
  * per token, with the forming bar at the live price; the mark, and the trader's entry, liquidation and close-now prices, are lines. It loads after the page's numbers.
  */
 import { noLiq } from "@/lib/engine/leg-health-copy";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FC } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC } from "react";
 import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { chartQueryParam } from "@/lib/chart-engine";
-import { noChart, whenSheetShut } from "@/lib/chart-first";
+import { noChart, onSheet, sheetOpen } from "@/lib/chart-first";
 import { tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
 import { expectedFill, priceNow } from "@/lib/engine/addons/seat/cost";
 import { laneFor, pricesKnown } from "@/lib/engine/addons/seat/servers";
@@ -44,17 +44,14 @@ const PlainChart = dynamic(() => plainChart().then((m) => m.LeanPlainChart), { s
 /** the feed account's price is repeated as live this long after its read started (reads come every 30 s) */
 const READ_HOLDS_MS = 45_000;
 
-/** true once the browser has had a quiet moment: the page's numbers are on screen before the chart is built (its files and history are on their way already), and no order sheet
- *  lies over it: till then its picture stands there. A chart that has begun goes on */
+/** true once the browser has had a quiet moment: the page's numbers are on screen before the chart is built (its files and history are on their way already) */
 function useAfterNumbers(): boolean {
   const [go, setGo] = useState(false);
   useEffect(() => {
-    let stop = () => {};
-    const quiet = () => { stop = whenSheetShut(() => setGo(true)); };
     const w = window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
-    if (w.requestIdleCallback) { const id = w.requestIdleCallback(quiet, { timeout: 1_500 }); return () => { w.cancelIdleCallback?.(id); stop(); }; }
-    const id = setTimeout(quiet, 200);
-    return () => { clearTimeout(id); stop(); };
+    if (w.requestIdleCallback) { const id = w.requestIdleCallback(() => setGo(true), { timeout: 1_500 }); return () => w.cancelIdleCallback?.(id); }
+    const id = setTimeout(() => setGo(true), 200);
+    return () => clearTimeout(id);
   }, []);
   return go;
 }
@@ -102,6 +99,7 @@ function useLivePrices(it: MarketItem, feed: PriceFeed, per: Per, intoCandles: b
   return prices;
 }
 
+const noSheet = () => false;
 const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it, d, entry }) => {
   const slab = it.address.toBase58(), per = tokensPer(it), theme = useChartTheme(), go = useAfterNumbers();
   const named = chartMarketOf(it), { ticker, index } = named;
@@ -146,13 +144,15 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   }, [engine, market]);
   // no chart to wait for any more; where another page comes, that page says when it is there (pages.tsx), for its own code goes first
   useEffect(() => () => { if (/^\/trade(\/|$)/.test(window.location.pathname)) noChart(); }, []);
+  // the order sheet of a phone lies over a TradingView chart that does not stand yet: the order first. Its picture stays, and the chart is begun (again) when the sheet shuts; its files are kept. One that stands is left alone
+  const [stands, setStands] = useState(false), first = useSyncExternalStore(onSheet, sheetOpen, noSheet) && !stands && engine === "tv";
   const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setEngine("lwc"); }, []);
 
   // the trader's own fills in this market, as signs on the bars. The same read as the table under the chart
   const wallet = useLeanAccount().wallet?.toBase58() ?? null, fills = useIndexerTrades({ trader: wallet, limit: MINE }).rows;
   const marks = useMemo(() => fillMarks(fills?.filter((t) => t.slab_address === slab), per, theme), [fills, slab, per, theme]);
 
-  if (!go) return <Skeleton mint={it.mint} />;
+  if (!go || first) return <Skeleton mint={it.mint} />;
   const head = <ChartKey kind={ownOnly ? "mark" : kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
   // bars of our own record only are said to be that. CoinGecko's terms: visible wherever its bars are shown
   const foot = ownOnly ? (
@@ -164,7 +164,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   ) : null;
   const plain = <PlainChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} />;
   if (engine === "lwc") return plain;
-  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
+  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} onStands={() => setStands(true)} /></ErrorBoundary>;
 };
 
 /** `entry`: the position's average fill price, atoms per market unit; null = not known. Keyed: every market gets its own chart, saved layout and feed */

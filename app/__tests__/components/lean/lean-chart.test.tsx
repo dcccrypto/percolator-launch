@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** The Lean trade page's chart is TradingView's when the build has the library, with the library's own tools; else a plain one. Its lines are per token. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { resetTradingViewLoaderForTests } from "@/lib/tv/loadLibrary";
@@ -22,15 +22,17 @@ const shapes: { price: number; text: string }[] = [];
 const built: Record<string, unknown>[] = [];
 /** the drawings the chart still has */
 const alive = new Set<string>();
+let whenReady: Promise<void> = Promise.resolve();
 class FakeWidget {
   constructor(options: Record<string, unknown>) { built.push(options); }
-  chartReady = () => Promise.resolve();
+  chartReady = () => whenReady;
   applyOverrides = () => {};
   changeTheme = () => Promise.resolve();
   subscribe = () => {};
   unsubscribe = () => {};
   save = () => Promise.resolve({});
-  remove = () => {};
+  end() {}
+  remove = () => this.end();
   activeChart = () => ({
     onIntervalChanged: () => ({ subscribe: () => {}, unsubscribe: () => {} }),
     resolution: () => "15",
@@ -51,7 +53,7 @@ const market = (more: Partial<MarketItem> = {}): MarketItem => ({
 const { LeanChart } = await import("@/components/lean/app/trade/LeanChart");
 
 beforeEach(() => {
-  version = "v32.2.0"; wallet = someWallet(); shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
+  whenReady = Promise.resolve(); version = "v32.2.0"; wallet = someWallet(); shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
   window.TradingView = { widget: FakeWidget as never };
 });
 afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); });
@@ -59,18 +61,23 @@ afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); })
 const wait = { timeout: 4_000 };
 
 describe("LeanChart", () => {
-  it("waits while the order sheet of a phone is open, its picture stands there; then it is built, and a chart that stands is left alone", async () => {
-    const { orderSheet } = await import("@/lib/chart-first"), shut = orderSheet();
+  it("an order sheet over a chart that does not stand yet: the picture stays, the half-made one is taken away; it is built when the sheet shuts, and one that stands is left alone", async () => {
+    const { orderSheet } = await import("@/lib/chart-first"), removed = vi.spyOn(FakeWidget.prototype as never as { end(): void }, "end");
+    let stand = () => {}; whenReady = new Promise<void>((r) => { stand = r; });
     render(<LeanChart it={market()} />);
-    await new Promise((r) => setTimeout(r, 1_800));
-    expect(built).toHaveLength(0);
-    expect(screen.getByTestId("chart-skeleton")).toBeDefined();
-    shut();
     await waitFor(() => expect(built).toHaveLength(1), wait);
-    const again = orderSheet();
-    expect(screen.queryByTestId("chart-skeleton")).toBeNull();
-    again();
+    let shut = () => {}; act(() => { shut = orderSheet(); });
+    expect(screen.getByTestId("chart-skeleton")).toBeDefined();
+    expect(removed).toHaveBeenCalledTimes(1);
+    stand(); await new Promise((r) => setTimeout(r, 50));
     expect(built).toHaveLength(1);
+    act(() => shut());
+    await waitFor(() => expect(built).toHaveLength(2), wait);
+    await waitFor(() => expect(document.querySelector("[data-testid=tv-chart][data-ready]")).not.toBeNull(), wait);
+    act(() => { shut = orderSheet(); });
+    expect(screen.queryByTestId("chart-skeleton")).toBeNull();
+    act(() => shut());
+    expect([built.length, removed.mock.calls.length]).toEqual([2, 1]);
   });
 
   it("builds a TradingView widget with the library's own tools and saved layouts", async () => {

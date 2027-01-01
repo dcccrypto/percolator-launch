@@ -9,18 +9,19 @@ export const HANDS_OFF_MS = 5_000;
 
 /** the order sheet of a phone is open (terminal/Phone.tsx): it lies over the chart, and the order has the line and the processor for itself */
 let sheets = 0;
-const shut = new Set<() => void>();
+const sheetHears = new Set<() => void>();
+const sheetMoved = (by: 1 | -1) => { sheets += by; for (const f of [...sheetHears]) f(); };
 /** the sheet opens; what comes back is called when it shuts */
 export function orderSheet(): () => void {
-  let on = true; sheets++;
-  return () => { if (!on) return; on = false; if (--sheets === 0) for (const f of [...shut]) { shut.delete(f); f(); } };
+  let on = true; sheetMoved(1);
+  return () => { if (on) { on = false; sheetMoved(-1); } };
 }
-/** now, or when the sheet is shut; what comes back takes `f` off again */
-export function whenSheetShut(f: () => void): () => void {
-  if (sheets === 0) { f(); return () => {}; }
-  const once = () => f();
-  shut.add(once);
-  return () => { shut.delete(once); };
+export const sheetOpen = (): boolean => sheets > 0;
+export function onSheet(f: () => void): () => void { sheetHears.add(f); return () => { sheetHears.delete(f); }; }
+/** now, or when the sheet is shut */
+function whenSheetShut(f: () => void): void {
+  if (!sheetOpen()) { f(); return; }
+  const stop = onSheet(() => { if (!sheetOpen()) { stop(); f(); } });
 }
 
 const waiting = new Set<() => void>();
@@ -37,7 +38,7 @@ if (typeof window !== "undefined" && !over) {
 export function chartStands(): void {
   if (over || stands) return;
   stands = true;
-  const look = () => { const left = touched + HANDS_OFF_MS - Date.now(); if (left > 0) setTimeout(look, left); else if (sheets > 0) whenSheetShut(look); else noChart(); };
+  const look = () => { const left = touched + HANDS_OFF_MS - Date.now(); if (left > 0) setTimeout(look, left); else if (sheetOpen()) whenSheetShut(look); else noChart(); };
   look();
 }
 /** there is no chart to wait for (any more): everyone goes on now */

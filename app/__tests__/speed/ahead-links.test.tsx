@@ -87,14 +87,12 @@ describe("a link of the frame", () => {
     act(shut);
     expect(seen.at(-1)).toBeNull();
   });
-  it("two that hold: the last one counts, each once; one that was taken off is not called", async () => {
-    const first = await open("/trade/abc"), a = first.orderSheet(), b = first.orderSheet(), f = vi.fn(), off = vi.fn();
-    first.whenSheetShut(f); first.whenSheetShut(off)();
-    a(); a();
-    expect(f).not.toHaveBeenCalled();
-    b();
-    expect([f.mock.calls.length, off.mock.calls.length]).toEqual([1, 0]);
-    first.whenSheetShut(f);
-    expect(f).toHaveBeenCalledTimes(2); // none is open: at once
+  it("two that hold: the last one counts, each once", async () => {
+    const first = await open("/trade/abc"), a = first.orderSheet(), b = first.orderSheet();
+    act(() => first.chartStands());
+    act(() => { a(); a(); });
+    expect([first.sheetOpen(), seen.at(-1)]).toEqual([true, false]);
+    act(b);
+    expect([first.sheetOpen(), seen.at(-1)]).toEqual([false, null]);
   });
 });
