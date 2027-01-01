@@ -11,14 +11,17 @@ jobs:
     outputs:
       t: ${{ steps.t.outputs.t }}
       parts: ${{ steps.t.outputs.parts }}
+      reuse: ${{ steps.t.outputs.reuse }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - id: t
         run: |
           echo "t=$(grep = measure/targets | jq -R 'split("=")|{name:.[0],sha:.[1]}' | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "reuse=$(cat measure/reuse 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
           echo "parts=$(jq -R . measure/parts | jq -sc .)" >> "$GITHUB_OUTPUT"
   build:
     needs: plan
+    if: needs.plan.outputs.reuse == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -36,6 +39,8 @@ jobs:
         with: { name: "next-${{ matrix.t.name }}", path: next.tgz, retention-days: 5 }
   time:
     needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    permissions: { contents: read, actions: read }
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
@@ -48,7 +53,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
-        with: { path: art }
+        with: { path: art, run-id: "${{ needs.plan.outputs.reuse || github.run_id }}", github-token: "${{ github.token }}" }
       - run: bash measure/time.sh "${{ matrix.part }}"
       - if: always()
         uses: actions/upload-artifact@v4
