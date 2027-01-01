@@ -110,8 +110,15 @@ export function MusicPlayer() {
     });
   }, []);
 
+  /* percolator.trade opens on a page with an email field; on a phone the player would lie on it. */
+  const [onWaitlistFront, setOnWaitlistFront] = useState(false);
+  useEffect(() => {
+    const host = window.location.hostname.toLowerCase();
+    setOnWaitlistFront(pathname === "/" && (host === "percolator.trade" || host === "www.percolator.trade"));
+  }, [pathname]);
+
   /* Determine if the player should be hidden on mobile for this route */
-  const hideOnMobile = HIDE_ON_MOBILE_ROUTES.some((r) => matchesRoute(pathname, r));
+  const hideOnMobile = onWaitlistFront || HIDE_ON_MOBILE_ROUTES.some((r) => matchesRoute(pathname, r));
 
   /* Determine if the player should move to top-right to avoid content overlap */
   const moveToTop = MOVE_TO_TOP_ROUTES.some((r) => matchesRoute(pathname, r));

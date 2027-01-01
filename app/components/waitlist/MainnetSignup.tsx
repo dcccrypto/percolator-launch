@@ -129,7 +129,7 @@ export function MainnetSignup() {
   const message = MESSAGES[state];
 
   return (
-    <section className="mt-12 max-w-[460px]" aria-labelledby="mainnet-signup-title">
+    <section className="mt-8 max-w-[460px] sm:mt-12" aria-labelledby="mainnet-signup-title">
       <h2
         id="mainnet-signup-title"
         className="text-[16px] font-semibold leading-[1.6] text-[var(--text)] sm:text-[17px]"
@@ -142,12 +142,13 @@ export function MainnetSignup() {
           role="status"
           className="mt-4 rounded-md border border-[var(--cyan)]/25 bg-[var(--cyan)]/[0.05] p-3.5 text-[13.5px] leading-[1.65] text-[var(--text-secondary)]"
         >
-          <p className="font-semibold text-[var(--text)]">You&apos;re on the list.</p>
-          <p className="mt-1">
-            {state === "done"
-              ? "If this address is new, we mail it once, with a button to press (once a month for all spellings of a mailbox). Until you press it we can't write to you about mainnet. No mail after some minutes? Look in spam, then reload this page and enter it again, or write to contact@percolator.trade. Pressed it already, or signed up with this address before 2027? Nothing more to do."
-              : "If this address is new, we still have to confirm it by mail, and can't send that right now. Enter it here again tomorrow. Confirmed it already, or signed up with this address before 2027? Nothing more to do."}
+          <p className="font-semibold text-[var(--text)]">
+            {state === "done" ? "Check your mail and press the button in it." : "Our mail can't go out right now."}
           </p>
+          <p className="mt-1">
+            {state === "done" ? "Nothing after a few minutes? Look in spam." : "Enter your address here again tomorrow."}
+          </p>
+          <p className="mt-2 text-[12.5px]">On the list already? Then there is nothing to do.</p>
         </div>
       ) : (
         <form onSubmit={onSubmit} noValidate className="mt-4">

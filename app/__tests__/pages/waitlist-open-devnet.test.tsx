@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ whoami: { status: "idle" } as Record<string, unknown>, redirect: vi.fn(), logout: vi.fn(async () => {}) }));
 
-vi.mock("next/navigation", () => ({ redirect: h.redirect }));
+vi.mock("next/navigation", () => ({ redirect: h.redirect, usePathname: () => "/" }));
 
 vi.mock("@privy-io/react-auth", () => ({
   usePrivy: () => ({ ready: true, authenticated: false, user: null, login: vi.fn(), logout: h.logout }),
@@ -26,6 +26,7 @@ vi.mock("@/components/waitlist/TurnstileGate", () => ({ TurnstileGate: () => nul
 import ReferralLandingPage from "@/app/r/[code]/page";
 import WaitlistPage from "@/app/waitlist/page";
 import { TickerBanner } from "@/components/layout/TickerBanner";
+import { MusicPlayer } from "@/components/ui/MusicPlayer";
 
 beforeEach(() => {
   h.whoami = { status: "idle" };
@@ -49,6 +50,16 @@ it("the banner over every page names no time for mainnet", () => {
   expect(container.textContent).not.toMatch(/soon|Q[1-4]|20\d\d/i);
 });
 
+it.each([
+  ["percolator.trade", true],
+  ["mainnet.percolatorlaunch.com", false],
+])("the music player on the front page of %s is hidden on a phone: %s", (hostname, hidden) => {
+  vi.stubGlobal("location", { ...window.location, hostname });
+  const { container } = render(<MusicPlayer />);
+  vi.unstubAllGlobals();
+  expect((container.firstElementChild as HTMLElement).className.includes("hidden sm:block")).toBe(hidden);
+});
+
 describe("public page", () => {
   it("says devnet is open and links to it", () => {
     const { container } = render(<WaitlistPage />);
@@ -66,6 +77,18 @@ describe("public page", () => {
     expect(devnet.compareDocumentPosition(inputs[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(container.querySelector('a[href*="waitlist"], a[href*="playground"], a[href*="/r/"]')).toBeNull();
   });
+});
+
+it("the FAQ says what to do when no mail comes, and only where the field is", () => {
+  const { container, unmount } = render(<WaitlistPage />);
+  expect(everyWord(container)).toMatch(/no mail came.*Look in spam first.*write to contact@percolator\.trade.*at most one such mail a month/);
+  unmount();
+  vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "mainnet");
+  const mainnet = render(<WaitlistPage />);
+  const text = everyWord(mainnet.container);
+  vi.unstubAllEnvs();
+  expect(text).toMatch(/When does mainnet open/);
+  expect(text).not.toMatch(/no mail came/);
 });
 
 it("the mainnet app, built from the same code, shows no field", () => {

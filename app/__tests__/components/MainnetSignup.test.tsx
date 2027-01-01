@@ -79,17 +79,17 @@ describe("MainnetSignup", () => {
     answer(200, { ok: true, mail: "sent" });
     await enter("a@example.com");
     await human();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "You're on the list.If this address is new, we mail it once, with a button to press (once a month for all spellings of a mailbox). Until you press it we can't write to you about mainnet. No mail after some minutes? Look in spam, then reload this page and enter it again, or write to contact@percolator.trade. Pressed it already, or signed up with this address before 2027? Nothing more to do.",
+    expect(screen.getByRole("status").textContent).toBe(
+      "Check your mail and press the button in it.Nothing after a few minutes? Look in spam.On the list already? Then there is nothing to do.",
     );
   });
 
-  it("done while no mail can go out: says the address still has to be confirmed", async () => {
+  it("done while no mail can go out: says to come back tomorrow", async () => {
     render(<MainnetSignup />);
     answer(200, { ok: true, mail: "later" });
     await enter("a@example.com");
     await human();
-    expect(screen.getByRole("status")).toHaveTextContent(/can't send that right now\. Enter it here again tomorrow/);
+    expect(screen.getByRole("status")).toHaveTextContent(/mail can't go out right now\.\s*Enter your address here again tomorrow/);
   });
 
   it.each([

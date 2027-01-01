@@ -46,7 +46,7 @@ export default function WaitlistPage() {
     <div className="relative min-h-[calc(100dvh-48px)] overflow-hidden">
       <BackdropArt />
 
-      <main className="relative mx-auto max-w-[1100px] px-6 pt-16 pb-24 sm:pt-20">
+      <main className="relative mx-auto max-w-[1100px] px-6 pt-6 pb-24 sm:pt-20">
         <section className="grid items-start gap-x-12 gap-y-12 lg:grid-cols-[1.1fr_1fr]">
           <Hero />
           {member && (
@@ -128,7 +128,7 @@ function Hero() {
   return (
     <div className="max-w-[600px]">
       {/* Top status row */}
-      <div className="mb-8 flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--text-secondary)]">
+      <div className="mb-4 flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-[0.18em] sm:mb-8 text-[var(--text-secondary)]">
         <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--cyan)]" />
         <span className="text-[var(--cyan)]">devnet v2 live</span>
         <span className="text-[var(--text-dim)]">/</span>
@@ -152,17 +152,17 @@ function Hero() {
         .
       </h1>
 
-      <p className="mt-6 max-w-[540px] text-[16px] leading-[1.6] text-[var(--text-secondary)] sm:text-[17px]">
+      <p className="mt-4 max-w-[540px] sm:mt-6 text-[16px] leading-[1.6] text-[var(--text-secondary)] sm:text-[17px]">
         Any Solana token with an active pool on a supported DEX can have a leveraged market, with no listing
         approval. Trade it long or short, or provide liquidity and earn its fees.
       </p>
 
-      <p className="mt-6 font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+      <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--text-secondary)] sm:mt-6">
         Open source · Built on{" "}
         <span className="text-[var(--text)]">Anatoly Yakovenko&apos;s</span> Percolator · External audit before mainnet
       </p>
 
-      <p className="mt-8 text-[16px] font-semibold leading-[1.6] text-[var(--text)] sm:text-[17px]">
+      <p className="mt-6 text-[16px] font-semibold leading-[1.6] text-[var(--text)] sm:mt-8 sm:text-[17px]">
         Devnet is open. Trade or launch a market with test money.
       </p>
       <div className="mt-4 max-w-[280px]">
@@ -995,6 +995,17 @@ function FAQ({ member }: { member: boolean }) {
     "When does mainnet open?",
     <>There is no date yet. An external audit comes first, and we&apos;ll announce mainnet on X{mainnetSignupOffered() ? " and by email to those who asked" : ""}.</>,
   ];
+  const noMail: [string, React.ReactNode] = [
+    "I asked to be told about mainnet, and no mail came",
+    <>
+      Look in spam first. If it isn&apos;t there, enter your address once more, or write to{" "}
+      <a href="mailto:contact@percolator.trade" className="text-[var(--accent)] hover:underline">
+        contact@percolator.trade
+      </a>
+      . A mailbox gets at most one such mail a month, and we write to you about mainnet only after you press its
+      button. If you gave us your address before 2027, you are on the list and get no new mail.
+    </>,
+  ];
   const different: [string, React.ReactNode] = [
     "How is this different from other perp exchanges?",
     <>
@@ -1021,7 +1032,12 @@ function FAQ({ member }: { member: boolean }) {
       </>,
     ],
   ];
-  const items = member ? [mainnet, ...forMembers, different] : [mainnet, different];
+  const items = [
+    mainnet,
+    ...(mainnetSignupOffered() ? [noMail] : []),
+    ...(member ? forMembers : []),
+    different,
+  ];
   return (
     <div>
       {items.map(([q, a]) => (
