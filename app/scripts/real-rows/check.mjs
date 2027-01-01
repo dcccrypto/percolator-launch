@@ -30,7 +30,7 @@ export const nextOf = (list) => ({ ...list, files: list.next.files, programs: [.
 
 function main(path, part) {
   const all = JSON.parse(readFileSync(new URL("./real-rows.json", import.meta.url), "utf8"));
-  if (part === "next" && !all.next) { console.log("The list names no next programs: nothing to check."); return; }
+  if (part === "next" && !all.next) { const none = "Real program rows: the list names no next programs, so nothing ran on any"; console.log(none); if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${none}\n`); return; }
   const list = part === "next" ? nextOf(all) : all;
   let report = null;
   try { report = JSON.parse(readFileSync(path, "utf8")); } catch { /* said by judge */ }
