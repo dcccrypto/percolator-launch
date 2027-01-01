@@ -6,6 +6,7 @@ import { isMockMode } from "@/lib/mock-mode";
 import { isMockSlab } from "@/lib/mock-trade-data";
 import { pollWhenVisible } from "@/lib/pollWhenVisible";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { slotMs } from "@/lib/engine/slot-time";
 
 interface WarmupData {
   warmupStartedAtSlot: number;
@@ -29,7 +30,7 @@ const MOCK_WARMUP: WarmupData = {
 };
 
 function formatCountdown(slots: number): string {
-  const seconds = Math.floor(slots * 0.4);
+  const seconds = Math.floor((slots * slotMs()) / 1000);
   const minutes = Math.floor(seconds / 60);
   const secs = seconds % 60;
   if (minutes > 0) return `${minutes}m ${secs}s`;

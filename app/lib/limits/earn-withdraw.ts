@@ -13,9 +13,7 @@
  */
 import type { EarnTrancheView } from "./vault-tranche";
 import { recallLimit, seniorAtomsForRedemption, seniorSharesForDeposit } from "./vault-tranche";
-
-/** Devnet slot time used for every cooldown-to-clock conversion. */
-export const SLOT_MS = 400;
+import { slotMs } from "@/lib/engine/slot-time";
 
 export type WithdrawFlow = "one-tx" | "two-step";
 
@@ -104,7 +102,7 @@ export function fmtCountdown(ms: number): string {
 
 /** "about a minute" / "a few seconds" for the request line (§3.6 item 2). */
 export function cooldownPhrase(cooldownSlots: bigint): string {
-  const secs = Number(cooldownSlots) * (SLOT_MS / 1000);
+  const secs = (Number(cooldownSlots) * slotMs()) / 1000;
   if (secs <= 15) return "a few seconds";
   if (secs < 50) return `about ${Math.round(secs / 5) * 5} seconds`;
   if (secs <= 90) return "about a minute";

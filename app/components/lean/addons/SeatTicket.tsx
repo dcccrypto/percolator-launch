@@ -9,6 +9,8 @@ import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { PORTFOLIO_SIZE } from "@percolator/lean";
 import { RENT_PER_BYTE } from "@/lib/rent";
 import { SEAT_SIZE } from "@/lib/engine/addons/seat/orders";
+import { holdSays } from "@/lib/engine/addons/views/sol-needed";
+import { isOver } from "@/lib/engine/addons/views/market-order";
 import { solUp } from "@/lib/engine/addons/token-launch/cost";
 import { formatUnits } from "@/lib/engine/units";
 import { priceAgeText } from "@/lib/engine/addons/views/user-price";
@@ -130,7 +132,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={leaves > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(leaves) : "–"}</Fact> : null}
         {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}
         {closing && gets && gets.owed >= 10_000n ? <div data-testid="seat-gets-owed" className="text-right text-label text-soft">{owedText(gets.owed)}</div> : null}
-        {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">and about {accountSol(d.rentPerByte)}, most of it comes back</div> : null}
+        {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">Your wallet needs {holdSays(PORTFOLIO_SIZE, d.rentPerByte)}. About {accountSol(d.rentPerByte)} of it is used, most of it comes back</div> : null}
         <div className="flex items-center justify-end gap-1 text-label text-soft"><span data-testid="seat-cost-parts" className="tabular-nums">{cost ? <>spread {(Number(cost.spreadBps) / 100).toFixed(2)}% + <span className={cost.crowdBps > 0n ? "text-warn" : undefined}>size cost {(Number(cost.crowdBps) / 100).toFixed(2)}%</span> + fee {pct(cost.feeBps)}</> : "–"}</span>{cost ? <Help label={SIZE_COST} testid="seat-size-cost-more" align="right">{sizeHelp}</Help> : null}</div>
       </Facts>
       </div>
@@ -170,7 +172,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
 
       <div className="border-t border-line pt-2.5">
         <PoolMeter testid="seat-pool" pool={it.limitsInput?.lpEquity ?? null} longUsed={l.used} longRoom={l.room} shortUsed={s.used} shortRoom={s.room}>
-          <PoolFacts spread={cost ? pct(cost.spreadBps) : it.limits ? pct(it.limits.spreadBps) : undefined} sizeCost={cost ? `${cost.crowdBps > 0n ? "+" : ""}${pct(cost.crowdBps)}` : undefined} sizeSide={buys ? "long" : "short"} sizeHelp={sizeHelp} costs={!!cost && cost.crowdBps > 0n} buffer={it.coreState?.buffer ?? null} />
+          <PoolFacts spread={cost ? pct(cost.spreadBps) : it.limits ? pct(it.limits.spreadBps) : undefined} sizeCost={cost ? `${cost.crowdBps > 0n ? "+" : ""}${pct(cost.crowdBps)}` : undefined} sizeSide={buys ? "long" : "short"} sizeHelp={sizeHelp} costs={!!cost && cost.crowdBps > 0n} buffer={it.coreState?.buffer ?? null} stakeHref={it.coreState?.buffer != null && !it.status && !isOver(it) ? `/stake?market=${it.address.toBase58()}` : undefined} />
         </PoolMeter>
       </div>
     </section>

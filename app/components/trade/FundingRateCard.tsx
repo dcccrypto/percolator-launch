@@ -16,6 +16,7 @@ import { sanitizeFundingRateBps } from "@/lib/health";
 import { useTokenMeta } from "@/hooks/useTokenMeta";
 import { readV17MaxAbsFunding } from "@/lib/v17-engine-config";
 import { pollWhenVisible } from "@/lib/pollWhenVisible";
+import { slotMs } from "@/lib/engine/slot-time";
 
 interface FundingData {
   currentRateBpsPerSlot: number;
@@ -41,7 +42,7 @@ const MOCK_FUNDING: FundingData = {
 function formatCountdown(slots: number): string {
   if (!Number.isFinite(slots) || slots <= 0) return "—";
   // Solana slots ~400ms each → roughly 2.5 slots per second
-  const seconds = Math.floor(slots * 0.4);
+  const seconds = Math.floor((slots * slotMs()) / 1000);
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
@@ -165,9 +166,9 @@ export const FundingRateCard: FC<{ slabAddress: string }> = ({ slabAddress }) =>
     const initialRemaining = nextFundingSlot - currentSlot;
     setCountdown(Math.max(0, initialRemaining));
     
-    // Decrement by ~2.5 slots per second (Solana's ~400ms slot time)
+    // one second of the clock is this many slots on this network
     const interval = setInterval(() => {
-      setCountdown((prev) => Math.max(0, prev - 2.5));
+      setCountdown((prev) => Math.max(0, prev - 1000 / slotMs()));
     }, 1000);
     
     return () => clearInterval(interval);

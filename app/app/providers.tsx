@@ -23,6 +23,7 @@ const LEAN = isLeanEngine();
 // The older engine only (Lean renders its own toasts and has no lot exponents): neither the toast animation nor the SDK behind the loader is in a Lean first load.
 const ToastContainer = dynamic(() => import("@/components/ui/Toast").then((m) => m.ToastContainer));
 const LotExpLoaderBridge = dynamic(() => import("@/components/v22/LotExpLoaderBridge").then((m) => m.LotExpLoaderBridge));
+const SlotSecondsLearner = dynamic(() => import("@/components/v22/SlotSecondsLearner").then((m) => m.SlotSecondsLearner));
 
 // Renders nothing; resumes this device's unfinished market registrations once the page has
 // loaded. Loaded after hydration so the keeper-registration client (and the SDK under it)
@@ -40,6 +41,7 @@ export const Providers: FC<{ children: ReactNode }> = ({ children }) => {
         {LEAN ? <><OneToast /><LeftPress /><Toaster link={explorerTx} /></> : <ToastContainer />}
         {LEAN ? null : <ResumeKeeperRegistrations />}
         {LEAN ? null : <LotExpLoaderBridge />}
+        {LEAN ? null : <SlotSecondsLearner />}
         <ObsSelftest />
       </ToastProvider>
     </WalletProvider>

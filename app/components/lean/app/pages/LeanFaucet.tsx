@@ -48,6 +48,7 @@ export default function LeanFaucet() {
               </div>
               {f.msg ? <p data-testid="lean-faucet-msg" role="status" className="border-t border-line pt-3 text-ink first-letter:uppercase">{f.msg}</p> : null}
               {next ? <p className="text-soft">{next}</p> : null}
+              {refused ? <p data-testid="lean-faucet-elsewhere" className="text-soft">{/busy/i.test(f.msg ?? "") ? "This faucet's limit is for each hour. " : ""}Devnet SOL for fees is also at <a className="-my-2 inline-block py-2 text-act underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a>.</p> : null}
               {done || (refused && funded) ? <div data-testid="lean-faucet-next"><Onward /></div> : null}
             </div>
           </Card>

@@ -347,7 +347,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 // ------------------------------------------------------------------ what the page says about the lock
 /** one plain line on whether the liquidity is held back right now, and when that ends */
 export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial<Pick<LiquidityState, "by" | "left" | "settles" | "lock" | "book">>): string {
-  if (st.lock && !st.lock.ended) return st.lock.end === null ? "Locked: you can take nothing out until 7 days after you give public notice." : `Notice given. You can take nothing out before ${lockDate(st.lock.end)}.`;
+  if (st.lock && !st.lock.ended) return st.lock.end === null ? "Locked: you can take nothing out until 7 days after you give public notice here and nobody holds a position." : `Notice given. You can take nothing out before ${lockDate(st.lock.end)}, or while anybody holds a position.`;
   const n = (st.left ?? 0) + (st.settles ?? 0), many = `Settle them first, up to ${ALONE} at a time. Then all of it is free.`;
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
   if (st.by === "unread") return "Not everybody's position here could be read, so it is not known yet what is free. This page looks again in a minute.";

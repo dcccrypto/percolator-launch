@@ -2,12 +2,11 @@
  * UX WP-8 (audit §3.9): when Earn on a settled market pays out, as a wall-clock time. Never a slot.
  *
  * The keeper closes abandoned positions once the owners' window (`force_close_delay_slots` after
- * the resolve) has passed; the estimate is the window's remaining slots at the devnet slot time,
+ * the resolve) has passed; the estimate is the window's remaining slots at this network's slot time,
  * plus a margin for the keeper's sweep. Pure: the caller passes the clock.
  */
+import { slotMs } from "@/lib/engine/slot-time";
 
-/** Devnet slot time used for every slot -> time conversion in the app. */
-export const SLOT_MS = 400;
 /** Allowance for the keeper's sweep after the owners' window closes. */
 export const KEEPER_SWEEP_MARGIN_MS = 10 * 60_000;
 
@@ -22,7 +21,7 @@ export interface ResolvedEta {
 /** Estimated payout time: the rest of the owners' window (0 when it has passed) + the sweep margin. */
 export function resolvedPayoutEta(p: { untilSlot: bigint | null; nowSlot: bigint; now: Date; locale?: string; timeZone?: string }): ResolvedEta {
   const left = p.untilSlot !== null && p.untilSlot > p.nowSlot ? p.untilSlot - p.nowSlot : 0n;
-  const ms = Number(left) * SLOT_MS + KEEPER_SWEEP_MARGIN_MS;
+  const ms = Number(left) * slotMs() + KEEPER_SWEEP_MARGIN_MS;
   const at = new Date(p.now.getTime() + ms);
   const label = new Intl.DateTimeFormat(p.locale ?? undefined, {
     weekday: "short",

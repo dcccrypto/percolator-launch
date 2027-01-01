@@ -51,7 +51,7 @@ describe("3: the vault's part of the fees that is not paid in yet", () => {
   it.each([["before the payout", 0n, 15_360_000n], ["after it", 15_360_000n, 0n]] as const)("is in the creator's net once: %s", (_n, went, waits) => {
     h.events = [paid(20_000n * U), ...(went ? [paid(went, { via_cpi: true, parent_program: launcher })] : [])];
     fresh(<Result sent={[]} pool={20_108n * U + went} worth={20_108n * U + went} lpPortfolio={lp} launcher={launcher} fees={3_840_000n} waits={waits} />);
-    expect(text("creator-result-net")).toBe("+$127.20"); expect(text("creator-result-put")).toBe("$20,000.00"); if (waits) expect(text("creator-result-waits")).toBe("$15.36"); else expect(screen.queryByTestId("creator-result-waits")).toBeNull();
+    expect(text("creator-result-net")).toBe("$127.20"); expect(text("creator-result-put")).toBe("$20,000.00"); if (waits) expect(text("creator-result-waits")).toBe("$15.36"); else expect(screen.queryByTestId("creator-result-waits")).toBeNull();
   });
   const Sum = () => { const p = usePortfolio(); return <p data-testid="sum">{String(p.inMarkets)}</p>; };
   const fees = (it: MarketItem, creator = me) => new Map([[it.address.toBase58(), { market: it.address, record: it.record, creator, claimable: 4n * U, claimed: 9n * U, liquidityWaits: 15n * U }]]);

@@ -17,6 +17,7 @@
  */
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { decodeTxEventsV22 } from "@/lib/v22/sdk/v22-fill-events";
+import { MAX_TX_VERSION } from "@/lib/tx-version";
 
 export interface ExecFill {
   /** Size-weighted BOOKED price (the mark at execution), e6 (per lot on a lot market). NOT what the trader paid: see effectivePriceE6. */
@@ -156,7 +157,7 @@ export function readExecFill(
   return (async (): Promise<ExecFill | null> => {
     for (let i = 0; i < tries; i++) {
       try {
-        const tx = await connection.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+        const tx = await connection.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: MAX_TX_VERSION });
         if (tx?.meta) {
           const f = execFillFromLogs(tx.meta.logMessages, wrapper, { ...o, succeeded: tx.meta.err === null });
           return f ? { ...f, slot: tx.slot } : null;

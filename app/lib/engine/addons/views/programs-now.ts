@@ -52,7 +52,7 @@ async function dataOf(ctx: AddonsContext, program: PublicKey, dataSlice?: { offs
 }
 /**
  * May a launch put the creator's stake into the lock? Yes only when all of it was read just now and is as it has to be: the program is in the manifest and its bytes on the chain are the known ones, the
- * dex takes no strangers' money (`closed`), and the RiskController gives notices, which free the stake later. Anything else, also no answer in time, is a no: then the launch makes a plain deposit, as before.
+ * dex takes no strangers' money (`closed`), and the RiskController gives notices, which free the stake later. Anything else, also no answer in time, is a no: then a launch whose page had said the lock asks before it makes a plain deposit.
  */
 export async function stakeLockThere(ctx: AddonsContext, known: { bytes: number; sha256: string } = STAKE_LOCK_BUILD): Promise<boolean> {
   const program = ctx.dep?.openingStake?.program, risk = ctx.dep?.risk?.program; if (!program || !risk) return false;

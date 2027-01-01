@@ -10,13 +10,11 @@
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { resolveMarketGeometry } from "./sdk/layout";
 import { parseWrapperConfigV17 } from "./sdk/slab";
+import { slotMs } from "@/lib/engine/slot-time";
 
 export const TAG_RESOLVE_STALE_PERMISSIONLESS_V22 = 39;
 
 const U64_MAX = (1n << 64n) - 1n;
-
-/** Seconds per slot the app uses for "minutes" copy (400 ms). */
-const SLOT_SECONDS = 0.4;
 
 /** `[39, now_slot u64 LE]`. */
 export function encodeResolveStalePermissionlessV22(nowSlot: bigint | number): Uint8Array {
@@ -103,9 +101,9 @@ export function showStaleSettle(status: StaleResolveStatusV22 | null): status is
   return status !== null && status.canResolve;
 }
 
-/** Whole minutes without a price at `ageSlots` (rounded down: "over N minutes" is always true). */
+/** Whole minutes without a price at `ageSlots` (rounded down), at this network's slot time. */
 export function staleMinutes(ageSlots: bigint): number {
-  return Math.floor((Number(ageSlots) * SLOT_SECONDS) / 60);
+  return Math.floor((Number(ageSlots) * slotMs()) / 60_000);
 }
 
 export const STALE_SETTLE_COPY = {

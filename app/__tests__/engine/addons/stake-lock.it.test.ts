@@ -13,7 +13,7 @@ const net = vi.hoisted(() => ({ broadcast: null as null | ((tx: unknown) => stri
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), broadcastSignedTx: async (_c: unknown, tx: unknown) => net.broadcast!(tx) }));
 vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), feedsFor: async () => net.feeds }));
 import { DEFAULT_BUFFER, U as TU, launchTokenFlow, readTokenLaunch, unfinishedHere } from "@/lib/engine/addons/token-launch";
-import { ELSEWHERE_BUFFERED, ENDED_BUFFERED, OPEN_UNTOLD, inLock } from "@/lib/engine/addons/token-launch/flow";
+import { ELSEWHERE_BUFFERED, ENDED_BUFFERED, LockAsk, OPEN_UNTOLD, askNoLock, inLock } from "@/lib/engine/addons/token-launch/flow";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { publicHeld, stakeLockOf } from "@/lib/engine/addons/launcher/lock";
 import { launchKeys } from "@/lib/engine/addons/token-launch/state";
@@ -52,8 +52,8 @@ async function creatorOf() {
   const put = (ixs: TransactionInstruction[], by: Keypair[]): string => { w.svm.expireBlockhash?.(); const t = new Transaction({ feePayer: by[0]!.publicKey, recentBlockhash: w.svm.latestBlockhash() }).add(...ixs); t.sign(...by); const r = w.sendSigned(t); invalidateReads(); return r.ok ? "ok" : `refused ${r.code}`; };
   const sender = async ({ plan }: Any) => { hooks.before?.(plan.label, plan); sizes[plan.label] = planWireSize(plan, me); const r = put(plan.instructions, [creator, ...plan.signers]); if (r !== "ok") throw new Error(`Transaction failed: {"InstructionError":[0,{"Custom":${r.split(" ")[1]}}]}`); sent.push(plan.label); return `sig${sent.length}`; };
   const feed = { status: "ready" as const, feed: x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, priceUsd: null, flags: [] };
-  const press = (o: { ctx?: Any; resume?: string; deps?: object } = {}) => { invalidateReads(); return launchTokenFlow({ ctx: o.ctx ?? c, wallet: { publicKey: me, signTransaction: async (t: Transaction) => t }, store, feed: async () => feed, sender, sleep: async () => {}, ...o.deps } as Any,
-    { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", stakeLocked: true, choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(o.resume ? { resume: new PublicKey(o.resume) } : {}) }).then((r) => ({ said: r.state.stage as string, market: new PublicKey(r.market) as PublicKey | null, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, market: null, plain: false })); };
+  const press = (o: { ctx?: Any; resume?: string; deps?: object; /** the yes to the question */ plainOk?: Any } = {}): Promise<Any> => { invalidateReads(); return launchTokenFlow({ ctx: o.ctx ?? c, wallet: { publicKey: me, signTransaction: async (t: Transaction) => t }, store, feed: async () => feed, sender, sleep: async () => {}, ...o.deps } as Any,
+    { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", /* a page of a deployment without the lock does not say it */ ...(o.ctx === plain ? {} : { stakeLocked: true }), choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(o.resume ? { resume: new PublicKey(o.resume) } : {}), ...(o.plainOk ? { plainOk: o.plainOk } : {}) }).then((r) => ({ said: r.state.stage as string, market: new PublicKey(r.market) as PublicKey | null, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, market: null, plain: false, ...(e instanceof LockAsk ? { ask: e } : {}) })); };
   const stopBefore = (label: string) => { hooks.before = (l) => { if (l === label) { hooks.before = undefined; throw new Error("User rejected the request."); } }; };
   const left = async () => { invalidateReads(); return unfinishedHere({ ctx: c, store, creator: me }); }, stakes = async (market: PublicKey, ctx1 = c) => { invalidateReads(); return (await readBuffers(ctx1, me)).filter((b) => b.pool.market.equals(market)); };
   const end = (market: PublicKey) => { w.warp((w.market(market).maxStaleness as bigint) + 10n); w.send([startWindDown(w.programs.percolator, { market })]).must(); }, settle = (market: PublicKey) => { w.send([resolveMarket(w.programs.percolator, { market })]).must(); invalidateReads(); };
@@ -156,14 +156,17 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
   it("the known program is recognised, and another one, or none, is not used: the launch is as before", async () => {
     const s = await creatorOf(); expect(readFileSync(ELF!).length).toBe(STAKE_LOCK_BUILD.bytes); expect(await stakeLockThere(s.c)).toBe(true); expect(await stakeLockThere(s.plain)).toBe(false);
     const other = Buffer.from(readFileSync(ELF!)); other[20_000] ^= 1; s.node.lock = programData(other); expect(await stakeLockThere(s.c)).toBe(false);
-    const r = await s.press(); expect(r).toMatchObject({ said: "ready", plain: true }); expect(s.sent).toEqual([ACCOUNTS, MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([undefined]);
+    // asked before anything is sent; the yes then makes a plain deposit
+    const asked = await s.press(); expect(asked.said).toBe(askNoLock(false)); expect(s.sent).toEqual([]); expect(s.usdc()).toBe(HAS);
+    const r = await s.press({ plainOk: asked.ask.answer }); expect(r).toMatchObject({ said: "ready", plain: true }); expect(s.sent).toEqual([ACCOUNTS, MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([undefined]);
   }, 60_000);
   it("a wallet that adds to the transaction until it is too long: the stake follows the market by itself, into the lock, for one approval more, and is paid once", async () => {
     const s = await creatorOf(), asked: string[][] = []; let n = 0; s.w.svm.addProgramFromFile(LIGHTHOUSE_PROGRAM_ID, join(process.env.LEAN_ELF_DIR!, "noop.so"));
     const guard = { programId: new PublicKey(LIGHTHOUSE_PROGRAM_ID), keys: [], data: Buffer.alloc(0) }; // 35 bytes: the market's transaction has room for 22, the last one, which the lock does not change, for 35
     net.broadcast = (tx) => { const r = s.w.svm.sendTransaction(getTransactionDecoder().decode((tx as Transaction).serialize())); invalidateReads(); if ("err" in r) throw new Error(`Transaction failed: ${r.toString()}`); return `sig${++n}`; };
     const deps = { sender: undefined, wallet: { publicKey: s.me, signTransaction: async (t: Transaction) => t, signAllTransactions: async (ts: Transaction[]) => { asked.push(ts.map((t) => `${t.instructions.length}`)); for (const t of ts) { t.add(guard); t.partialSign(s.creator); } return ts; } } };
-    const r = await s.press({ deps }); expect(r).toMatchObject({ said: "ready", plain: false }); expect(asked.map((x) => x.length)).toEqual([4, 4]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+    const r = await s.press({ deps }); expect(r).toMatchObject({ said: "ready", plain: false }); // counted as it comes back, before anything is sent: the second approval holds the accounts again, and the stake by itself
+    expect(asked.map((x) => x.length)).toEqual([4, 5]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
   }, 60_000);
   /** a launch whose market is in and whose stake, sent after it, is on its way: `late` can still land */
   const onItsWay = async () => {
@@ -181,14 +184,18 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     const r = await s.press({ resume: record }); expect(r).toMatchObject({ said: "ready", plain: false }); expect(s.sent).toEqual([ACCOUNTS, MARKET, STAKE, PRICE, OPEN]); expect(s.sizes[STAKE]).toBeLessThanOrEqual(MAX_TX_BYTES); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(paid);
   }, 60_000);
   it("... and without the lock it goes in with the price, into the receipt that was made for it, and the creator is told: the two cannot both land", async () => {
-    const { s, record, receipt, lands, noLock } = await onItsWay(); noLock(); const r = await s.press({ resume: record }); expect(r).toMatchObject({ said: "ready", plain: true }); expect(s.sent).toEqual([ACCOUNTS, MARKET, BOTH, OPEN]); expect(s.usdc()).toBe(paid);
+    const { s, record, receipt, lands, noLock } = await onItsWay(); noLock(); const asked = await s.press({ resume: record }); expect(asked.said).toBe(askNoLock(true, true)); expect(s.sent).toEqual([ACCOUNTS, MARKET]); expect(s.usdc()).toBe(HAS);
+    const r = await s.press({ resume: record, plainOk: asked.ask.answer }); expect(r).toMatchObject({ said: "ready", plain: true }); expect(s.sent).toEqual([ACCOUNTS, MARKET, BOTH, OPEN]); expect(s.usdc()).toBe(paid);
     const [stake] = await s.stakes(r.market!); expect(stake!.lock).toBeUndefined(); expect(stake!.address.equals(receipt)).toBe(true); expect(lands()).toMatch(/^refused/); expect(s.usdc()).toBe(paid);
   }, 60_000);
   it("... and when it lands after all, before that press or in the middle of it, it is found there and no second one is paid", async () => {
     for (const lock of [true, false]) for (const when of ["before", "in it"]) {
       const { s, record, lands, noLock } = await onItsWay(), says: string[] = []; if (!lock) noLock(); if (when === "before") says.push(lands());
       // the page asks for the price feed after it has looked at the launch, and before it pays
-      const r = await s.press({ resume: record, ...(when === "in it" ? { deps: { feed: async () => { if (!says.length) says.push(lands()); return s.feed; } } } : {}) });
+      const again = { resume: record, ...(when === "in it" ? { deps: { feed: async () => { if (!says.length) says.push(lands()); return s.feed; } } } : {}) };
+      let r = await s.press(again);
+      // without the lock, and the stake not there yet: asked before the server is, and the yes goes on to where it lands
+      if (r.ask) { expect([lock, when, says]).toEqual([false, "in it", []]); r = await s.press({ ...again, plainOk: r.ask.answer }); }
       expect(says).toEqual(["ok"]); expect(r).toMatchObject({ said: "ready", plain: false }); expect(s.sent).toEqual([ACCOUNTS, MARKET, PRICE, OPEN]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(paid);
     }
   }, 120_000);
