@@ -75,7 +75,7 @@ describe("D3: Earn risk wording", () => {
     }
   });
   it("the vault page (the deposit flow) states the plain risk and the stop notice, and links to the risk page", () => {
-    const t = read("app/earn/[slab]/page.tsx");
+    const t = read("app/earn/[slab]/RustPage.tsx");
     expect(t).toContain("V22_COPY.earnRisk.line");
     expect(t).toContain("V22_COPY.lpStop.notice");
     expect(t).toContain("V22_COPY.earnRisk.linkHref");

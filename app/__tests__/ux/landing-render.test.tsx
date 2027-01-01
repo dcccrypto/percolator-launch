@@ -8,7 +8,7 @@ vi.mock("@/components/landing/LiveMarketRail", () => ({ LiveMarketRail: () => nu
 vi.mock("@/components/landing/TrendingTokensRail", () => ({ TrendingTokensRail: () => null }));
 vi.mock("@/components/ui/ScrollReveal", () => ({ ScrollReveal: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
-import Home from "@/app/page";
+import Home from "@/app/RustPage";
 
 describe("landing first screen (rendered)", () => {
   it("devnet: one primary link to /trade, labelled with free test funds, and the devnet line", () => {

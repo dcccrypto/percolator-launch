@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 /** The listing-first landing (credited #3463) on the v2.2 branch: truthful label, no overclaims. */
-const src = readFileSync(resolve(process.cwd(), "app/page.tsx"), "utf8");
+const src = readFileSync(resolve(process.cwd(), "app/RustPage.tsx"), "utf8");
 
 describe("landing redesign copy (v2.2 branch)", () => {
   it("labels the network without a program version this build may not run", () => {

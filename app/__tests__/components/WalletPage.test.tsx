@@ -73,7 +73,7 @@ vi.mock("@privy-io/react-auth/solana", () => ({
 vi.mock("@/components/ui/ScrollReveal", () => ({
   ScrollReveal: ({ children }: any) => <div>{children}</div>,
 }));
-import WalletPage from "../../app/wallet/page";
+import WalletPage from "../../app/wallet/RustPage";
 import { PrivyStateProvider } from "../helpers/privyBridge";
 
 describe("WalletPage", () => {

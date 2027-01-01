@@ -16,7 +16,7 @@ vi.mock("@/hooks/usePrivySafe", () => ({ usePrivyAvailable: () => false, usePriv
 vi.mock("@/components/playground/SimUsdcBalance", () => ({ SimUsdcBalance: () => null }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => null }));
 
-import FaucetPage from "@/app/faucet/page";
+import FaucetPage from "@/app/faucet/RustPage";
 
 const base = { funded: true, usdc_amount: 10_000, usdc_sig: "usdcsig111", nextClaimAt: new Date(Date.now() + 3_600_000).toISOString() };
 

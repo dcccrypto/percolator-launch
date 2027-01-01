@@ -290,7 +290,7 @@ describe("the joined count keeps up as people join", () => {
 
 describe("Portfolio page", () => {
   it("has a Referrals tab that renders ReferralsTab, and keeps the active tab scrolled into view", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "../../../app/portfolio/page.tsx"), "utf8");
+    const src = fs.readFileSync(path.resolve(__dirname, "../../../app/portfolio/RustPage.tsx"), "utf8");
     expect(src).toMatch(/\{ key: "referrals", label: "Referrals" \}/);
     expect(src).toMatch(/tab === "referrals" && <ReferralsTab \/>/);
     expect(src).toMatch(/data-portfolio-tab=\{t\.key\}/);

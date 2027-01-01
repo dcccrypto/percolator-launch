@@ -13,7 +13,7 @@ import { ClosePositionForm } from "@/components/trade/ClosePositionForm";
 
 afterEach(cleanup);
 
-const FILES = ["app/stake/page.tsx", "app/devnet-mint/devnet-mint-content.tsx", "components/trade/ClosePositionForm.tsx"];
+const FILES = ["app/stake/RustPage.tsx", "app/devnet-mint/devnet-mint-content.tsx", "components/trade/ClosePositionForm.tsx"];
 
 describe("#3141: form labels are connected to their fields", () => {
   for (const f of FILES) {

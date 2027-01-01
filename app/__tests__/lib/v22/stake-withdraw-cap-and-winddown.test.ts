@@ -146,7 +146,7 @@ describe("stakeWithdrawCapView (stake processor.rs:1626-1631, LiquidityBufferExh
 import fs from "node:fs";
 import path from "node:path";
 describe("stake page: withdraw-available button and copy", () => {
-  const src = fs.readFileSync(path.resolve(__dirname, "../../../app/stake/page.tsx"), "utf8");
+  const src = fs.readFileSync(path.resolve(__dirname, "../../../app/stake/RustPage.tsx"), "utf8");
   it("copy does not promise the recovery", () => {
     expect(V22_COPY.stake.withdrawCap("$1.00")).toContain("if and when it's recovered");
     expect(V22_COPY.stake.withdrawCap("$1.00")).not.toMatch(/returns when/);
