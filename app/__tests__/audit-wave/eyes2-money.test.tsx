@@ -49,7 +49,7 @@ function setup() {
   mockState.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [100n * U, 100n * U], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
   mockState.wallet = { publicKey: walletA, signTransaction: async (t) => t };
   mockState.tx = { confirmationStatus: "confirmed", err: null }; mockState.asked = null;
-  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[]) => { const own = await mockState.asked?.(); return { value: s.map(() => (own === undefined ? mockState.tx : own)) }; } }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[], how?: { searchTransactionHistory?: boolean }) => { const own = await mockState.asked?.(); return { value: s.map(() => (how?.searchTransactionHistory ? (own === undefined ? mockState.tx : own) : null)) }; } /* a node finds an older signature only when asked to search */ }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
   const itemA = { riskCfg: cfgA, bySeat: true, seat: mkView(poolA, walletA), official: true, asset: "AAA" } as any;
   const itemB = { riskCfg: cfgB, bySeat: true, seat: mkView(poolB, walletA), asset: "BBB" } as any;
   return { riskProg, walletA, cfgB, ctx, itemA, itemB };
@@ -112,6 +112,15 @@ describe("the page is loaded again between the deposit and its order", () => {
     expect(await again({ capital: 600n })).toContain("The order was not sent.");
     mockState.runPlan.mockImplementation(() => new Promise(() => {})); mockState.lane = { ...mockState.lane, send: vi.fn(() => new Promise(() => {})) }; act(() => { void desk.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, amount); });
     await waitFor(() => expect(document.body.textContent).not.toContain("The order was not sent."));
+  });
+  it("a node that takes 3 s is waited for, and the deposit is told", async () => {
+    expect(await again({ capital: 600n, asked: () => new Promise((r) => setTimeout(() => r(undefined), 3_000)) })).toBe("read");
+    await waitFor(() => expect(document.body.textContent).toContain("The order was not sent."), { timeout: 8_000 });
+  }, 15_000);
+  it("an answer that arrives after the page is gone changes nothing: the note stays", async () => {
+    let answer!: () => void; const held = new Promise<undefined>((r) => { answer = () => r(undefined); });
+    expect(await again({ capital: 600n, asked: () => held })).toBe("read");
+    cleanup(); await act(async () => { answer(); await new Promise((r) => setTimeout(r, 30)); }); expect(sessionStorage.length).toBe(1);
   });
   // W5: "twice in a row", a note with no signature, and a page with no connection
   it("nothing there, then a question that fails, then nothing there: that is not twice in a row, and the note stays", async () => {
