@@ -95,8 +95,9 @@ async function barsAnswer(req: NextRequest, want: string): Promise<NextResponse>
   if (!has()) await handleGet(req); // fills keptHist (reply)
   const asked = want || keptHist?.first, at = asked && Object.hasOwn(keptHist?.hist ?? {}, asked) ? keptHist!.hist![asked] : undefined, k = at ? asked : undefined; // never a word back that is no market
   const urlOf = (path: string) => { const s = manifestSource(req.nextUrl.origin, { url: path, ...hosts() }); return s && "url" in s ? s.url : null; };
-  const bars = at ? await barsOf(k!, at, Date.now() - keptHist!.at < MAX_TOTAL_AGE_MS, urlOf, () => mayReadEarly(getClientIp(req))) : null;
-  return NextResponse.json({ v: 1, at: Date.now(), ...(k ? { k } : {}), ...bars } satisfies BarsFile, { headers: { "Cache-Control": bars ? "public, s-maxage=20, stale-while-revalidate=40" : "public, s-maxage=10" } });
+  let refused = false; // this caller has had its part: what it gets then is for it alone, and never kept for everybody
+  const bars = at ? await barsOf(k!, at, Date.now() - keptHist!.at < MAX_TOTAL_AGE_MS, urlOf, () => { refused = !mayReadEarly(getClientIp(req)); return !refused; }) : null;
+  return NextResponse.json({ v: 1, at: Date.now(), ...(k ? { k } : {}), ...bars } satisfies BarsFile, { headers: { "Cache-Control": refused ? "no-store" : bars ? "public, s-maxage=20, stale-while-revalidate=40" : "public, s-maxage=10" } });
 }
 /** our own 24 h change and line, when at hand (never waited for) */
 const ownFigures = (k: string): { c?: string; pts?: string } => {
