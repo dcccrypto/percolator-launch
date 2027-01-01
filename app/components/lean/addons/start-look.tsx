@@ -7,7 +7,8 @@ import type { FC } from "react";
 
 /** the two numbers of lib/feeds/rules.ts that the words name; a test holds them together */
 export const START_HOURS = 24, START_LIQUIDITY = "$25,000";
-export const StartWhich: FC = () => <p data-testid="start-which" className="px-3 pb-1 text-soft">For tokens on Solana Mainnet that have traded for {START_HOURS} hours or more, with at least {START_LIQUIDITY} in their pools. A token made on devnet does not work: the price comes from Mainnet pools. Your market itself runs on devnet, with test money.</p>;
+/** as many lines with the web font as with the font that stands in until it is there (measured at 320 to 430 px): the list under it does not move when the font arrives. Measure both before changing a word */
+export const StartWhich: FC = () => <p data-testid="start-which" className="px-3 pb-1 text-soft">For Solana Mainnet tokens traded for {START_HOURS} hours or more, with {START_LIQUIDITY} or more in their pools. Devnet tokens do not work: the price comes from Mainnet pools. Your market runs on devnet, with test money.</p>;
 
 export const DETAILS_BOX = "rounded-panel bg-panel px-3 text-soft sm:px-5";
 export const DETAILS_LINE = "flex min-h-11 cursor-pointer select-none items-center justify-center text-ink underline decoration-line-strong underline-offset-4";

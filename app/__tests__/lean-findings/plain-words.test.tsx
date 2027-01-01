@@ -78,7 +78,7 @@ describe("money that is not real, and money that can be lost", () => {
   });
   it("which tokens can have a market is in view on /create before a token is picked: Mainnet, how old, how deep", async () => {
     const { CreateStart } = await import("@/components/lean/addons/CreateStart"); render(<CreateStart onPick={() => {}} hasMarket={() => false} latest={[]} />); const line = screen.getByTestId("start-which");
-    expect(line.closest("details")).toBeNull(); expect(line.textContent).toBe("For tokens on Solana Mainnet that have traded for 24 hours or more, with at least $25,000 in their pools. A token made on devnet does not work: the price comes from Mainnet pools. Your market itself runs on devnet, with test money.");
+    expect(line.closest("details")).toBeNull(); expect(line.textContent).toBe("For Solana Mainnet tokens traded for 24 hours or more, with $25,000 or more in their pools. Devnet tokens do not work: the price comes from Mainnet pools. Your market runs on devnet, with test money.");
   });
   it("3: money added to a position can be lost with it", () => {
     render(<SeatMoney d={desk({ view: seat(10n * U), mayTrade: true })} it={item()} />); fireEvent.click(screen.getByTestId("seat-money-open"));
