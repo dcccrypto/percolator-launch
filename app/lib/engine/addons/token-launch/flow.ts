@@ -527,11 +527,11 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   }
   on("open");
   const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, saidUnlocked: a.saidUnlocked, ...chosen }, { before: [priceNow(env, st.relay!, market, feedAt!)] }).catch(async (e) => {
-    // it ended before the money went in: the stake is in its insurance fund since an earlier step, so "nothing was sent" is not the whole truth here (#4255)
-    if (e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED)) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED), { cause: e }); }
-    // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here
+    // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here. Also where it is over by now: what that tab put in is in its vault
     const now = await readEnableChain(ctx, market, creator).catch(() => null);
     if (now?.stage === "ready") return { signatures: [], state: now };
+    // it ended before the money went in: the stake is in its insurance fund since an earlier step, so "nothing was sent" is not the whole truth here (#4255)
+    if (e instanceof Error && (e.message === MARKET_ENDED_SIGNED || e.message === MARKET_CLOSED)) { forget(); throw new Error(stakeIn(st, ENDED_BUFFERED), { cause: e }); }
     // the price that goes in with the money stopped in the last moment
     return noPrice(e) ? whyNoPrice(d, feedAt!, env.pushFeed, e, true) : Promise.reject(e);
   });
