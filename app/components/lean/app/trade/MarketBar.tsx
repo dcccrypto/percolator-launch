@@ -56,7 +56,7 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
 /** nothing new can be opened here now */
 export const closed = (it: MarketItem) => !it.opening && (marketGroup(it) !== "live" || it.halted || !!openBlockLine(it));
 export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, worth, onInfo, beside }) => {
-  const { change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
+  const { s, change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
   return (
     <div data-testid="lean-market-header" className="relative z-20 flex h-[52px] shrink-0 items-center gap-[22px] rounded-panel bg-panel px-3">
       <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} beside={beside} /><StarButton market={it.address.toBase58()} name={name} />{it.mint && it.flags?.length ? <span data-testid="lean-token-flags" className="ml-1 max-w-[180px] truncate" title="Read from the token itself"><Chip soft tone="warn">{flagWords(it.flags).join(", ")}</Chip></span> : null}</div>
@@ -76,6 +76,8 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
         {it.opening || (it.mint && on) ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
         {it.opening || (it.mint && own === null) ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}
+        {/* last: what stands here is the first to go when the line is short, and it moves nothing before it */}
+        <S label="24h high / low" testid="lean-day-range" title="The highest and lowest price of the last 24 h">{s?.high24h && s?.low24h ? <>{usdPxText(s.high24h)} / {usdPxText(s.low24h)}</> : "–"}</S>
       </div>
       {onInfo ? <IconButton icon="list" label="Info: rules, limits and addresses of this market" data-testid="lean-market-more" onClick={onInfo} /> : null}
     </div>

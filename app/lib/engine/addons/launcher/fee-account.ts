@@ -15,8 +15,8 @@ import { rentFor, lamportsSaid } from "../../rent";
 const TOKEN_ACCOUNT_SIZE = 165;
 /** how many further accounts one payer tries for one creator */
 export const OTHER_FEE_ACCOUNTS = 4;
-/** so long an answer of the node is waited for: the list of the creator's accounts, and each read of them */
-const WAIT_MS = 5_000;
+/** so long an answer of the node is waited for: the list of the creator's accounts, and each read of them. A request that is refused for its rate is asked again after 5 s and up to 1.5 s more (batchRpc.ts, /api/rpc): the limit leaves room for that once */
+const WAIT_MS = 8_000;
 export const FEE_ACCOUNT_SILENT = "The network did not answer about the creator's token account. Press again.";
 const inTime = <T>(asked: Promise<T>): Promise<T> => {
   let late: ReturnType<typeof setTimeout> | undefined;

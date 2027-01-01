@@ -4,7 +4,7 @@
  * front of a stake, which is the same plan) takes another account of the creator's. Here the plan's instructions run on a small model of the rules of the three programs that judge them;
  * payout-account.it.test.ts runs it on the compiled ones.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions } from "@percolator/lean";
@@ -12,6 +12,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst, readEarnings } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS, creatorFeeAccount } from "@/lib/engine/addons/launcher/fee-account";
 import { rentFloor, resetRentCache } from "@/lib/engine/rent";
+import { createBatchRpc } from "@/lib/batchRpc";
 
 const { launcher: L } = companions;
 function buildLauncherCfg(a: {
@@ -186,7 +187,7 @@ describe("the creator's part of a payout", () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
     (w.ctx.conn as unknown as Record<string, unknown>).getTokenAccountsByOwner = () => new Promise(() => {});
     vi.useFakeTimers();
-    try { const r = w.claim(); await vi.advanceTimersByTimeAsync(5_000); const a = await r; expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); } finally { vi.useRealTimers(); }
+    try { const r = w.claim(); await vi.advanceTimersByTimeAsync(8_000); const a = await r; expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); } finally { vi.useRealTimers(); }
   });
   it("a stake does not depend on the creator's accounts: when none of them can take the payout, none goes in front", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
@@ -241,10 +242,32 @@ describe("a node that does not answer for the creator's fee account", () => {
       let stake: unknown = "still waiting", claim = "still waiting";
       void planPayoutFirst(w.ctx, { market: w.market, payer }).then((p) => { stake = p; }, (e: Error) => { stake = e.message; });
       void planClaim(w.ctx, { record: w.record, payer }).then(() => { claim = "built"; }, (e: Error) => { claim = e.message; });
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect([stake, claim]).toEqual(["still waiting", "still waiting"]);
+      await vi.advanceTimersByTimeAsync(1);
       // what goes on without it is the press's word: a deposit does, a way out does not (buffer-exits.test)
       expect(stake).toMatch(/did not answer/);
       expect(claim).toMatch(/did not answer/);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+/** the app's own RPC route answers a rate refusal with "ask again in 5 s", and the queue waits that long and up to 1.5 s more: the read's limit leaves room for that */
+describe("one refused request in front of the creator's fee account", () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  it("is asked again and its answer still counts", async () => {
+    vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(1); // the longest wait of the queue
+    let asked = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_: string, o: { body: string }) => {
+      if (asked++ === 0) return new Response("", { status: 429, headers: { "Retry-After": "5" } });
+      return new Response(JSON.stringify((JSON.parse(o.body) as { id: number }[]).map((x) => ({ jsonrpc: "2.0", id: x.id, result: null }))), { status: 200 });
+    }));
+    const q = createBatchRpc({ endpoint: "http://localhost/api/rpc" });
+    const conn = { getMultipleAccountsInfo: async () => [(JSON.parse(await q.enqueue("getMultipleAccounts", [["usual"]])) as { result: null }).result] } as unknown as Connection;
+    let said = "still waiting";
+    void creatorFeeAccount(conn, { payer, creator, mint }).then((a) => { said = a!.account.toBase58(); }, (e: Error) => { said = e.message; });
+    await vi.advanceTimersByTimeAsync(7_500);
+    expect(asked).toBe(2);
+    expect(said).toBe(getAssociatedTokenAddressSync(mint, creator, true).toBase58());
   });
 });
