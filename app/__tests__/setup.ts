@@ -2,6 +2,9 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import '@testing-library/jest-dom';
 
+// Some route handlers are closed Their own tests still drive them; __tests__/api/old-routes.test.ts unmocks this.
+vi.mock('@/lib/old-routes', () => ({ goneHere: () => null, goneOnDevnet: () => null }));
+
 // jsdom doesn't implement window.matchMedia — mock it so hooks like
 // usePrefersReducedMotion don't throw during component tests.
 Object.defineProperty(window, 'matchMedia', {

@@ -1,7 +1,6 @@
 "use client";
 
 import { Component, FC, ReactNode, useMemo, useState, useEffect } from "react";
-import { AutoFundProvider } from "./AutoFundProvider";
 import PrivyProviderClient from "./PrivyProviderClient";
 import { PrivyAvailableContext, PrivyLoginContext } from "@/hooks/usePrivySafe";
 import { DevnetFaucetModal } from "@/components/devnet/DevnetFaucetModal";
@@ -89,12 +88,9 @@ export const WalletProvider: FC<{ children: ReactNode }> = ({ children }) => {
       <PrivyAvailableContext.Provider value={true}>
         <PreferredWalletContext.Provider value={preferredWallet}>
           <PrivyProviderClient appId={appId}>
-            <AutoFundProvider>
-              {children}
-              {/* PERC-808: Global devnet faucet modal — shown on any page when wallet
-                  has < 0.05 SOL or < 1,000 USDC. Decoupled from SlabProvider. */}
-              <DevnetFaucetModal />
-            </AutoFundProvider>
+            {children}
+            {/* PERC-808: on any page, when a devnet wallet is low: says where devnet is now. */}
+            <DevnetFaucetModal />
           </PrivyProviderClient>
         </PreferredWalletContext.Provider>
       </PrivyAvailableContext.Provider>

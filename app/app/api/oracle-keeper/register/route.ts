@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { getServiceClient } from "@/lib/supabase";
 import { PublicKey } from "@solana/web3.js";
+import { goneOnDevnet } from "@/lib/old-routes";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,8 @@ const KEEPER_URL = process.env.KEEPER_INTERNAL_URL ?? "http://localhost:8081";
 const REGISTER_SECRET = (process.env.KEEPER_REGISTER_SECRET ?? "").trim();
 
 export async function POST(req: NextRequest) {
+  const gone = goneOnDevnet();
+  if (gone) return gone;
   // Auth: require shared secret to prevent unauthorized oracle source manipulation (#780)
   if (!REGISTER_SECRET) {
     console.error("[oracle-keeper/register] KEEPER_REGISTER_SECRET not configured — endpoint disabled");

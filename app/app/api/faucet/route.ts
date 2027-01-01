@@ -38,6 +38,7 @@ import { getServiceClient } from "@/lib/supabase";
 import { getDevnetMintSigner } from "@/lib/devnet-signer";
 import { tryFaucetGate, releaseFaucetClaim } from "@/lib/faucet-rate-gate";
 import * as Sentry from "@sentry/nextjs";
+import { goneHere } from "@/lib/old-routes";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +59,8 @@ const DEVNET_RPC_POOL = [
 ];
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   try {
     if (NETWORK !== "devnet") {
       return NextResponse.json(
