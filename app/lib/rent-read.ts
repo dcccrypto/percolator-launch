@@ -21,6 +21,10 @@ const known = new Map<number, { v: number; at: number }>();
 /** what a byte cost in the last good answer, of whatever size; null before the first. Only an answer that is a whole price for its bytes says it: every true rent is one */
 let heard: number | null = null;
 export const rentFloor = (bytes: number): number => (bytes + 128) * RENT_PER_BYTE;
+/** the lowest an account of `bytes` costs, at the chain's price of a byte */
+export const rentLeast = (bytes: number): number => (bytes + 128) * CHAIN_PER_BYTE;
+/** has a node said on this page what a byte costs? false: what rentFor answers without it is the app's upper figure */
+export const rentWasSaid = (): boolean => heard !== null;
 const believed = (v: number, bytes: number): boolean => Number.isInteger(v) && v >= (bytes + 128) * CHAIN_PER_BYTE && v <= rentFloor(bytes);
 
 /** devnet's public node, and how long it is waited for */

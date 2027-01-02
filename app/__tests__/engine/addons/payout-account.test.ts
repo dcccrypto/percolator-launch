@@ -7,7 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions } from "@percolator/lean";
+import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions, parseMarket } from "@percolator/lean";
+import { asTheyPayNow } from "@/lib/engine/addons/stake-now";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
@@ -271,6 +272,16 @@ describe("the creator's shown part where it hangs on which Launcher is there", (
     expect((await readEarnings(unread.ctx, [unread.record])).has(unread.market.toBase58())).toBe(false);
     // without a part for a vault the buffer's part is the protocol's when it cannot be paid: the creator's sum is the same either way, so it is shown
     const same = world5000(null, 0n); expect((await readEarnings(same.ctx, [same.record])).get(same.market.toBase58())!.claimable).toBe(7_000_000n);
+  });
+  it("a used-up stake beside waiting fees: not said to be read in full where the fund's line hangs on the version, and read in full where it does not", async () => {
+    const look = async (shares: bigint) => {
+      const w = world5000(null), marketId = parseMarket(Buffer.from(w.of(w.market)!.data)).marketId;
+      w.of(key(50))!.data.writeBigUInt64LE(shares, 16);
+      const used = { worth: 0n, request: null, receipt: { shares: 1_000n }, pool: { market: w.market, marketId, money: 0n, cash: 0n, pool: { totalShares: shares } } } as never;
+      return (await asTheyPayNow(w.ctx, [used], () => {}))[0]!;
+    };
+    expect(await look(5_000n)).toMatchObject({ unsure: true });
+    expect(await look(50_000n)).not.toHaveProperty("unsure");
   });
 });
 

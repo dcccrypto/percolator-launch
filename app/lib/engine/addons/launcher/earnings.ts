@@ -167,9 +167,10 @@ export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey
 /**
  * `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
  * For what a leaver may lose, neither of which a second read can lower: `settled`, the market's own status; `atMost`, what of the fees its record gives the loss buffer; null: no record was read.
- * `unread`: which Launcher is there was not read, and what is said here depends on it: `resolved` and `toBuffer` are then the answers that promise less
+ * `unread`: which Launcher is there was not read, and what is said here depends on it: `resolved` and `toBuffer` are then the answers that promise less. `unreadPart`: `toBuffer` is one of them,
+ * the line that says whether the fund is paid being that Launcher's
  */
-export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; unread?: true }
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; unread?: true; unreadPart?: true }
 /** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
@@ -184,7 +185,7 @@ export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId:
   const [pool, version] = await Promise.all([m.bufferAuth ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, launcherVersion(ctx)]);
   const buffer = (there: boolean) => feeParts(row.rec, fees, { buffer: there, pool: false }).buffer;
   const qualifies = takesBy(ctx, { key: market, data: a.data }, pool, version);
-  return { resolved, settled, fees, toBuffer: buffer(qualifies === true), atMost: buffer(true), ...unread, ...(qualifies === undefined ? { unread: true as const } : {}) };
+  return { resolved, settled, fees, toBuffer: buffer(qualifies === true), atMost: buffer(true), ...unread, ...(qualifies === undefined ? { unread: true as const, unreadPart: true as const } : {}) };
 }
 
 /** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */

@@ -40,8 +40,8 @@ export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stak
       const w = await within(waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n), WAITING_MS);
       if (!w) return s;
       const now = s.worth > 0n ? asPaid(s, { resolved: w.resolved }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n }), waiting: w };
-      // what was not read counts for a request's limit and for a stake that is there only through what waits: such a one is not said to be read in full
-      return w.unread && (s.request || s.worth === 0n) ? unsure(now) : now;
+      // not said to be read in full where what was not read changes what is shown: whether a used-up stake is there through what waits, and the limit of a request on a stake that holds something
+      return (w.unreadPart && s.worth === 0n) || (w.unread && s.request && now.worth > 0n) ? unsure(now) : now;
     } catch { unread(); return unsure(s); }
   }));
 }

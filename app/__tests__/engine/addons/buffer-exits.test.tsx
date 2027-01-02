@@ -18,6 +18,7 @@ import { BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { FEES_STAY, feesStayFirst, feesStayed, planBufferAdd, planBufferAsk, planBufferClose, planBufferTake, planLockedAsk, planLockedTake, sendBufferAdd, sendBufferOut, type Alone } from "@/lib/engine/addons/buffer";
 import { FEE_ACCOUNT_SILENT } from "@/lib/engine/addons/launcher/fee-account";
 import { SimulationRefusal } from "@/lib/tx";
+import { resetRentCache } from "@/lib/rent-read";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
@@ -30,7 +31,7 @@ const stake = (o: { cash?: bigint; unlock?: bigint; most?: bigint } = {}): Stake
 const at = { receipt: key(), owner: wallet };
 // the panel reads again 1.5 s after a press, also when its row is over by then: a cache of one row's own is gone by that time, so the rows share SWR's and empty it
 const show = () => render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
-beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; h.refuse = 0; h.no = "custom program error: 0x38d"; h.asks = false; h.records = ""; h.held = 0; }); afterEach(() => { cleanup(); vi.useRealTimers(); });
+beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; h.refuse = 0; h.no = "custom program error: 0x38d"; h.asks = false; h.records = ""; h.held = 0; resetRentCache(); }); afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("a resolved market: the take is for the shares' full part, not the request's limit", async () => {
   h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = { resolved: true, fees: 0n, toBuffer: 0n };
@@ -161,15 +162,46 @@ it("the payout opens accounts: their SOL is said when the wallet is asked", asyn
   running(); h.refuse = 0; h.payout = opening(2); h.asks = true;
   const said: string[] = [], wallet_ = { publicKey: wallet, signTransaction: async (x: unknown) => x };
   await sendBufferOut({ ctx, wallet: wallet_, onStatus: (m: string) => void said.push(m) } as never, "Waiting for your wallet…", take);
-  expect(said).toContainEqual(expect.stringMatching(/^Your wallet also pays about 0\.0030 SOL to open 2 token accounts for the fee payout, and does not get that back\. /));
+  expect(said).toContainEqual(expect.stringMatching(/^Your wallet also pays up to 0\.0030 SOL to open 2 token accounts for the fee payout, and does not get that back\. /));
 });
+/** a node that says what rent is: the chain's price of a byte */
+const priced = { ...(ctx as object), conn: { getMinimumBalanceForRentExemption: async (n: number) => (n + 128) * 2_575 } } as never;
+const usedUp = () => { h.stakes = [stake({ cash: 0n })]; h.waiting = { resolved: false, fees: 5n * U, toBuffer: 0n, atMost: 0n }; };
 it("close of a used-up stake that would cost more SOL than it returns: nothing is sent, and it says both sums", async () => {
-  h.stakes = [stake({ cash: 0n })]; h.payout = opening(1); h.waiting = { resolved: false, fees: 5n * U, toBuffer: 0n, atMost: 0n };
-  await expect(planBufferClose(ctx, at)).rejects.toThrow(/opens a token account at your cost: about 0\.0015 SOL, and closing returns about 0\.0014 SOL\. Nothing was sent\./);
+  usedUp(); h.payout = opening(1);
+  await expect(planBufferClose(priced, at)).rejects.toThrow(/opens a token account at your cost: about 0\.0008 SOL, and closing returns about 0\.0007 SOL\. Nothing was sent\. Try again once those fees have been paid out\./);
+});
+it("no node has said what rent is: a close of an older receipt, which holds more than an account can cost at the chain's price, is not held back", async () => {
+  usedUp(); h.payout = opening(1); h.held = 1_300_480;
+  expect((await planBufferClose(ctx, at)).instructions[0]!.programId).toEqual(payer);
+});
+it("no node has said what rent is, and two accounts cost more than the receipt at any price: nothing is sent", async () => {
+  usedUp(); h.payout = opening(2); h.held = 1_300_480;
+  await expect(planBufferClose(ctx, at)).rejects.toThrow(/2 token accounts at your cost: about 0\.0016 SOL, and closing returns about 0\.0014 SOL/);
 });
 it("close of a used-up stake whose receipt holds more than the accounts would cost: it goes, behind the payout", async () => {
   h.stakes = [stake({ cash: 0n })]; h.payout = opening(1); h.waiting = { resolved: false, fees: 5n * U, toBuffer: 0n, atMost: 0n }; h.held = 5_000_000;
   expect((await planBufferClose(ctx, at)).instructions[0]!.programId).toEqual(payer);
+});
+const waitsIn = (o: object) => ({ resolved: false, fees: 5n * U, toBuffer: 5n * U, atMost: 5n * U, ...o });
+it.each([
+  ["a take whose request is at what the shares are worth already", () => planBufferTake(ctx, at), { unlock: 900n }, {}],
+  ["an opening stake's take whose request is at what the shares are worth already", () => planLockedTake(locking, at), { unlock: 900n }, {}],
+  ["an ask from a fund under the Launcher's line", () => planBufferAsk(ctx, at), {}, { toBuffer: 0n }],
+  ["a take from a fund under the Launcher's line, with room under its request", () => planBufferTake(ctx, at), { unlock: 900n, most: 200n }, { toBuffer: 0n }],
+] as const)("%s: the payout would open accounts and bring the leaver nothing, so none goes in front and nothing is asked", async (_, plan, o, w) => {
+  h.stakes = [stake(o)]; h.payout = opening(2); h.waiting = waitsIn(w);
+  const p = await plan();
+  expect(p.instructions.some((ix) => ix.programId.equals(payer))).toBe(false); expect([p.paying, p.feesStay, p.accounts]).toEqual([undefined, undefined, undefined]);
+});
+it.each([
+  ["a take with room under its request", () => planBufferTake(ctx, at), { unlock: 900n, most: 101n }, {}],
+  ["a take in a settled market, where the request has no limit", () => planBufferTake(ctx, at), { unlock: 900n }, { resolved: true, settled: true }],
+  ["a settled market, which Launcher is there not read", () => planBufferTake(ctx, at), { unlock: 900n }, { settled: true, unread: true }],
+  ["which Launcher's line holds not read", () => planBufferAsk(ctx, at), {}, { toBuffer: 0n, unread: true, unreadPart: true }],
+] as const)("%s: the payout goes in front, though it opens accounts", async (_, plan, o, w) => {
+  h.stakes = [stake(o)]; h.payout = opening(2); h.waiting = waitsIn(w);
+  expect((await plan()).instructions[0]!.programId).toEqual(payer);
 });
 it("what waits is under a cent: no sum is named", () => { expect(feesStayFirst(9_999n, 10_000n)).toMatch(/^Fees wait in this market/); expect(feesStayFirst(10_000n, 10_000n)).toMatch(/^\$0\.01 of fees wait/); });
 it("a payout too long to go with the step, and refused: the step goes alone", async () => {
@@ -283,15 +315,18 @@ it("where Deposit waits for something, the row says for what, in Deposit's place
   expect(screen.queryByTestId("buffer-deposit")).toBeNull(); expect(screen.getByTestId("buffer-ask")).toBeTruthy();
 });
 
-it("the stake says beforehand what a payout in front can cost, where a Launcher is deployed and only there", async () => {
+it("the stake says beforehand what a payout in front can cost, where a Launcher is deployed and only there: on a stake, and on an opening stake that is held or free", async () => {
   const said = "Before a withdrawal, the fees that wait here are paid out where that can be done and part of them is yours. Where that opens a token account that is not yours, your wallet pays its rent (up to about 0.0045 SOL in all) and does not get it back.";
-  const open = async (dep: object) => {
-    h.stakes = [stake()];
+  const open = async (dep: object, lock?: "held" | "free") => {
+    h.stakes = [lock ? { ...stake(), lock: { at: lock, end: null, amount: 100n * U } } : stake()];
     render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={{ ...(ctx as object), dep } as never} wallet={wallet} market={market} /></SWRConfig>);
-    await screen.findByTestId("buffer-ask");
+    await screen.findByTestId("buffer-row");
     screen.getAllByRole("button", { name: /^About / }).forEach((b) => fireEvent.click(b));
     const text = document.body.textContent; cleanup(); return text;
   };
-  expect(await open({ launcher: key() })).toContain(said);
+  const opening_ = { openingStake: { program: key() }, risk: { program: key() } }, there = { program: key(), cfg: key() };
+  expect(await open({ launcher: there })).toContain(said);
+  expect(await open({ ...opening_, launcher: there }, "held")).toContain(said);
+  expect(await open({ ...opening_, launcher: there }, "free")).toContain(said);
   expect(await open({})).not.toContain("does not get it back");
 });

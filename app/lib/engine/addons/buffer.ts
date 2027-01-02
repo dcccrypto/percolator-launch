@@ -6,7 +6,7 @@ import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MODULE_INS_RECEIPT_SIZE, insCloseReceipt, insRequestWithdraw, insWithdraw, poolCancelIxs, poolCloseIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, readStake, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
 import type { EnginePlan } from "../types";
-import { rentFor } from "../rent";
+import { rentFor, rentLeast, rentWasSaid } from "../rent";
 import { slotsToText } from "../slot-time";
 import { mergePlans, runPlan, type AddonFlowDeps, type AddonsContext } from "./context";
 import { errorCodeOf } from "../send";
@@ -114,13 +114,20 @@ export class FeesStayFirst extends Error { readonly yes: Omit<Yes, "at">; constr
 /** the leaver's part at this press, to hold against the yes. Where the buffer's part is not read now and was at the question, it is the same part of what waits now: the record's split is for good */
 const ownNow = (p: OutPlan, yes: Yes): bigint => (p.fund === null && yes.fund != null ? p.ownOf!((yes.fund * p.waiting! + yes.of - 1n) / yes.of) : p.own!);
 /**
+ * Of what the buffer's part of the waiting fees comes to (`atMost`; all of them where it is not given), what the shares that go would have of it. A take whose request still counts (`settled` false)
+ * pays no more than that fixed, so no more than the room under it. In quote atoms
+ */
+function share(s: StakeView, w: Pick<Waiting, "fees" | "atMost" | "settled">, shares: bigint): bigint {
+  const total = s.pool.pool?.totalShares || 1n, part = (shares * (w.atMost ?? w.fees)) / total, r = s.request;
+  const room = r && !w.settled ? (shares * r.most) / r.shares - (shares * s.pool.cash) / total : part, got = room < part ? room : part;
+  return got <= 0n ? 0n : got;
+}
+/**
  * The most that is lost to the leaver by fees that stay: the part of them that the market's record gives the buffer, for the shares that go (`shares`). Where no record was read, all that waits counts.
  * A take in a running market pays no more than its request fixed, so no more than the room under that is lost. In whole cents, upwards
  */
 function ownPart(s: StakeView, w: Pick<Waiting, "fees" | "atMost" | "settled">, shares: bigint): bigint {
-  const total = s.pool.pool?.totalShares || 1n, part = (shares * (w.atMost ?? w.fees)) / total, r = s.request;
-  const room = r && !w.settled ? (shares * r.most) / r.shares - (shares * s.pool.cash) / total : part, lost = room < part ? room : part;
-  return lost <= 0n ? 0n : ((lost + CENT - 1n) / CENT) * CENT;
+  return ((share(s, w, shares) + CENT - 1n) / CENT) * CENT;
 }
 /** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
 export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
@@ -147,7 +154,7 @@ const TOKEN_ACCOUNT_BYTES = 165;
 const rentSum = (lamports: number): string => `${(Math.ceil(lamports / 1e5) / 1e4).toFixed(4)} SOL`;
 const accountsSay = (n: number): string => (n === 1 ? "a token account" : `${n} token accounts`);
 /** said when the wallet is asked */
-export const opensSays = (o: Opened): string => `Your wallet also pays about ${rentSum(o.lamports)} to open ${accountsSay(o.n)} for the fee payout, and does not get that back.`;
+export const opensSays = (o: Opened): string => `Your wallet also pays up to ${rentSum(o.lamports)} to open ${accountsSay(o.n)} for the fee payout, and does not get that back.`;
 /** instead of a close of a used-up stake that would cost its owner more SOL than it returns */
 export const costsMore = (o: Opened, back: number): string => `The fees waiting in this market would have to be paid out first, and that opens ${accountsSay(o.n)} at your cost: about ${rentSum(o.lamports)}, and closing returns about ${rentSum(back)}. Nothing was sent. Try again once those fees have been paid out.`;
 /** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
@@ -156,8 +163,8 @@ export type Alone = boolean | "refused";
 const PART_MS = 8_000, PAYOUT_MS = 12_000;
 /**
  * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. The way out does not hang on
- * that payout: one that cannot be read or made is left out and the plan says `feesStay`. Where none of what waits would be the leaver's, no payout is put in front: it would cost them the accounts
- * it opens and bring them nothing. `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares.
+ * that payout: one that cannot be read or made is left out and the plan says `feesStay`. Where none of the buffer's part would be the leaver's, no payout is put in front, and none that would open accounts at their
+ * cost where it brings them nothing (a fund under the Launcher's line, a take that pays what its request fixed anyway). `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares.
  * `goes`: the shares that the step takes out or asks for, where that is not all that was asked for before, or all of the receipt
  */
 async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: Alone, step: (now: StakeView) => Promise<EnginePlan>, closing = false, goes?: bigint): Promise<OutPlan> {
@@ -167,7 +174,10 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   let left = alone === "refused";
   // (a close counts all that waits, as the program does before it gives shares up: buffer-end.md, 516. The others what the market's record gives the buffer, where it was read)
   const none = !!w?.fees && (s.receipt.shares * (closing ? w.fees : (w.atMost ?? w.fees))) / (s.pool.pool?.totalShares || 1n) === 0n;
-  const pay = alone || none || !w?.fees ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
+  let pay = alone || none || !w?.fees ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
+  // one that would open accounts at the leaver's cost and bring them nothing is left out too (one that opens none costs them nothing, and goes as before). What it brings: what a payout now puts into the fund (where the line that says so was not read, what the record gives the buffer), and of a
+  // request that still counts no more than its room. A request counts unless the market is settled and the Launcher of now may be there
+  if (pay?.opens && !closing && share(s, { fees: w!.fees, atMost: w!.unreadPart ? w!.atMost : (w!.toBuffer ?? w!.atMost), settled: w!.resolved || (!!w!.settled && !!w!.unread) }, goes ?? s.request?.shares ?? s.receipt.shares) === 0n) pay = null;
   const stays = !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
   if (stays && hangs) throw new Error(NEEDS_PAYOUT);
   if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
@@ -180,8 +190,12 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   if (!pay) return plan;
   const accounts = pay.opens ? { n: pay.opens, lamports: pay.opens * (await rentFor(ctx.conn, TOKEN_ACCOUNT_BYTES)) } : undefined;
   // the press that is there for the SOL does not cost more SOL than it returns
-  // what comes back is what the receipt holds, which can be more than an account of its size costs now
-  if (closing && accounts) { const held = read?.account(s.address)?.lamports, back = held ?? (await rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)); if (accounts.lamports >= back) throw new Error(costsMore(accounts, back)); }
+  // what comes back is what the receipt holds, which can be more than an account of its size costs now. A rent that no node has said is the app's upper figure: no close is held back on that,
+  // only on the lowest the accounts can cost
+  if (closing && accounts) {
+    const held = read?.account(s.address)?.lamports, back = held ?? (await rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)), cost = rentWasSaid() ? accounts.lamports : accounts.n * rentLeast(TOKEN_ACCOUNT_BYTES);
+    if (cost >= back) throw new Error(costsMore({ n: accounts.n, lamports: cost }, back));
+  }
   const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}), ...(accounts ? { accounts } : {}) };
   return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
