@@ -34,7 +34,7 @@ function inPage({ address, pub, think }) {
     const u = String(a[0]?.url ?? a[0]); if (!u.includes("/api/rpc")) return f0(...a);
     let m = "?"; try { const j = JSON.parse(a[1].body); m = (Array.isArray(j) ? j : [j]).map((x) => x.method + (x.params?.[1]?.minContextSlot ? "@" : "")).join("+"); } catch {}
     const at = Date.now(); try { const r = await f0(...a); const c = r.clone(); c.text().then((t) => window.__marks.push(["rpc", at, m, Date.now() - at, r.status, m === "getSignatureStatuses" ? (t.match(/"confirmationStatus":"(\w+)"/)?.[1] ?? "none") : ""])); return r; } catch (e) { window.__marks.push(["rpc", at, m, Date.now() - at, "failed", ""]); throw e; } };
-  const S = WebSocket.prototype.send; WebSocket.prototype.send = function (x) { if (typeof x === "string" && x.includes('"t":"order"')) { window.__mark("order-out", this.url); if (!this.__heard) { this.__heard = true; this.addEventListener("message", (e) => { const s = String(e.data), t = s.match(/"t":"(no|sent|done|failed)"/)?.[1]; if (t) window.__mark("server-" + t, s.slice(0, 160)); }); } } return S.call(this, x); };
+  const S = WebSocket.prototype.send; WebSocket.prototype.send = function (x) { if (typeof x === "string" && x.includes('"t":"order"')) { window.__mark("order-out", this.url); if (!this.__heard) { this.__heard = true; this.addEventListener("message", (e) => { const s = String(e.data), t = s.match(/"t":"(no|sent|done|failed)"/)?.[1]; if (t) window.__mark("server-" + t, s.slice(0, 600)); }); } } return S.call(this, x); };
   document.addEventListener("click", (e) => { const b = e.target.closest?.("button,[role=button]"); if (b) window.__mark("click", (b.dataset.testid || "") + " " + b.innerText.trim().replace(/\s+/g, " ").slice(0, 60)); }, true);
   let last = ""; const look = () => { const s = [...document.querySelectorAll("[data-testid=seat-status]")].at(-1), k = s ? (s.dataset.stage || s.dataset.kind) + "|" + s.innerText.replace(/\s+/g, " ").slice(0, 160) : ""; if (k !== last) { last = k; if (s) window.__mark("st:" + (s.dataset.stage || s.dataset.kind), s.innerText.replace(/\s+/g, " ").slice(0, 160)); }
     const t = [...document.querySelectorAll("[role=status],[role=alert],[data-sonner-toast]")].map((x) => x.innerText?.trim().replace(/\s+/g, " ")).filter((x) => x && /\bIn \d/.test(x)).at(-1); if (t && t !== window.__toast) { window.__toast = t; window.__mark("toast", t.slice(0, 200)); } };
@@ -75,7 +75,9 @@ async function closeAll(d, n) {
     await p.waitForFunction(() => window.__marks.some((x) => x[0] === "wallet-done"), null, { timeout: 40_000 }).catch(() => {}); await sleep(9000); await p.keyboard.press("Escape").catch(() => {}); await sleep(500); } catch (e) { console.log(d.name, "close", n, String(e).slice(0, 200)); await shot(d, `close-${n}`); }
 }
 for (const d of desks) await openPage(d);
-for (const d of desks) await press(d, "first", 0);
-for (let n = 1; n <= N; n++) for (const d of n % 2 ? desks : [...desks].reverse()) { await press(d, "add", n); await sleep(2500); }
-for (let n = 1; n <= F; n++) for (const d of desks) { await d.page.evaluate(() => { window.__marks = []; }); await closeAll(d, n); await press(d, "new", n); await sleep(2500); }
+/** one that the browser could not make is written down with a picture, and the others go on */
+const go = (d, kind, n) => press(d, kind, n).catch(async (e) => { put({ ev: "stopped", name: d.name, kind, n, why: String(e).slice(0, 400), button: await d.page.locator("[data-testid=seat-submit]").filter({ visible: true }).first().innerText().catch(() => null) }); console.log(d.name, kind, n, "stopped", String(e).slice(0, 200)); await shot(d, `${kind}-${n}-stopped`); });
+for (const d of desks) await go(d, "first", 0);
+for (let n = 1; n <= N; n++) for (const d of n % 2 ? desks : [...desks].reverse()) { await go(d, "add", n); await sleep(2500); }
+for (let n = 1; n <= F; n++) for (const d of desks) { await d.page.evaluate(() => { window.__marks = []; }); await closeAll(d, n); await go(d, "new", n); await sleep(2500); }
 for (const d of desks) { await d.ctx.storageState({ path: `${STATE}/${d.name}-storage.json` }).catch(() => {}); await d.browser.close(); }

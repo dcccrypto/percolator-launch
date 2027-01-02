@@ -17,7 +17,7 @@ jobs:
           path: base
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: 3defebbcaa150009bab16b02cceaec7328c1b185
+          ref: eb8540e0fcb6bc78574656bf4767bbd7caf2ce44
           path: head
       - run: npm install -g pnpm@9
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
