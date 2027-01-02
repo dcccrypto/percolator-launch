@@ -222,6 +222,7 @@ export const NO_CAP = "This market's limit is 0 just now (a new market's is stil
 export const CLOSE_AT_LIMIT = "This market is at its limit, so the price servers did not take this close. Nothing happened. You can close with your wallet.";
 /** the page has only just asked: no order can be filled before two have answered */
 export const ASKING = "Asking the price servers about this market. Openings start when they answer.";
+export const ONE_ANSWERS = "Only one price server has answered for this market. Openings start when a second one does.";
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
 /** nothing can be filled now: why, and what is left to do */
 export const awayText = (unknown: boolean | undefined, holds: boolean): string =>

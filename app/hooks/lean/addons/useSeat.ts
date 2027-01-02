@@ -468,4 +468,4 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
 /** the program lets less go than was asked for: the position needs more behind it by now */
 const tooMuchOut = (e: unknown): boolean => errorCodeOf(e) === 1025 || (e as { code?: unknown } | null)?.code === 1025 || /\b1025\b|leverage limit/.test(e instanceof Error ? e.message : String(e));
 const afterPaint = (f: () => void) => { if (typeof requestAnimationFrame === "undefined") f(); else requestAnimationFrame(() => setTimeout(f, 0)); };
-const same = (a: LaneState, b: LaneState) => a.alive === b.alive && a.away === b.away && !a.unknown === !b.unknown && !a.quiet === !b.quiet && a.capUsd === b.capUsd && a.minUsd === b.minUsd && a.prices.join() === b.prices.join() && a.slot === b.slot;
+const same = (a: LaneState, b: LaneState) => a.alive === b.alive && a.away === b.away && !a.unknown === !b.unknown && !a.quiet === !b.quiet && !a.one === !b.one && a.capUsd === b.capUsd && a.minUsd === b.minUsd && a.prices.join() === b.prices.join() && a.slot === b.slot;

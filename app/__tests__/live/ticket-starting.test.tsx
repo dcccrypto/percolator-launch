@@ -39,7 +39,7 @@ describe("Buy just after a launch", () => {
   it("is not ready before two price servers have answered for the market", () => {
     const { lane, shut } = open();
     show(lane.state(pool)); expect(button().disabled).toBe(true); expect(button().textContent).toContain("Waiting for the price");
-    ready(0); show(lane.state(pool)); expect(button().disabled).toBe(true);
+    ready(0); show(lane.state(pool)); expect(button().disabled).toBe(true); expect(button().textContent).toContain("Waiting for a second price server"); expect(stop()).toContain("Only one price server has answered");
     ready(1); show(lane.state(pool)); expect(button().disabled).toBe(false); expect(button().textContent).toMatch(/^Buy \$\d+\.\d\d NEET$/); expect(stop()).toBe("");
     shut();
   });
