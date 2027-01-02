@@ -23,7 +23,7 @@ const asked = (page: string) => {
 const SLAB = "54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC";
 
 describe("early asks", () => {
-  it.each([["/create", "/create", 1], [`/trade/${SLAB}`, "/trade/:slab(", 2]])("%s: each preload is a fetch without credentials of others, for what the script asks, and nothing else", async (page, source, n) => {
+  it.each([["/create", "/create", 1], ["/stake", "/stake", 1], [`/trade/${SLAB}`, "/trade/:slab(", 2]])("%s: each preload is a fetch without credentials of others, for what the script asks, and nothing else", async (page, source, n) => {
     const rule = (await links("lean")).filter((r) => r.source.startsWith(source));
     expect(rule).toHaveLength(1);
     // opening the page only: a page the router fetches ahead must not ask

@@ -72,6 +72,8 @@ export interface HeadFile { v: 1; at: number; seenAt?: number; head?: MarketHead
 
 /** GET /api/lean/snapshot?bars=<market>: the newest bars of the chart's own history as a drawing, 2 to 5 KB. `at` = when they were read from their source. No `pic` = no bars. To look at only */
 export interface BarsFile { v: 1; at: number; seenAt?: number; k?: string; kind?: "dex" | "index"; pic?: Picture }
+/** GET /api/lean/snapshot?funds=1: the insurance funds as /stake lists them, for its first picture (stake-first.ts): k = market, n = name, m = what the fund holds, s = its share of the fees, as the page writes them. `away` = how many wait behind the press. To look at only */
+export interface FundsFile { v: 1; at: number; seenAt?: number; funds?: { k: string; n: string; m: string; s: string }[]; away?: number; unread?: true }
 /** bars read longer ago than this are not drawn at all; younger ones are drawn with the time they were read */
 export const BARS_MAX_AGE_MS = 15 * 60_000;
 /** our own price line stands in for the bars once it is known that there are none, or when they are not here after this long */
@@ -302,6 +304,10 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
   // the HTML holds the frame twice while it is streamed (the route's loading page and the page's own), one of them out of sight: each is filled by its own count
   + `for(n=0;n<c.length;n++){L=c[n].querySelectorAll("[data-early-token]");for(i=0;i<L.length;i++){a=L[i];h=t[i];if(!h||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(h.m)){a.style.display="none";continue}a.style.display="";f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){m=f[j].getAttribute("data-early");if(m==="i"){f[j].setAttribute("data-letter",(/[A-Za-z0-9]/.exec(h.s)||["?"])[0].toUpperCase());if(!f[j].firstChild){v=document.createElement("img");v.alt="";v.width=v.height=32;v.className="absolute inset-0 h-full w-full rounded-full object-cover";v.onerror=function(){this.remove()};v.src="/api/lean/token-icon/"+h.m;f[j].appendChild(v)}continue}f[j].textContent=h[m]||"";if(m==="c"&&h.d)f[j].setAttribute("data-dir",h.d)}`
   + `v=a.querySelector("[data-early-pick]");v.setAttribute("data-mint",h.m);v.setAttribute("aria-label","Pick "+h.s);v.setAttribute("aria-pressed",String(b.picked===h.m))}}return document.readyState==="loading"?0:c.length}`
+  // /stake (components/lean/app/StakeFrame): the insurance funds' rows with the time they were read, text only. Older than a page accepts: nothing is written
+  + `if(/^\\/stake\\/?$/.test(location.pathname)){var F=b.fundsIn;if(!F||!F.funds||!(Date.now()-(F.seenAt||F.at)<${MAX_TOTAL_AGE_MS}))return 1;var B=document.querySelectorAll("[data-early-funds]"),n,k;t=new Date(F.seenAt||F.at);`
+  + `for(n=0;n<B.length;n++){e=B[n].querySelectorAll("[data-early-fund]");for(i=0;i<e.length;i++){a=e[i];h=F.funds[i];a.style.display=h?"":"none";if(!h)continue;f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){k=f[j].getAttribute("data-early");f[j].textContent=h[k]||"";if(k==="n")f[j].setAttribute("href","/trade/"+h.k)}}`
+  + `B[n].querySelector("[data-early-funds-asof]").textContent="Read at "+("0"+t.getHours()).slice(-2)+":"+("0"+t.getMinutes()).slice(-2)+". "+(F.away?F.away+(F.away===1?" fund":" funds")+" with less than $0.01 not shown. ":"")+(F.unread?"Some insurance funds could not be read. ":"");B[n].setAttribute("data-painted","")}return B.length}`
   + `var r=b.list&&b.list.rows?b.list:s;if(r&&r.rows&&/^\\/(markets\\/?)?$/.test(location.pathname)){if(!(Date.now()-(r.seenAt||r.at)<${MAX_TOTAL_AGE_MS}))return 1;e=document.querySelectorAll("[data-early-row]");`
   + `for(i=0;i<e.length;i++){a=e[i];h=(location.pathname==="/"&&r.home||r.rows)[i];if(!h){a.style.display="none";continue}a.setAttribute("href","/trade/"+h.k);a.setAttribute("data-painted","");f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){v=h[f[j].getAttribute("data-early")]||"";f[j].textContent=v;if(v)f[j].setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}}return e.length}`
   + `var H=b.head&&b.head.head,z=H?b.head:s;m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);`
@@ -320,7 +326,7 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
   // a token pressed in the /create frame is kept, and the page takes it over (early-create.ts)
   + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-pick]"),m=t&&t.getAttribute("data-mint");if(!m)return;b.pick=b.picked=m;var e=document.querySelectorAll("[data-early-pick]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(e[i]===t))});`
   + `b.go=function(){var n=0;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()};b.snap.then(function(j){b.file=j;b.go()});`
-  + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});if(b.bars){b.bars.then(function(j){b.pic=j;b.barsIn=1;b.go()});setTimeout(b.go,${LINE_WAIT_MS})}if(b.trend){b.trend.then(function(j){b.trending=j;b.trendAt=(window.${ASKED}||{}).trendAt||Date.now();b.go()});document.addEventListener("DOMContentLoaded",function(){b.go()})}`;
+  + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});if(b.bars){b.bars.then(function(j){b.pic=j;b.barsIn=1;b.go()});setTimeout(b.go,${LINE_WAIT_MS})}if(b.funds){b.funds.then(function(j){b.fundsIn=j;b.go()});document.addEventListener("DOMContentLoaded",function(){b.go()})}if(b.trend){b.trend.then(function(j){b.trending=j;b.trendAt=(window.${ASKED}||{}).trendAt||Date.now();b.go()});document.addEventListener("DOMContentLoaded",function(){b.go()})}`;
 
 /** this browser's wallet had open positions the last time (components/lean/shell/held.ts): the room for their bar is there from the first picture */
 export const HELD_KEY = "lean-held", HELD_ATTR = "data-held";
@@ -328,16 +334,16 @@ const HELD = `try{if(localStorage.getItem(${js(HELD_KEY)}))document.documentElem
 
 /** one of the site's own files, asked for with a time limit of `l` ms; `seenAt` = this device's time of its reads, taken as it arrives. Plain ES5, for the two <head> scripts */
 const GET = `function(u,l){return(window.AbortSignal&&AbortSignal.timeout?fetch(u,{signal:AbortSignal.timeout(l||8000)}):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})}`;
-/** head and bars are counted from the start of the page, before the style sheets: that much longer is waited for them. Nothing of the app waits for either */
+/** head, bars and funds are counted from the start of the page, before the style sheets: that much longer is waited for them. Nothing of the app waits for any of them */
 const EARLY_LIMIT_MS = 12_000;
-const TRADE_PATH = `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);`, CREATE_PATH = `/^\\/create\\/?$/.test(location.pathname)`;
+const STAKE_PATH = `/^\\/stake\\/?$/.test(location.pathname)`, TRADE_PATH = `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);`, CREATE_PATH = `/^\\/create\\/?$/.test(location.pathname)`;
 
 /**
- * The first inline <head> script, a module marked async: such a script does not wait for the style sheets, which the one below (bootScript) does. It asks for the three files a page's Link header
+ * The first inline <head> script, a module marked async: such a script does not wait for the style sheets, which the one below (bootScript) does. It asks for the files a page's Link header
  * can name (next.config.ts), and bootScript takes what was asked. WebKit does not hand a preloaded answer to a later fetch, so without this they are asked for after the style sheets.
  */
 export function earlyScript(): string {
-  return `try{if(!window.${BOOT}){var g=${GET};${TRADE_PATH}var a=window.${ASKED}={head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||""),${EARLY_LIMIT_MS}):0,bars:t?g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||""),${EARLY_LIMIT_MS}):0,trend:${CREATE_PATH}?g(${js(QUALIFYING_PATH)}):0};if(a.trend)a.trend.then(function(){a.trendAt=Date.now()})}}catch(e){}`;
+  return `try{if(!window.${BOOT}){var g=${GET};${TRADE_PATH}var a=window.${ASKED}={head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||""),${EARLY_LIMIT_MS}):0,bars:t?g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||""),${EARLY_LIMIT_MS}):0,trend:${CREATE_PATH}?g(${js(QUALIFYING_PATH)}):0,funds:${STAKE_PATH}?g(${js(SNAPSHOT_PATH + "?funds=1")},${EARLY_LIMIT_MS}):0};if(a.trend)a.trend.then(function(){a.trendAt=Date.now()})}}catch(e){}`;
 }
 
 /** the inline <head> script: starts the fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
@@ -345,5 +351,5 @@ export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
   // a time limit: a request that never ends would hold the page's first reads back for good
   return `${HELD}try{var g=${GET};var A=window.${ASKED}||{};`
-    + `${TRADE_PATH}var b=window.${BOOT}={t0:Date.now(),stats:/^\\/markets\\/?$/.test(location.pathname)?g(${js(STATS_PATH)}):0,bars:t?A.bars||g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||"")):0,trend:${CREATE_PATH}?A.trend||g(${js(QUALIFYING_PATH)}):0,head:t?A.head||g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
+    + `${TRADE_PATH}var b=window.${BOOT}={t0:Date.now(),stats:/^\\/markets\\/?$/.test(location.pathname)?g(${js(STATS_PATH)}):0,bars:t?A.bars||g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||"")):0,trend:${CREATE_PATH}?A.trend||g(${js(QUALIFYING_PATH)}):0,head:t?A.head||g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,funds:${STAKE_PATH}?A.funds||g(${js(SNAPSHOT_PATH + "?funds=1")}):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
 }

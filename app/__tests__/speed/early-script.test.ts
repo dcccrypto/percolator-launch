@@ -32,12 +32,13 @@ describe("the early asks", () => {
     [`/trade/${SLAB}`, [HEAD, BARS]],
     ["/trade", [`${SNAPSHOT_PATH}?head=`, `${SNAPSHOT_PATH}?bars=`]],
     ["/create", [QUALIFYING_PATH]],
+    ["/stake", [`${SNAPSHOT_PATH}?funds=1`]],
   ])("%s: asked by the first script, and not again by the one after it", (page, files) => {
     at(page); const s = serve({});
     early(); expect(s.asked()).toEqual(files);
     boot(); for (const f of files) expect(s.of(f)).toBe(1);
   });
-  it.each(["/", "/markets", "/stake", "/portfolio", "/trade/a/b"])("%s: the first script asks for nothing", (page) => {
+  it.each(["/", "/markets", "/portfolio", "/stake/a", "/trade/a/b"])("%s: the first script asks for nothing", (page) => {
     at(page); const s = serve({});
     early(); expect(s.asked()).toEqual([]);
   });

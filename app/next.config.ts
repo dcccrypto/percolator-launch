@@ -180,9 +180,9 @@ const nextConfig = {
         source: "/charting_library/bundles/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
-      // The first data of two pages, asked for as soon as the answer's headers are in: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts).
+      // The first data of three pages, asked for as soon as the answer's headers are in: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts).
       // A header and not a <link> in the page: the router fetches pages ahead from other pages, and a <link> there would be acted on; a header is only on a page that is opened.
-      ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab", "/api/lean/snapshot?bars=:slab"]].map(([source, ...files]) => ({
+      ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/stake", "/api/lean/snapshot?funds=1"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab", "/api/lean/snapshot?bars=:slab"]].map(([source, ...files]) => ({
         source: source!,
         // and only on an answer to opening the page: the browser acts on this header for a page fetched ahead too. And only to an engine that hands such an answer to the script's
         // fetch: WebKit (every browser on an iPhone) asks a second time, so there the <head> script asks alone (lib/engine/snapshot.ts earlyScript)
