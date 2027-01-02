@@ -2,7 +2,7 @@
 name: Trade page timing
 on:
   push:
-    branches: [measure/chart-later-0102]
+    branches: [measure/app-start-0102]
 permissions:
   contents: read
 jobs:
