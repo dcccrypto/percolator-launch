@@ -1,8 +1,8 @@
 # Builds each commit of measure/targets as a Lean build and times them in turn on a throttled phone. Not for merging.
-name: Safari and stake timing
+name: Trade page timing
 on:
   push:
-    branches: [measure/safari-stake-0102]
+    branches: [measure/chart-later-0102]
 permissions:
   contents: read
 jobs:
@@ -58,24 +58,3 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "out-${{ strategy.job-index }}", path: "out/**" }
-  mac:
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
-    permissions: { contents: read, actions: read }
-    runs-on: macos-15
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        v: [h1, h2]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - run: npm install -g pnpm@9
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 22 }
-      - uses: actions/download-artifact@v4
-        with: { path: art, run-id: "${{ needs.plan.outputs.reuse || github.run_id }}", github-token: "${{ github.token }}" }
-      - run: bash measure/mac.sh "${{ matrix.v }}"
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: "mac-${{ matrix.v }}", path: "out/**" }
