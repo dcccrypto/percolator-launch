@@ -130,6 +130,14 @@ const opsOn = (t: Tx, program: PublicKey, seat: PublicKey, op: keyof typeof OP_S
   const keys = keysOf(t), ours = (t?.transaction?.message?.compiledInstructions ?? []).filter((i) => keys[i.programIdIndex]?.equals(program));
   return ours.flatMap((i, n) => (i.data[0] === op && keys[i.accountKeyIndexes[OP_SEAT[op]]!]?.equals(seat) ? [linesOf(program, t?.meta?.logMessages ?? [], n)] : []));
 };
+/**
+ * The lines that may hold the fill of this seat: those of its own FastFill, which names the seat at the fill's own place (OP_SEAT[14]). A fill made some other way (through another program) is taken
+ * as before */
+const fillLines = (t: Tx, program: PublicKey, seat: PublicKey): string[] => {
+  const mine = opsOn(t, program, seat, 14); if (mine.length) return mine.flat();
+  const keys = keysOf(t), others = (t?.transaction?.message?.compiledInstructions ?? []).some((i) => keys[i.programIdIndex]?.equals(program) && i.data[0] === 14 && i.accountKeyIndexes[OP_SEAT[14]] !== undefined);
+  return others ? [] : linesOf(program, t?.meta?.logMessages ?? []);
+};
 /** a close that op 16 filled, all of it or a part: it writes `[171, 2, price, contracts, ..]` and no line of a fill, and takes no number */
 const settledIn = (t: Tx, program: PublicKey, seat: PublicKey): { px: bigint; qty: bigint } | null => {
   for (const l of opsOn(t, program, seat, 16)) for (const y of l) { const m = /^Program log: 0xab, 0x2, (0x[0-9a-f]+), (0x[0-9a-f]+), /.exec(y); if (m && BigInt(m[2]) > 0n) return { px: BigInt(m[1]), qty: BigInt(m[2]) }; }
@@ -139,7 +147,7 @@ const settledIn = (t: Tx, program: PublicKey, seat: PublicKey): { px: bigint; qt
 export async function fillIn(conn: Pick<Connection, "getTransaction">, sig: string, seat: PublicKey, program: PublicKey, portfolio?: PublicKey): Promise<{ seq: bigint; px: bigint; qty: bigint; buys: boolean | null; /** the signed order, hex */ order?: string; exit?: boolean } | { others: number; two?: { px: bigint; qty: bigint } }> {
   const t = await readTx(conn, sig);
   if (!t) throw new Error(NOT_THERE);
-  const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = fillEvent(lines), keys = t.transaction.message.staticAccountKeys;
+  const lines = t.meta?.err ? [] : linesOf(program, t.meta?.logMessages ?? []), e = t.meta?.err ? null : fillEvent(fillLines(t, program, seat)), keys = t.transaction.message.staticAccountKeys;
   const by = !e && portfolio ? lines.map((l) => closedBy(l, mark8(portfolio))).filter((x) => x !== null) : [], two = by.find((x) => x.how === 3) ?? (!e && !t.meta?.err ? settledIn(t, program, seat) : null);
   if (!e) {
     // the program's own instructions, and of them those that name this seat where the program looks for it
@@ -158,7 +166,7 @@ const signedBy = (t: Tx, who: PublicKey): boolean => { const m = t?.transaction?
 async function closedBroke(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, core: PublicKey, program: PublicKey, v: Pick<SeatView, "address" | "seat">): Promise<Closed | null> {
   const list = (await conn.getSignaturesForAddress(v.seat.portfolio, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
   for (let i = 0; i < list.length; i += i ? 5 : 1) for (const [j, t] of (await Promise.all(list.slice(i, i + (i ? 5 : 1)).map((s) => readTx(conn, s.signature)))).entries()) {
-    const m = t?.transaction?.message, keys = keysOf(t); if (!t || !m || signedBy(t, v.seat.wallet) || fillEvent(linesOf(program, t.meta?.logMessages ?? []))) return null;
+    const m = t?.transaction?.message, keys = keysOf(t); if (!t || !m || signedBy(t, v.seat.wallet) || fillEvent(fillLines(t, program, v.address))) return null;
     if (m.compiledInstructions.some((x) => x.data[0] === 12 && keys[x.programIdIndex]?.equals(core) && keys[x.accountKeyIndexes[1]!]?.equals(v.seat.portfolio))) return { sig: list[i + j].signature, broke: true, px: 0n, qty: 0n };
   }
   return null;
@@ -187,7 +195,7 @@ async function closedHere(conn: Pick<Connection, "getTransaction" | "getSignatur
       if (x) return { sig: list[i + j].signature, broke: x.how === 2, ...(x.how === 3 ? { two: true } : {}), px: x.px, qty: x.qty, ...(typeof t?.blockTime === "number" ? { time: BigInt(t.blockTime) } : {}) };
       const s = settledIn(t, program, v.address); if (s) { settled = { sig: list[i + j].signature, broke: false, forced: true, px: s.px, qty: s.qty }; continue; }
       // anybody can name the seat in a transaction of their own, and that is no news of it: only what the owner signed, or a fill, came after the close
-      if (!t || fillEvent(lines) || signedBy(t, v.seat.wallet)) return null;
+      if (!t || fillEvent(fillLines(t, program, v.address)) || signedBy(t, v.seat.wallet)) return null;
     }
   }
   return null;

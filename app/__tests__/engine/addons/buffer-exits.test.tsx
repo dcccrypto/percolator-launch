@@ -238,3 +238,13 @@ it("an opening stake, somebody else paid out first: the press sends the step onc
   fireEvent.click(await screen.findByTestId("buffer-take"));
   await waitFor(() => expect(h.sent).toEqual([["payout", "step", "step"], ["step", "step"]]));
 });
+it("the third question's yes reaches a tenth more, as the first two do", async () => {
+  await toldThen(50n * U); waits(65n * U); await again(); waits(84_500_000n); await again(); expect(saidNow()).toContain("if more than $92.95 waits by then");
+  waits(164n * U); await again(); expect(h.sent).toEqual([]); expect(saidNow()).toContain("if more than $180.40 waits by then");
+});
+it("where Deposit waits for something, the row says for what, in Deposit's place; Withdraw stays", async () => {
+  h.stakes = [stake()]; h.payout = front(); h.waiting = { resolved: true };
+  render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} over unlisted="Deposit appears once the market list is read." /></SWRConfig>);
+  expect((await screen.findByTestId("buffer-deposit-waits")).textContent).toBe("Deposit appears once the market list is read.");
+  expect(screen.queryByTestId("buffer-deposit")).toBeNull(); expect(screen.getByTestId("buffer-ask")).toBeTruthy();
+});

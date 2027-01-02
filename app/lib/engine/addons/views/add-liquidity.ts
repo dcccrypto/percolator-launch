@@ -28,7 +28,7 @@ export async function addLiquidityFlow(d: AddonFlowDeps, a: { market: PublicKey;
   const owner = d.wallet.publicKey, st = await readAgain(d, () => read(d.ctx, a.market, owner));
   const problem = addLiquidityProblem(st, owner, a.amount);
   if (problem) throw new Error(problem);
-  const signature = await sendDeposit(d, a.market, "Adding to your vault…", () => planProvide(d.ctx, { creator: owner, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.amount }));
+  const signature = await sendDeposit(d, a.market, "Adding to your vault…", () => planProvide(d.ctx, { creator: owner, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.amount }), read);
   depositDone(a.market, signature); // confirmed: the next press is another deposit, not this one again
   return { signature };
 }

@@ -106,6 +106,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth" className={`${geist.variable} ${jetbrainsMono.variable} ${outfit.variable} ${geistRest.variable} ${jetbrainsMonoRest.variable} ${outfitRest.variable}`}>
       <head>
+        {/* The first script of the page: the reads the page's headers name. A module marked async runs at once; a classic script, as all below, waits for the style sheets, and one that stood before this would hold it back too (earlyScript). */}
+        {isLeanEngine() ? <script id="lean-early" type="module" async dangerouslySetInnerHTML={{ __html: earlyScript() }} /> : null}
         {/* suppressHydrationWarning: browsers blank the nonce content attribute after
             parsing (nonce hiding), so React's hydration diff always sees nonce="" vs
             the server value and logs a mismatch error on every load. The nonce itself
@@ -131,11 +133,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           // Lean builds (ux-speed-1223): no price feed, so the blocking request to /api/runtime-config (a serverless call before hydration, 0.3-1.2 s) is not made; the
           // client reads the build-time NEXT_PUBLIC_WS_URL (unset on Lean = feed off), the value the route answered with. The same head script starts the two
           // fetches the first reads need (deployment manifest, first-read snapshot) before the JS is parsed (lib/engine/snapshot.ts).
-          // First the reads the page's headers name, in a module script marked async: it runs at once, the one after it waits for the style sheets (earlyScript).
-          <>
-            <script id="lean-early" type="module" async dangerouslySetInnerHTML={{ __html: earlyScript() }} />
-            <script id="lean-boot" dangerouslySetInnerHTML={{ __html: bootScript(leanDeploymentInline() ? undefined : leanDeploymentUrl()) }} />
-          </>
+          <script id="lean-boot" dangerouslySetInnerHTML={{ __html: bootScript(leanDeploymentInline() ? undefined : leanDeploymentUrl()) }} />
         ) : (
           <Script id="percolator-runtime-config" src={RUNTIME_CONFIG_PATH} strategy="beforeInteractive" />
         )}
