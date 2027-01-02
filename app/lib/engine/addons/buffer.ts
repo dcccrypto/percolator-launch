@@ -97,7 +97,7 @@ export const FEES_STAY = "The fees waiting in this market could not be paid out 
 export const HELD_BY_FEES = "Fees still wait in this market and could not be paid out just now: the SOL of your receipt can come back once they are. Nothing was sent.";
 export const NEEDS_PAYOUT = "What your stake here is worth is in the fees that wait in this market, and they could not be paid out just now. Nothing was sent.";
 /** read before the wallet opens on a way out without the payout: the person then presses again, or not. `waiting`: what waits in the market at this press; `own`: the most of it that would be paid to the leaver now, in whole cents */
-export const feesStayFirst = (waiting: bigint, own: bigint, upTo: bigint = mostLeft(waiting), ownUpTo: bigint = mostLeft(own)): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. ${own === 0n ? "None of them would be paid to you with this." : `Up to ${usdText(own)} of them would be yours, and that stays in the market.`} Press again within 2 minutes to go on without them: if more than ${usdText(upTo)} waits by then, ${ownUpTo < upTo ? `or more than ${usdText(ownUpTo)} of it would be yours, ` : ""}you are asked again. Nothing was sent.`;
+export const feesStayFirst = (waiting: bigint, own: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. ${own === 0n ? "None of them would be paid to you with this." : `Up to ${usdText(own)} of them would be yours, and that stays in the market.`} Press again within 2 minutes to go on without them: if more than ${usdText(mostLeft(waiting))} waits by then, ${mostLeft(own) < mostLeft(waiting) ? `or more than ${usdText(mostLeft(own))} of it would be yours, ` : ""}you are asked again. Nothing was sent.`;
 /** the same of a way out that has gone, with what waited at its press */
 export const feesStayed = (waiting: bigint): string => (waiting < CENT ? FEES_STAY : `The ${usdText(waiting)} of fees waiting in this market could not be paid out first. They stay in the market, and none of them is in this.`);
 /** how long after the question the yes stands */
@@ -106,16 +106,10 @@ export const AGREED_MS = 120_000;
 export const mostLeft = (waiting: bigint): bigint => { const more = waiting / 10n; return ((waiting + (more > 10n * CENT ? more : 10n * CENT) + CENT - 1n) / CENT) * CENT; };
 /**
  * The yes to `feesStayFirst`: one way out of one stake, asked `at`, while no more than `upTo` waits in the market and no more than `own` of it would be the leaver's. It holds until a press of it
- * has gone through. `of`, `fund`: what waited at the question, and what of that the market's record gives the buffer (null: not read). `asked`: which question in a row this one was
+ * has gone through. `of`, `fund`: what waited at the question, and what of that the market's record gives the buffer (null: not read)
  */
-export interface Yes { at: number; upTo: bigint; own: bigint; of: bigint; fund: bigint | null; asked?: number }
-/**
- * From the third question in a row on, each asked while the yes before it did not reach: up to twice what is there now. Fees that come in no faster than between the last two presses then stay
- * under it, so leaving does not hang on trading between two presses
- */
-const WIDE_FROM = 3;
-const twice = (waiting: bigint): bigint => { const two = ((2n * waiting + CENT - 1n) / CENT) * CENT, one = mostLeft(waiting); return two > one ? two : one; };
-export class FeesStayFirst extends Error { readonly yes: Omit<Yes, "at">; constructor(waiting: bigint, own: bigint, fund: bigint | null = null, asked = 1) { const cover = asked >= WIDE_FROM ? twice : mostLeft; super(feesStayFirst(waiting, own, cover(waiting), cover(own))); this.yes = { upTo: cover(waiting), own: cover(own), of: waiting, fund, asked }; } }
+export interface Yes { at: number; upTo: bigint; own: bigint; of: bigint; fund: bigint | null }
+export class FeesStayFirst extends Error { readonly yes: Omit<Yes, "at">; constructor(waiting: bigint, own: bigint, fund: bigint | null = null) { super(feesStayFirst(waiting, own)); this.yes = { upTo: mostLeft(waiting), own: mostLeft(own), of: waiting, fund }; } }
 /** the leaver's part at this press, to hold against the yes. Where the buffer's part is not read now and was at the question, it is the same part of what waits now: the record's split is for good */
 const ownNow = (p: OutPlan, yes: Yes): bigint => (p.fund === null && yes.fund != null ? p.ownOf!((yes.fund * p.waiting! + yes.of - 1n) / yes.of) : p.own!);
 /**
@@ -184,7 +178,7 @@ export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alon
   const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan; leaves?: bigint } = {};
   const ready = async (alone: Alone): Promise<OutPlan> => {
     const p = await make(alone);
-    if (p.feesStay && (!yes || p.waiting! > yes.upTo || ownNow(p, yes) > yes.own)) throw new FeesStayFirst(p.waiting!, p.own!, p.fund, yes ? (yes.asked ?? 1) + 1 : 1);
+    if (p.feesStay && (!yes || p.waiting! > yes.upTo || ownNow(p, yes) > yes.own)) throw new FeesStayFirst(p.waiting!, p.own!, p.fund);
     built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; return p;
   };
   const say = d.onStatus, from: AddonFlowDeps = say ? { ...d, onStatus: (m) => say(m === label && built.leaves !== undefined ? `${built.leaves < CENT ? "Fees" : `${usdText(built.leaves)} of fees`} stay in the market. ${m}` : m) } : d;
