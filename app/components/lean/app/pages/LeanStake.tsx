@@ -29,7 +29,7 @@ import { unlistedWhy } from "@/lib/engine/addons/views/user-price";
 import { othersMarket } from "@/lib/engine/addons/views/opening-stake";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { DeploymentGate, LookNote } from "../ui";
-import { EarlyFunds, FUND_COLUMNS, LOADING_ROWS, StakeFrame } from "../StakeFrame";
+import { EarlyAsOf, EarlyFunds, FUND_COLUMNS, LOADING_ROWS, StakeFrame } from "../StakeFrame";
 import { useNamed } from "./portfolio/names";
 
 type Week = ReturnType<typeof feesOfWeek>;
@@ -109,6 +109,7 @@ export default function LeanStake() {
   const row = rows?.find((r) => r.id === open), chosen = row && { v: row.v, id: row.id, name: row.name, ended: row.ended, feeBps: row.it.margins?.tradeFeeBps }, aside = missing && !listed && whole ? m.at(linked) : undefined;
   const noFund = !missing ? null : !at ? NO_FUND : direct.data?.unread || (direct.error && !direct.data) ? "The fund in this link could not be read. Trying again." : !direct.data ? "Looking for the fund in this link…" : !alone ? (listed && !whole ? BEING_READ : NO_FUND)
     : !listed && its!.shut === "ending" ? FUND_ENDED: listed || !whole ? BEING_READ : aside ? `${aside.unlisted ? unlistedWhy(aside) : "This market is not open."} Its insurance fund does not open from a link. A stake that you have in it is under Your stakes.` : "The fund in this link is there. It opens here once its market is on this site's list.";
+  const failed = (!!read.error && !read.data) || (!!m.error && !items);
   const close = () => { setOpen(null); if (linked) { setLinked(null); const u = new URL(window.location.href); u.searchParams.delete("market"); window.history.replaceState(null, "", u.pathname + u.search); } };
   const [q, setQ] = useState(""), sought = q.trim().toLowerCase();
   const found = sought ? rows?.filter((r) => [r.name, r.id, r.mint ?? ""].some((x) => x.toLowerCase().includes(sought))) : undefined;
@@ -138,12 +139,12 @@ export default function LeanStake() {
         {!wallet ? <Notice testid="stake-connect" action={<ConnectButton />}>Connect a wallet to see your stakes.</Notice>
           : !stakes.data && !stakes.error ? <Card title="Your stakes" testid="stake-mine-loading"><Rows n={1} /></Card>
           : <BufferStakes ctx={ctx} wallet={wallet} balance={account.tokenBalance} named={named} over={(k) => !items || isOverAt(items, k)} unlisted={items ? undefined : m.error ? "Deposit is not offered while the market list can not be read. Trying again." : "Deposit appears once the market list is read."} others={others} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
-        <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
-          {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
+        <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} right={!rows && !failed ? <EarlyAsOf /> : undefined} testid="stake-funds">
+          {failed ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
             : <>
             {noFund ? <p data-testid="stake-no-fund" role="status" className="px-3 pb-3 text-warn">{noFund}{aside && alone ? <> <Link data-testid="stake-its-page" className="underline" href={`/trade/${linked}`}>See the market&apos;s page</Link></> : null}</p> : null}
             <div className="px-3 pb-2"><SearchField testid="fund-search" label="Search funds by token or market address" placeholder="Token or market address" value={q} onChange={setQ} className="max-w-sm" /></div>
-            {/* until the live reads are in, the first picture stands on: its rows and the time they were read (StakeFrame) */}
+            {/* until the live reads are in, the first picture stands on: its rows, and the time they were read beside the title (StakeFrame) */}
             {!rows ? <EarlyFunds /> : <DataTable label="Insurance funds" rows={found ?? (away && !small ? full : rows)} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={LOADING_ROWS}
                 foot={away && !sought ? <Button size="s" kind="quiet" className="-ml-2.5" data-testid="fund-small" aria-expanded={small} onClick={() => setSmall((v) => !v)}>{small ? "Hide" : "Show"} {away} {away === 1 ? "fund" : "funds"} with less than $0.01</Button> : undefined}
                 empty={sought ? <p data-testid="fund-none-found" className="px-3 pb-3 text-soft">No fund matches “{q.trim()}”.</p> : <Empty testid="stake-none" title="No market has an insurance fund yet." action={<ButtonLink href="/create" size="s">Launch a market</ButtonLink>} />} />}

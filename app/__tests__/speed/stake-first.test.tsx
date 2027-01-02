@@ -60,7 +60,7 @@ describe("the rows of the first picture", () => {
 const win = window as unknown as { __LEAN_BOOT__?: Record<string, unknown> };
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-early-fund]")];
 const slot = (r: HTMLElement, what: string) => r.querySelector(`[data-early="${what}"]`)!.textContent;
-const asof = () => document.querySelector("[data-early-funds-asof]")!.textContent;
+const asof = () => document.querySelector("[data-early-funds-asof]")!.textContent, note = () => document.querySelector("[data-early-funds-note]")!.textContent;
 /** the file as it arrives: read `old` ms before it was sent */
 const answer = (old = 0, body: object = fundRows(funds, items)) => () => new Response(JSON.stringify({ v: 1, at: Date.now() - old, ...body }), { headers: { date: new Date().toUTCString(), age: "0" } });
 async function open(reply: () => Response, { frame = true } = {}) {
@@ -84,26 +84,26 @@ describe("the <head> script on /stake", () => {
     const shown = rows().filter((r) => r.style.display !== "none");
     expect(shown.map((r) => [slot(r, "n"), slot(r, "m"), slot(r, "s")])).toEqual([["SOL", "$1,234.00", "–"], ["WIF", "$2.00", "30%"], ["BONK", "$900.00", "30%"]]);
     expect(shown[0]!.querySelector('[data-early="n"]')!.getAttribute("href")).toBe(`/trade/${key(sol)}`);
-    expect(asof()).toBe("Read at 14:05. 1 fund with less than $0.01 not shown. ");
+    expect(asof()).toBe("Read at 14:05"); expect(note()).toBe("1 fund with less than $0.01 not shown. ");
     expect(get.mock.calls.filter((c) => c[0] === FUNDS)).toHaveLength(1);
   });
   it("says that some funds could not be read, where the server could not", async () => {
     vi.useFakeTimers(); await open(answer(0, { ...fundRows(funds, items), unread: true }));
-    expect(asof()).toContain("Some insurance funds could not be read.");
+    expect(asof()).toMatch(/, some missing$/); expect(note()).toContain("Some insurance funds could not be read.");
   });
   it.each([
     ["too old", answer(MAX_TOTAL_AGE_MS + 1_000)],
     ["refused", () => new Response("", { status: 503 })],
     ["nonsense", () => new Response("<html>")],
     ["half an answer", () => new Response(JSON.stringify({ v: 1, at: Date.now() }))],
-  ])("an answer that is %s writes nothing: the frame goes on saying that the funds are loading", async (_, reply) => {
+  ])("an answer that is %s writes nothing: the frame goes on saying that it is loading", async (_, reply) => {
     vi.useFakeTimers(); await open(reply);
-    expect(rows().map((r) => slot(r, "m"))).toEqual(rows().map(() => "")); expect(asof()).toBe("The insurance funds are loading.");
+    expect(rows().map((r) => slot(r, "m"))).toEqual(rows().map(() => "")); expect(asof()).toBe("Loading…");
   });
   it("a node that never answers leaves the frame as it is", async () => {
     vi.useFakeTimers(); window.history.replaceState(null, "", "/stake"); vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
     new Function(bootScript(undefined))(); document.body.innerHTML = renderToString(<StakeFramePage />); await vi.advanceTimersByTimeAsync(20_000);
-    expect(asof()).toBe("The insurance funds are loading.");
+    expect(asof()).toBe("Loading…");
   });
 });
 
@@ -112,7 +112,7 @@ describe("the app on top of the first picture", () => {
     await open(answer(), { frame: false });
     page();
     await waitFor(() => expect(slot(rows()[0]!, "m")).toBe("$1,234.00"));
-    expect(asof()).toMatch(/^Read at \d\d:\d\d\. /); expect(screen.queryByTestId("fund-row")).toBeNull();
+    expect(asof()).toMatch(/^Read at \d\d:\d\d$/); expect(screen.queryByTestId("fund-row")).toBeNull();
   });
   it("a picture older than a page accepts is not drawn again", async () => {
     await open(answer(), { frame: false });
@@ -124,7 +124,7 @@ describe("the app on top of the first picture", () => {
     h.items = items;
     page();
     await waitFor(() => expect(screen.getAllByTestId("fund-row")).toHaveLength(3));
-    expect(screen.queryByTestId("stake-early-funds")).toBeNull();
+    expect(screen.queryByTestId("stake-early-funds")).toBeNull(); expect(screen.queryByTestId("stake-early-asof")).toBeNull();
     expect(screen.getAllByTestId("fund-row").map((r) => r.getAttribute("data-market"))).toEqual(ids(fundRows(funds, items).funds));
   });
 });

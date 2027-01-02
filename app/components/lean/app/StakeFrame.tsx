@@ -2,7 +2,7 @@
 
 /**
  * /stake before the app is there, and until its own reads are in: the title, the place of the wallet's stakes, and the insurance funds' table with empty slots. It is the server's HTML, and the
- * <head> script writes market, sum and share into the rows as soon as their file has arrived (lib/engine/snapshot.ts, ?funds=1), with the time they were read under them. To look at: nothing
+ * <head> script writes market, sum and share into the rows as soon as their file has arrived (lib/engine/snapshot.ts, ?funds=1), with the time they were read beside the title. To look at: nothing
  * here is pressed, and an old file writes nothing. It is in every page's first code, so it takes nothing of the engine with it.
  */
 import type { FC } from "react";
@@ -45,11 +45,13 @@ const columns: Column<number>[] = [
 ];
 const ROWS = Array.from({ length: LOADING_ROWS }, (_, i) => i);
 
-/** the funds' rows and the line that says when they were read */
+/** when the first picture's funds were read, beside the card's title */
+export const EarlyAsOf: FC = () => <span data-early-funds-asof="" data-testid="stake-early-asof" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "Loading…" }} className="text-label text-soft" />;
+/** the funds' rows, and under them what is left out of them */
 export const EarlyFunds: FC = () => (
   <div ref={paintEarly} data-early-funds="" data-testid="stake-early-funds" aria-busy="true" suppressHydrationWarning>
     <DataTable label="Insurance funds" rows={ROWS} columns={columns} rowKey={String} rowProps={() => ({ "data-early-fund": "" })} />
-    <p data-early-funds-asof="" data-testid="stake-early-asof" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "The insurance funds are loading." }} className="border-t border-line px-3 py-2 text-label text-soft" />
+    <p data-early-funds-note="" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "" }} className="border-t border-line px-3 py-2 text-label text-soft [&:empty]:hidden" />
   </div>
 );
 
@@ -58,7 +60,7 @@ export const StakeFrame: FC = () => (
   <div className="flex min-h-dvh flex-col gap-1">
     {/* whether a wallet will connect is not known here: words that hold either way, in the place of the notice or of the wallet's stakes */}
     <Notice testid="stake-early-mine" action={<ConnectButtonPlaceholder />}>Your stakes show once a wallet is connected.</Notice>
-    <Card title={<>Insurance funds <span aria-hidden="true" className="inline-flex size-[15px] items-center justify-center rounded-full border border-line-strong font-sans text-[10px] font-semibold leading-none text-soft">?</span></>}>
+    <Card right={<EarlyAsOf />} title={<>Insurance funds <span aria-hidden="true" className="inline-flex size-[15px] items-center justify-center rounded-full border border-line-strong font-sans text-[10px] font-semibold leading-none text-soft">?</span></>}>
       <div className="px-3 pb-2"><SearchField label="Search funds by token or market address" placeholder="Token or market address" value="" onChange={() => {}} disabled className="max-w-sm" /></div>
       <EarlyFunds />
     </Card>
