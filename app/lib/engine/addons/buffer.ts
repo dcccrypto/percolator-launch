@@ -196,7 +196,7 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   let left = alone === "refused";
   // (a close counts all that waits, as the program does before it gives shares up: buffer-end.md, 516. The others what the market's record gives the buffer, where it was read)
   // Not in an ended market that keeps: Leave is refused while anything is unsplit (1137), whoever's it would be
-  const none = !w?.atEnd && !!w?.fees && (s.receipt.shares * (closing ? w.fees : (w.atMost ?? w.fees))) / (s.pool.pool?.totalShares || 1n) === 0n;
+  const none = !!w?.fees && (s.receipt.shares * (closing ? w.fees : (w.atMost ?? w.fees))) / (s.pool.pool?.totalShares || 1n) === 0n;
   // in an ended market that keeps the stakers' part nothing goes into the buffer, so a request needs no payout in front; a way out does, or the program refuses it (1137)
   const pay = alone || none || !w?.fees || (w.atEnd && asking) ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
   if (w?.atEnd && !asking && !pay && left && w.fees) throw new Error(FEES_FIRST);
@@ -215,7 +215,7 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   // what comes back is what the receipt holds, which can be more than an account of its size costs now. A rent that no node has said is the app's upper figure: no close is held back on that,
   // only on the lowest the accounts can cost
   // Leave pays the part of the kept fees with the close: such a press is not there for the SOL alone
-  if (closing && accounts && feeShare(w?.atEnd, s.receipt.shares, s.pool.pool?.totalShares ?? 0n) < CENT) {
+  if (closing && accounts) {
     const held = read?.account(s.address)?.lamports, back = held ?? (await rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)), cost = rentWasSaid() ? accounts.lamports : accounts.n * rentLeast(TOKEN_ACCOUNT_BYTES);
     if (cost >= back) throw new Error(costsMore({ n: accounts.n, lamports: cost }, back));
   }

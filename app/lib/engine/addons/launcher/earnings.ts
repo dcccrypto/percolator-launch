@@ -13,7 +13,7 @@ import type { AtEnd } from "./at-end";
 import { creatorFeeAccount, nothingThere } from "./fee-account";
 import { minPoolShares, creatorBps, feeParts, isOurBufferPool, parseCfg, parseRecord, type LauncherCfg, type Split } from "./split";
 import { isOurs, launcherRecordRows, ourCfgs, recordOfNow } from "./reads";
-import { launcherVersion } from "../views/programs-now";
+import { launcherVersion, newSharesThere } from "../views/programs-now";
 
 const { launcher: L, riskController: RC } = companions;
 type Account = { owner: PublicKey; data: Uint8Array } | null | undefined;
@@ -133,7 +133,7 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   // the account that holds something is there, whatever this node says, and it is not made here: it need not be the usual one
   const make = (i: number) => (nothingThere(there[i]) && !(i === 1 && rec.kept > 0n) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
   // those that are not the payer's own, whose rent the payer does not see again. One that stands in two places (a creator who is the protocol's owner) is opened once
-  const others = [...owners.flatMap((o, i) => (make(i).length && !o.equals(a.payer) ? [[protocolTok!, bufTok!][i]!] : [])), ...(creator.opens && !rec.creator.equals(a.payer) ? [creator.account] : [])];
+  const others = [...owners.flatMap((o, i) => (nothingThere(there[i]) && !o.equals(a.payer) ? [[protocolTok!, bufTok!][i]!] : [])), ...(creator.opens && !rec.creator.equals(a.payer) ? [creator.account] : [])];
   const opens = new Set(others.map(String)).size;
   return {
     label: "claim your fees", signers: [], ...(opens ? { opens } : {}), ...(creator.once ? { once: creator.once } : {}), ...(creator.account.equals(getAssociatedTokenAddressSync(mint, rec.creator, true)) ? {} : { aside: true }),
@@ -202,8 +202,8 @@ export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId:
     const fees = m.rewardAccrued;
     if (row && rec && keeping.some((c) => c.equals(rec.cfg))) {
       // a config that keeps exists under no Launcher but the one whose floor is 2,000 shares (MIN_POOL_SHARES): which one is there is not asked
-      const pool = m.bufferAuth && fees ? await ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null;
-      const part = fees ? feeParts(rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(true)), pool: false }).buffer : 0n;
+      const [pool, newShares] = await Promise.all([m.bufferAuth && fees ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, fees ? newSharesThere(ctx) : false]);
+      const part = fees ? feeParts(rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer : 0n;
       // its pool's program may count the request's limit also after the end: then the page must not promise more
       return { resolved: false, settled: true, fees, toBuffer: 0n, atMost: fees ? feeParts(rec, fees, { buffer: true, pool: false }).buffer : 0n, atEnd: { record: row.record, cfg: rec.cfg, ...(rec.kept > 0n ? { keptAt: rec.keptAt } : {}), kept: rec.kept + part, unsplit: fees } };
     }

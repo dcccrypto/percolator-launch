@@ -47,7 +47,7 @@ export async function readTogether(ctx: Pick<AddonsContext, "conn" | "lean">, ow
 
 const plus = (v: bigint): bigint => (v > 0n ? v : 0n);
 /** what a stake that was read as `s` is worth with this many shares */
-const worthOf = (s: StakeView, shares: bigint): bigint => (shares === s.receipt.shares ? plus(stakeNow(s)) : s.receipt.shares > 0n ? plus((inFull(s) * shares) / s.receipt.shares) : 0n);
+const worthOf = (s: StakeView, shares: bigint): bigint => (shares === s.receipt.shares ? plus(stakeNow(s)) : s.receipt.shares > 0n ? plus((s.worth * shares) / s.receipt.shares) : 0n);
 /**
  * The wallet and the stakes, to be added up. `together`: the read of both, where there is one. `unsure`: money on its way that is in neither figure, because it is not known where it is
  */
