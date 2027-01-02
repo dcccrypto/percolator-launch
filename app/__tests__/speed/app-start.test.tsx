@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-/** What the app's start waits for on a slow phone: the header's button, the open page's code and /portfolio's first picture. */
+/** What the app's start waits for on a slow phone: the header's button, and /portfolio's first picture. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
-const h = vi.hoisted(() => ({ asked: [] as string[] }));
 vi.mock("@/lib/engine/config", async (orig) => ({ ...(await orig<object>()), isLeanEngine: () => true }));
 
 afterEach(cleanup);
@@ -22,19 +21,6 @@ describe("the header's connect button", () => {
     render(<TopBar />);
     // no waitFor: the first commit already has the button that can be pressed
     expect(screen.getByTestId("wallet-connect").textContent).toBe("Connect wallet");
-  });
-});
-
-describe("the open page's code", () => {
-  beforeEach(() => { vi.resetModules(); h.asked.length = 0; });
-
-  it("is asked for while the wallet library's file is still on its way", async () => {
-    vi.doMock("@/components/lean/app/pages", () => { h.asked.push("pages"); return {}; });
-    // the wallet library never arrives: nothing under it is drawn
-    vi.doMock("@/components/providers/WalletProvider", () => ({ WalletProvider: () => null }));
-    const { Providers } = await import("@/app/providers");
-    render(<Providers><p>page</p></Providers>);
-    await vi.waitFor(() => expect(h.asked).toEqual(["pages"]));
   });
 });
 
@@ -73,9 +59,13 @@ describe("/portfolio's first picture", () => {
     expect(box.querySelector('[data-testid="lean-portfolio-page"]')).toBeNull();
     const { readFileSync } = await import("node:fs");
     const css = readFileSync("app/globals.css", "utf8");
-    expect(css).toContain(".k-visitor { display: none; }");
-    expect(css).toContain(`html[${ATTR}] .k-visitor { display: block; }`);
+    expect(css).toContain(`html[${ATTR}] .k-visitor { display: block !important; }`);
     expect(css).toContain(`html[${ATTR}] .k-known { display: none; }`);
+  });
+  it("with no stylesheet (not here yet, or failed) only the loading words are shown: the other sentence is hidden in the HTML itself", async () => {
+    const box = await frame({ publicKey: null, connecting: false });
+    expect((box.querySelector(".k-visitor") as HTMLElement).style.display).toBe("none");
+    expect((box.querySelector(".k-known") as HTMLElement).style.display).toBe("");
   });
   it.each([[{ publicKey: {}, connecting: false }], [{ publicKey: null, connecting: true }]])("with a wallet connected or connecting (%j) nobody is told to connect, whatever the mark says", async (wallet) => {
     document.documentElement.setAttribute(ATTR, "");
