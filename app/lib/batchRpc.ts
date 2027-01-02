@@ -90,9 +90,9 @@ const untried = new Set<number>();
 export const REFUSED_CALM_MS = 10_000;
 /** a cooldown with no more than this left is not tried through: the answer would hardly be in before it ends */
 const TRY_LEAST_MS = 500;
-/** from now on until the returned function is called (a minute at most) queued reads leave after HURRY_WINDOW_MS (not while the node refuses for rate), and a read may go through a cooldown once */
-export function hurry(): () => void {
-  const id = ++hurries; hurried.add(id); untried.add(id);
+/** from now on until the returned function is called (a minute at most) queued reads leave after HURRY_WINDOW_MS (not while the node refuses for rate), and a read may go through a cooldown once. `pressed` false: what is made ready for a press that may never come; it goes through no cooldown */
+export function hurry(pressed = true): () => void {
+  const id = ++hurries; hurried.add(id); if (pressed) untried.add(id);
   const end = () => { clearTimeout(t); hurried.delete(id); untried.delete(id); }, t = setTimeout(end, HURRY_MOST_MS);
   return end;
 }

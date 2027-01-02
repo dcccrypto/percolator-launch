@@ -4,7 +4,7 @@
  * fresh-account keypairs go in `signers`.
  */
 import type { Connection, PublicKey } from "@solana/web3.js";
-import { sendTx, type WalletLike } from "@/lib/tx";
+import { sendTx, type TestedAhead, type WalletLike } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import type { EngineAdapter, EnginePlan } from "./types";
 import { invalidateReads, noteSent } from "./poll";
@@ -36,11 +36,11 @@ export function refuseEnd(plan: Pick<EnginePlan, "instructions" | "ends">): void
   if (!mine || ends.length !== 1 || !ends[0]!.keys[0]?.pubkey.equals(p.market)) throw new Error("This would end the market for everyone. The app does not do that here. Nothing was sent.");
 }
 
-export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number; /** extra send attempts after a failed one (sendTx re-signs on a blockhash expiry); a flow that must prompt once passes 0 */ maxRetries?: number }): Promise<string> {
+export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number; /** extra send attempts after a failed one (sendTx re-signs on a blockhash expiry); a flow that must prompt once passes 0 */ maxRetries?: number; /** the test run of this very plan, made ahead of the press */ tested?: TestedAhead; /** SendTxParams.quick */ quick?: () => void }): Promise<string> {
   refuseEnd(a.plan);
   invalidateReads(); // a read shared with the polls must never be older than the user's own send
   try {
-    const signature = await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnitsFromSim: { cap: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS }, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) }); noteSent(); return signature;
+    const signature = await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnitsFromSim: { cap: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS }, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}), ...(a.tested ? { tested: a.tested } : {}), ...(a.quick ? { quick: a.quick } : {}) }); noteSent(); return signature;
   } finally { invalidateReads(); }
 }
 

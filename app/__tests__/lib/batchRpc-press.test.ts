@@ -41,6 +41,10 @@ describe("a press and the cooldown after refusals for rate", () => {
     const n = node(), q = queue(); n.says = "refuses"; await cooling(q, 3); n.says = "ok";
     const r = read(q, "getLatestBlockhash"); await pass(3_000); expect(r.at).toBeUndefined(); await pass(2_000); expect(r).toMatchObject({ good: true });
   });
+  it("what is made ready for a press that nobody has made yet leaves as soon, and stands out the cooldown", async () => {
+    const n = node(), q = queue(), calm = hurry(false), r = read(q, "getMultipleAccounts", [["a"]]); await pass(60); expect(r).toMatchObject({ good: true });
+    n.says = "refuses"; await cooling(q, 3); n.says = "ok"; const late = read(q, "getLatestBlockhash"); await pass(3_000); expect(late.at).toBeUndefined(); await pass(2_000); expect(late).toMatchObject({ good: true }); calm();
+  });
   /** the whole of 200 s after the press, with the node refusing all along */
   const refusedAllAlong = async (pressed: boolean) => { const n = node(), q = queue(); n.says = "refuses"; await cooling(q, 3); const before = n.asked.length, calm = pressed ? hurry() : () => {}, r = read(q, "getLatestBlockhash"); await pass(200_000); calm(); return { asked: n.asked.length - before, ...r }; };
   it("while the node goes on refusing, the try is one of the requests that would be made and not one more, and the press hears no earlier that it failed", async () => {

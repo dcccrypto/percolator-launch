@@ -113,6 +113,10 @@ export interface SendTxParams {
    * the order with nothing signed (the busy-side fee guard, lib/v22/fresh-busy-fee.ts).
    */
   preSignCheck?: () => Promise<void>;
+  /** The test run of these very `instructions`, made a moment ago (testAhead): with `computeUnitsFromSim` the first attempt takes it instead of one of its own, while it is young (TESTED_MS). */
+  tested?: TestedAhead;
+  /** Somebody waits for the next step: the status of the sent transaction is asked every QUICK_GAP_MS at first, without waiting for the answer before. Called at each of those looks, for what can be read beside them. */
+  quick?: () => void;
   /** Test/diagnostic hook: the limit sendTx set and the consumed CU it was sized from. */
   onComputeUnits?: (r: { limit: number; consumed: number | null }) => void;
   onVaultLpRepair?: (result: VaultLpRepairResult) => void;
@@ -216,6 +220,22 @@ export async function simulateForGate(
   } catch {
     return { consumed: null, err: null, logs: [], rpcFailed: true, simulated };
   }
+}
+
+/** how long a test run that was made ahead stands for the one that a send makes before the wallet opens. The node runs the signed transaction once more before it takes it (preflight) */
+export const TESTED_MS = 10_000;
+/** a green test run and the payer's SOL, asked together. `of`: the very list that was run; `at`: from before the first question */
+export interface TestedAhead { readonly of: readonly TransactionInstruction[]; readonly at: number; readonly gate: GateSimulation; readonly balance: number }
+/**
+ * What sendTx asks the node before it opens the wallet, asked ahead of the press: the test run, the payer's SOL, a blockhash and the fee (those two into the caches that sendTx reads).
+ * Null when the run was refused or any of it got no answer: the press then asks for itself, and its refusal is the one that is told.
+ */
+export async function testAhead(connection: Connection, feePayer: PublicKey, instructions: TransactionInstruction[]): Promise<TestedAhead | null> {
+  const at = Date.now();
+  try {
+    const [gate, balance] = await Promise.all([simulateForGate(connection, feePayer, instructions), askPayerBalance(connection, feePayer)(), getFreshBlockhash(connection, true, "testAhead"), getPriorityFee(connection)]);
+    return gate.err || gate.rpcFailed ? null : { of: instructions, at, gate, balance };
+  } catch { return null; }
 }
 
 /**
@@ -783,12 +803,38 @@ const noteLandedSlot = (signature: string, slot: unknown): void => {
 };
 export const landedSlot = (signature: string): number | undefined => landedSlots.get(signature);
 
+/** a transaction is in a block after half a second to a second and a half: so long it is looked for this often, then as everywhere else */
+export const QUICK_GAP_MS = 150, QUICK_FOR_MS = 2_500;
+/** The first answer that decides: confirmed (or finalized), or failed on chain. Null: none of these looks brought one, and the caller goes on asking in its own way */
+function quickLooks(connection: Connection, signature: string, beside: () => void): Promise<{ err: unknown; slot: number } | null> {
+  return new Promise((ok) => {
+    const start = monotonicNow(); let out = 0, over = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const end = (v: { err: unknown; slot: number } | null) => { if (over) return; over = true; clearTimeout(timer); ok(v); };
+    const look = () => {
+      if (monotonicNow() - start >= QUICK_FOR_MS) return end(null); // an answer that is still out is not waited for
+      if (out < 6) { // a node that is silent is not asked without end
+        out++; beside();
+        connection.getSignatureStatuses([signature], { searchTransactionHistory: false }).then(({ value: [s] }) => { if (s && (s.err || s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) end({ err: s.err, slot: s.slot }); }).catch(() => {}).finally(() => { out--; });
+      }
+      timer = setTimeout(look, QUICK_GAP_MS);
+    };
+    look();
+  });
+}
+
 export async function pollConfirmation(
   connection: Connection,
   signature: string,
   onProgress?: (elapsedMs: number) => void,
   abortSignal?: AbortSignal,
+  /** see SendTxParams.quick */
+  quick?: () => void,
 ): Promise<void> {
+  if (quick) {
+    const seen = await quickLooks(connection, signature, quick);
+    if (seen?.err) { const failed = new Error(`Transaction failed: ${safeStringify(seen.err)}`); throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; } // as in the loop below
+    if (seen) { noteLandedSlot(signature, seen.slot); return; }
+  }
   const start = monotonicNow();
   let pollCount = 0;
 
@@ -1006,6 +1052,8 @@ async function sendTxRun({
   computeUnitsFromSim,
   onComputeUnits,
   preSignCheck,
+  tested,
+  quick,
 }: SendTxParams): Promise<string> {
   if (!wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) {
     throw new Error("Wallet not connected");
@@ -1163,11 +1211,13 @@ async function sendTxRun({
       // The fee is asked for beside the simulation, not after it: neither needs the other, and the wallet opens a read earlier. It never rejects (getPriorityFee falls back)
       const feeAhead = attempt === 0 && computeUnitsFromSim ? getPriorityFee(connection) : null;
       // The balance likewise: what it is compared with needs the simulation's units, reading it does not. Its failure is looked at where it is used
-      let balanceAhead = attempt === 0 && computeUnitsFromSim ? askPayerBalance(connection, feePayer) : undefined;
+      // A test run from a moment before the press, of this very list, is the verdict that stands here; its balance was asked with it
+      const ahead = attempt === 0 && tested && tested.of === instructionsIn && healedInstructions === instructionsIn && isFreshAge(tested.at, TESTED_MS) ? tested : undefined;
+      let balanceAhead = attempt === 0 && computeUnitsFromSim ? (ahead ? () => Promise.resolve(ahead.balance) : askPayerBalance(connection, feePayer)) : undefined;
       let testedAt = 0;
       let gateGreen = false;
       if (computeUnitsFromSim) {
-        let g = await simulateForGate(connection, feePayer, healedInstructions);
+        let g = ahead ? ahead.gate : await simulateForGate(connection, feePayer, healedInstructions);
         if (g.err && !skipPreflight) {
           // A wallet short of the rent for an account this tx creates (a first trade's portfolio)
           // fails here, before the balance check below runs. Name the shortfall ("add at least X
@@ -1412,7 +1462,7 @@ async function sendTxRun({
       // (confirmTransaction falsely reports "block height exceeded" on devnet)
       // No abortSignal here: the tx is already broadcast, so aborting the poll cannot stop it. It
       // only turned a trade that still fills into an error the ticket read as "nothing was sent".
-      await pollConfirmation(connection, lastSignature, onProgress);
+      await pollConfirmation(connection, lastSignature, onProgress, undefined, quick);
       rememberLanded(tx);
 
       return lastSignature;
