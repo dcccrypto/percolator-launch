@@ -28,7 +28,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
 }));
 import LeanStake from "@/components/lean/app/pages/LeanStake";
 import { StakeFramePage } from "@/components/lean/app/StakeFrame";
-import { bootScript, earlyScript, MAX_TOTAL_AGE_MS, SNAPSHOT_PATH } from "@/lib/engine/snapshot";
+import { bootScript, MAX_TOTAL_AGE_MS, SNAPSHOT_PATH } from "@/lib/engine/snapshot";
 import { fundRows, FIRST_FUNDS } from "@/lib/engine/stake-first";
 
 const U = 1_000_000n, FUNDS = `${SNAPSHOT_PATH}?funds=1`;
@@ -57,17 +57,17 @@ describe("the rows of the first picture", () => {
   it(`at most ${FIRST_FUNDS} rows`, () => { const many = Array.from({ length: 30 }, (_, i) => item(`T${i}`)); expect(fundRows(many.map((x) => fund(x, U)), many).funds).toHaveLength(FIRST_FUNDS); });
 });
 
-const win = window as unknown as { __LEAN_BOOT__?: Record<string, unknown>; __LEAN_ASKED__?: unknown };
+const win = window as unknown as { __LEAN_BOOT__?: Record<string, unknown> };
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-early-fund]")];
 const slot = (r: HTMLElement, what: string) => r.querySelector(`[data-early="${what}"]`)!.textContent;
 const asof = () => document.querySelector("[data-early-funds-asof]")!.textContent;
 /** the file as it arrives: read `old` ms before it was sent */
 const answer = (old = 0, body: object = fundRows(funds, items)) => () => new Response(JSON.stringify({ v: 1, at: Date.now() - old, ...body }), { headers: { date: new Date().toUTCString(), age: "0" } });
-async function open(reply: () => Response, { before = earlyScript, frame = true } = {}) {
+async function open(reply: () => Response, { frame = true } = {}) {
   window.history.replaceState(null, "", "/stake");
   const get = vi.fn(async (u: string) => (u === FUNDS ? reply() : new Response("", { status: 404 })));
   vi.stubGlobal("fetch", get);
-  new Function(before())(); new Function(bootScript(undefined))();
+  new Function(bootScript(undefined))();
   if (frame) document.body.innerHTML = renderToString(<StakeFramePage />);
   if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(200); else await new Promise((r) => setTimeout(r, 50));
   return get;
@@ -75,7 +75,7 @@ async function open(reply: () => Response, { before = earlyScript, frame = true 
 const page = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, shouldRetryOnError: false }}><LeanStake /></SWRConfig>);
 
 beforeEach(() => { h.items = undefined; h.funds = funds; vi.stubGlobal("fetch", vi.fn(async () => new Response("{}"))); });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ""; delete win.__LEAN_BOOT__; delete win.__LEAN_ASKED__; window.history.replaceState(null, "", "/"); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ""; delete win.__LEAN_BOOT__; window.history.replaceState(null, "", "/"); });
 
 describe("the <head> script on /stake", () => {
   it("writes the funds into the server's frame, with the time they were read; rows it has nothing for go", async () => {
@@ -86,10 +86,6 @@ describe("the <head> script on /stake", () => {
     expect(shown[0]!.querySelector('[data-early="n"]')!.getAttribute("href")).toBe(`/trade/${key(sol)}`);
     expect(asof()).toBe("Read at 14:05. 1 fund with less than $0.01 not shown. ");
     expect(get.mock.calls.filter((c) => c[0] === FUNDS)).toHaveLength(1);
-  });
-  it("also asks by itself where the first script did not run", async () => {
-    vi.useFakeTimers(); await open(answer(), { before: () => "" });
-    expect(slot(rows()[0]!, "n")).toBe("SOL");
   });
   it("says that some funds could not be read, where the server could not", async () => {
     vi.useFakeTimers(); await open(answer(0, { ...fundRows(funds, items), unread: true }));
@@ -106,7 +102,7 @@ describe("the <head> script on /stake", () => {
   });
   it("a node that never answers leaves the frame as it is", async () => {
     vi.useFakeTimers(); window.history.replaceState(null, "", "/stake"); vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
-    new Function(earlyScript())(); new Function(bootScript(undefined))(); document.body.innerHTML = renderToString(<StakeFramePage />); await vi.advanceTimersByTimeAsync(20_000);
+    new Function(bootScript(undefined))(); document.body.innerHTML = renderToString(<StakeFramePage />); await vi.advanceTimersByTimeAsync(20_000);
     expect(asof()).toBe("The insurance funds are loading.");
   });
 });

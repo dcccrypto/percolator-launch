@@ -1,4 +1,5 @@
 /** GET /api/lean/qualifying -> { results } : tokens traded a lot today that can have a market now (the start page of /create). Read only, no wallet, the same for everybody. */
+import { etagOf } from "@/lib/etag";
 import { NextResponse } from "next/server";
 import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
@@ -71,7 +72,8 @@ async function handleGet(): Promise<NextResponse> {
   // `priceAt`: the last try did not check this row, or no try has for longer than one takes to come round: its price and change are from that time
   const rows = still().map((x) => (x.checked < kept!.at || Date.now() - x.checked > KEEP_MS + RETRY_MS ? { ...x, row: { ...x.row, priceAt: x.checked } } : x));
   const early = earlyTokens(rows.filter((x) => x.free).map((x) => x.row));
-  return NextResponse.json({ results: rows.map((x) => x.row), ...(early.length ? { early } : {}), ...(kept.whole ? {} : { unchecked: true }) }, { headers: { "Cache-Control": kept.whole && kept.rows.length ? "public, s-maxage=600, stale-while-revalidate=600" : "public, s-maxage=30" } });
+  const list = { results: rows.map((x) => x.row), ...(early.length ? { early } : {}), ...(kept.whole ? {} : { unchecked: true }) };
+  return NextResponse.json(list, { headers: { "Cache-Control": kept.whole && kept.rows.length ? "public, s-maxage=600, stale-while-revalidate=600" : "public, s-maxage=30", ETag: etagOf(list) } });
 }
 
 // every refusal and failure of this route is recorded (lib/obs/report/server.ts)
