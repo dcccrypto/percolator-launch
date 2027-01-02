@@ -8,6 +8,7 @@ import { useEffect, useRef, useSyncExternalStore, type FC } from "react";
 import Link from "next/link";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { usePortfolio, type Portfolio } from "@/hooks/lean/addons/usePortfolio";
+import { NO_WALLET_ATTR } from "@/lib/engine/snapshot";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf } from "@/lib/engine/addons/views/read";
 import { useLeanAccount, useLeanAppFaucet } from "../LeanAppProvider";
@@ -81,9 +82,11 @@ export default function LeanPortfolio() { return <Page key={useLeanAccount().wal
 
 function Page() {
   const p = usePortfolio(), wallet = p.account.wallet?.toBase58() ?? null;
+  // a visitor's box asks nothing of the chain: in a browser that remembers no wallet it does not wait for the app to be set up (the market list comes after the app's scripts there)
+  const visitor = !wallet && document.documentElement.hasAttribute(NO_WALLET_ATTR);
   return (
     <PageShell testid="lean-portfolio-page" title="Portfolio" wide="full">
-      <DeploymentGate error={p.app.error} ready={!!p.app.adapter}>
+      <DeploymentGate error={p.app.error} ready={visitor || !!p.app.adapter}>
         {/* as tall as the screen from the start: what arrives later then pushes nothing that is in sight */}
         {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1"><Body p={p} wallet={wallet} /></div>}
       </DeploymentGate>
