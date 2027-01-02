@@ -6,17 +6,18 @@ import { SWRConfig, mutate as forget } from "swr";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, refuse: 0, no: "custom program error: 0x38d", asks: false, records: "" }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, refuse: 0, no: "custom program error: 0x38d" as string | Error, asks: false, records: "" }));
 vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0], read: { account: () => null } }), poolWithdrawIxs: async () => [], poolRequestIxs: async () => [], poolCloseIxs: async () => [], poolDepositIxs: async () => [] }));
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => wallet }));
 vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async (_c: unknown, _m: unknown, _i: unknown, _a: unknown, part: boolean) => (h.records === "silent" && part ? new Promise(() => {}) : h.waiting), planPayoutFirst: async (_c: unknown, _a: unknown, stays?: () => void) => { if (h.payout === "silent") return new Promise(() => {}); if (h.payout === "none") { stays?.(); return null; } if (h.payout instanceof Error) throw h.payout; return h.payout; } }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 /** what each send carried, by the program data of its instructions; `refuse`: so many sends are refused with `no` (909: somebody else has just paid the fees out); `asks`: the wallet is asked before the answer */
-vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (d: { wallet?: { signTransaction?: (x: unknown) => Promise<unknown> } }, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map((ix) => (ix.programId.equals(payer) ? "payout" : "step"))); if (h.asks) await d.wallet?.signTransaction?.({}); if (h.refuse) { h.refuse--; throw new Error(h.no); } return { signature: "s" }; } }));
+vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (d: { wallet?: { signTransaction?: (x: unknown) => Promise<unknown> } }, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map((ix) => (ix.programId.equals(payer) ? "payout" : "step"))); if (h.asks) await d.wallet?.signTransaction?.({}); if (h.refuse) { h.refuse--; throw typeof h.no === "string" ? new Error(h.no) : h.no; } return { signature: "s" }; } }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { FEES_STAY, feesStayFirst, feesStayed, planBufferAdd, planBufferAsk, planBufferClose, planBufferTake, planLockedAsk, planLockedTake, sendBufferAdd, sendBufferOut, type Alone } from "@/lib/engine/addons/buffer";
 import { FEE_ACCOUNT_SILENT } from "@/lib/engine/addons/launcher/fee-account";
+import { SimulationRefusal } from "@/lib/tx";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
@@ -158,6 +159,16 @@ it("a payout too long to go with the step, and refused: the step goes alone", as
 it("a wallet with too little SOL for the accounts that the payout opens: the step goes alone", async () => {
   running(); h.no = "Transaction simulation failed: insufficient funds for rent";
   expect(await sendBufferOut(desk(), "x", take, AGREED)).toMatchObject({ feesStay: true }); expect(h.sent[1]).toEqual(["step", "step"]);
+});
+/** a refusal of the test run that carries no program error number: the runtime's own */
+const runtimeNo = (err: unknown) => new SimulationRefusal(err, []);
+it("the test run refuses the payout with an error of the runtime, no program's number: the step goes alone", async () => {
+  running(); h.no = runtimeNo({ InstructionError: [2, "ProgramFailedToComplete"] });
+  expect(await sendBufferOut(desk(), "x", take, AGREED)).toMatchObject({ feesStay: true }); expect(h.sent[1]).toEqual(["step", "step"]);
+});
+it("the test run says that the wallet has no account: no payout is blamed, and nothing is sent again", async () => {
+  running(); h.no = runtimeNo("AccountNotFound");
+  await expect(sendBufferOut(desk(), "x", take, AGREED)).rejects.toThrow("AccountNotFound"); expect(h.sent.length).toBe(1);
 });
 it("somebody else was first: nothing is said about fees that stay", async () => {
   running(); expect((await sendBufferOut(desk(), "x", take)).feesStay).toBeUndefined(); expect(h.sent.length).toBe(2);

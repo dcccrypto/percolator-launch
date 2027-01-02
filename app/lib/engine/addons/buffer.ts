@@ -11,6 +11,7 @@ import { slotsToText } from "../slot-time";
 import { mergePlans, runPlan, type AddonFlowDeps, type AddonsContext } from "./context";
 import { errorCodeOf } from "../send";
 import { knowsAsked } from "../stopped";
+import { SimulationRefusal } from "@/lib/tx";
 import { invalidateReads } from "../poll";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { within } from "../within";
@@ -167,8 +168,8 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
   return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
-/** the program said no before anything was signed, or the wallet has too little for the accounts that a payout opens */
-const refusedByChain = (e: unknown): boolean => errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
+/** the test run or a program said no, or the wallet has too little for the accounts that a payout opens. Not a wallet with no account at all: that is no payout's doing */
+const refusedByChain = (e: unknown): boolean => (e instanceof SimulationRefusal && e.err !== "AccountNotFound") || errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
 /**
  * Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked.
  * A way out that leaves waiting fees behind is built for the wallet only with `yes`: the person has read the question and pressed again. Without it, or with more waiting, or more of that the leaver's, than it covers: `FeesStayFirst`.
