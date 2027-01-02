@@ -33,6 +33,8 @@ import { LookMarket } from "../trade/LookMarket";
 import { MarketBar } from "../trade/MarketBar";
 import { MarketInfo } from "../trade/MarketInfo";
 import { OpeningLine, OpeningTicket, openingLine } from "../trade/OpeningTicket";
+import { launchStoreHere } from "@/lib/engine/addons/launcher/store";
+import { noteOf } from "@/lib/engine/addons/token-launch/state";
 import { useTradePage } from "../trade/page";
 import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
 import { DeploymentGate, LookNote, Retrying } from "../ui";
@@ -106,7 +108,7 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
   useEffect(() => { setClosing(false); }, [wallet]); // it was opened for the position of the wallet before
   // one position has one number on this page: the list, the table and the order box show the row's
   const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices old={page.hold ? <LookNote m={{ isEarly: true, earlyAt: page.heldAt, failing: true }} /> : null} it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={!!wallet && !page.hold} busy={!!m.busy} onClose={m.closeLeft} />} />;
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices old={page.hold ? <LookNote m={{ isEarly: true, earlyAt: page.heldAt, failing: true }} /> : null} it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={page.hold ? null : w.publicKey ?? null} busy={!!m.busy} onClose={m.closeLeft} />} />;
   const other = it.bySeat ? roomElsewhere(it, m.ordered, seat.lane, buys) : null;
   const ticket = wait ? <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1"><OpeningTicket it={it} buys={buys} line={wait} /></div> : (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
@@ -140,6 +142,8 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const page = useTradePage(marketProp), { app, m, valid, want, unanswered, it, opening, own, late, there, lookOnly, hold, name } = page;
   const shows = !!it;
+  /** this browser began the launch of the market that is looked at: the create page has it */
+  const began = !!app.addons.ctx && !!page.w.publicKey && !!want && !!noteOf(app.addons.ctx, launchStoreHere(), page.w.publicKey, want);
   useEffect(() => { if (shows) countStep("market_opened"); }, [shows]);
 
   return (
@@ -153,7 +157,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
           : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want) || there === "unread") ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it === null && want && there === undefined ? <TradeFrame />
-          : opening ? <Terminal page={page} it={opening} wait={<OpeningLine testid={own ? "lean-trade-opening" : "lean-trade-looking"}>{openingLine(own, late)}{!own && late ? <> If you launched it, <Link className="text-act underline" href="/create">finish it</Link> or <Link className="text-act underline" href={MY_MARKETS}>find your stake on your portfolio</Link>.</> : null}</OpeningLine>} />
+          : opening ? <Terminal page={page} it={opening} wait={<OpeningLine testid={own ? "lean-trade-opening" : "lean-trade-looking"}>{!own && there === "over" ? <>This market has ended: nobody can trade here. If you launched it, <Link className="text-act underline" href={MY_MARKETS}>your stake is on your portfolio</Link>.</> : openingLine(own, late)}{!own && late && there !== "over" ? <> If you launched it, {began ? <Link className="text-act underline" href="/create">finish it</Link> : "finish it in the browser that began the launch,"} or <Link className="text-act underline" href={MY_MARKETS}>find your stake on your portfolio</Link>.</> : null}</OpeningLine>} />
           : it === null ? <Pad><Empty mascot testid="lean-trade-not-found" title={want ? "There is no market at this address." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."} action={<ButtonLink kind="act" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</ButtonLink>} /></Pad>
           : <Terminal page={page} it={it} />}
       </DeploymentGate>

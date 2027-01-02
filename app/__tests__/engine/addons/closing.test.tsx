@@ -190,12 +190,16 @@ describe("the close that anybody may send", () => {
 
 describe("the pages", () => {
   const item = (now: bigint, open = 1n) => ({ address: MKT, riskCfg: CFG, status: 0, lock: { end: NOW, now }, limitsInput: { cfg: { rcLong: open, rcShort: 0n } } }) as never, press = vi.fn(async () => {});
-  const show = (it_: never, wallet = true) => { cleanup(); render(<ClosingNotice it={it_} wallet={wallet} busy={false} onClose={press} />); return screen.queryByTestId("lean-close-left"); };
+  const ME = new PublicKey(new Uint8Array(32).fill(5)), show = (it_: never, wallet = true) => { cleanup(); render(<ClosingNotice it={it_} wallet={wallet ? ME : null} busy={false} onClose={press} />); return screen.queryByTestId("lean-close-left"); };
   it("the trade page says the date; the button is there after it, for any wallet, while somebody holds", () => {
     expect(show(item(NOW - 1n))).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).toMatch(/^This market closes on /);
     expect(show(item(NOW, 0n))).toBeNull(); expect(show(item(NOW), false)).toBeNull(); expect(screen.getByTestId("lean-closing").textContent).not.toContain(CLOSES_YOURS); show(item(NOW)); expect(screen.getByTestId("lean-closing").textContent).toContain(CLOSES_YOURS); fireEvent.click(show(item(NOW))!); expect(press).toHaveBeenCalledWith(CFG);
     expect(show({ ...(item(NOW) as object), status: 1 } as never)).toBeNull(); expect(screen.queryByTestId("lean-closing")).toBeNull(); // it says itself that it has ended
-    cleanup(); render(<ClosingNotice it={{ address: MKT } as never} wallet busy={false} onClose={press} />); expect(screen.queryByTestId("lean-closing")).toBeNull();
+    cleanup(); render(<ClosingNotice it={{ address: MKT } as never} wallet={ME} busy={false} onClose={press} />); expect(screen.queryByTestId("lean-closing")).toBeNull();
+  });
+  it("before the trade page's button its creator reads to press Claim first, with the way there; another wallet, who has no Claim, reads nothing of it", () => {
+    const by = (creator: unknown) => ({ ...(item(NOW) as object), creator }) as never; show(by(ME)); const words = screen.getByTestId("lean-claim-first"); expect(words.textContent).toBe(" If fees wait in this market, press Claim on your market's page first, so that the insurance fund gets what it is due from them."); expect(words.querySelector("a")!.getAttribute("href")).toBe(`/my-markets/${MKT.toBase58()}`);
+    for (const c of [MKT, undefined]) { show(by(c)); expect(screen.getByTestId("lean-close-left")).toBeTruthy(); expect(screen.queryByTestId("lean-claim-first")).toBeNull(); } show({ ...(by(ME) as object), lock: { end: NOW, now: NOW - 1n } } as never); expect(screen.queryByTestId("lean-claim-first")).toBeNull();
   });
   it("the creator sees who holds from the notice on, and the button only after the date", async () => {
     seat(12, []); const id = CFG.toBase58().slice(0, 6), open = async (ended: boolean) => { cleanup(); render(<SWRConfig value={{ provider: () => new Map() }}><Holders ctx={ctx} cfgAddress={CFG} ended={ended} busy={false} pressCount={0} onClose={press} /></SWRConfig>); return screen.findByTestId(`lpw-holders-${id}`); };

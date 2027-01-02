@@ -162,6 +162,8 @@ export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?:
   );
 };
 
+/** what waits for this wallet's Claim in a market; nothing where the record is another wallet's, who alone has that button; undefined = not read */
+export const claimWaits = (all: ReadonlyMap<string, Earnings> | undefined, market: PublicKey, wallet: PublicKey | null): bigint | undefined => { const e = all?.get(market.toBase58()); return e && (wallet && e.creator.equals(wallet) ? e.claimable : 0n); };
 /** on one market's card */
 export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: boolean }> = ({ e, c, disabled }) => {
   if (!e) return null;

@@ -63,7 +63,7 @@ export function askedFor(s: StakeView): { pays: bigint; stays: bigint } | null {
   const worth = (r.shares * s.pool.money) / total; return { pays: worth < r.most ? worth : r.most, stays: ((s.receipt.shares - r.shares) * s.pool.money) / total };
 }
 
-export type BufferState = { at: "in" } | { at: "waiting"; left: string; gainLeft?: bigint } | { at: "ready"; pays: bigint; /** what the shares gained after the money was asked for: it is not paid with it */ gainLeft?: bigint };
+export type BufferState = { at: "in" } | { at: "waiting"; left: string; slots: bigint; gainLeft?: bigint } | { at: "ready"; pays: bigint; /** what the shares gained after the money was asked for: it is not paid with it */ gainLeft?: bigint };
 /** what came in for the shares after they were asked for: the program fixed the most that they pay then */
 const cameLater = (s: StakeView): bigint => { const r = s.request, all = s.pool.pool?.totalShares ?? 0n; if (!r || all === 0n) return 0n; const now = (r.shares * s.pool.money) / all; return now > r.most ? now - r.most : 0n; };
 /** what a stake is worth to its owner now: while a withdrawal is asked for, no more than that pays */
@@ -71,7 +71,7 @@ export const stakeNow = (s: StakeView): bigint => s.worth - cameLater(s);
 export function bufferState(s: StakeView): BufferState {
   if (!s.request) return { at: "in" };
   const free = s.request.unlockSlot > s.cooldownUntil ? s.request.unlockSlot : s.cooldownUntil;
-  if (s.pool.slot < free) { const later = cameLater(s); return { at: "waiting", left: slotsToText(free - s.pool.slot), ...(later > 0n ? { gainLeft: later } : {}) }; }
+  if (s.pool.slot < free) { const later = cameLater(s); return { at: "waiting", left: slotsToText(free - s.pool.slot), slots: free - s.pool.slot, ...(later > 0n ? { gainLeft: later } : {}) }; }
   let pays = 0n, more = 0n; try { const q = quotePayout(s); pays = q.payout; more = q.worth - q.payout; } catch { /* nothing can be paid now: the button is off */ }
   return { at: "ready", pays, ...(more > 0n ? { gainLeft: more } : {}) };
 }

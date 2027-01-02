@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, usePathname } from "next/navigation";
 import useSWR from "swr";
-import { parseMarket } from "@percolator/lean";
+import { STATUS, parseMarket } from "@percolator/lean";
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
@@ -53,12 +53,12 @@ function useLookFor(address: string | null, refresh: () => Promise<void> | void)
   return !!address && given !== address;
 }
 
-/** what stands at an address that no list has: a market of this exchange that is not in the list yet, or nothing of ours (one of another exchange is none here: no page of this app reads it). undefined = not read yet, "unread" = it could not be read (asked again), null = this page has nothing to read it with */
-export type There = "nothing" | "new";
+/** what stands at an address that no list has: a market of this exchange that is not in the list yet, one that has ended ("over"), or nothing of ours (one of another exchange is none here: no page of this app reads it). undefined = not read yet, "unread" = it could not be read (asked again), null = this page has nothing to read it with */
+export type There = "nothing" | "new" | "over";
 export async function readThere(ctx: AddonsContext, address: string): Promise<There> {
   const a = await ctx.conn.getAccountInfo(new PublicKey(address), "confirmed"), { programs, dex } = ctx.lean.deployment;
   if (!a || !a.owner.equals(programs.percolator)) return "nothing";
-  try { return parseMarket(Buffer.from(a.data)).dex.equals(dex) ? "new" : "nothing"; } catch { return "nothing"; }
+  try { const m = parseMarket(Buffer.from(a.data)); return !m.dex.equals(dex) ? "nothing" : m.status > STATUS.ACTIVE ? "over" : "new"; } catch { return "nothing"; }
 }
 function useAt(ctx: AddonsContext | null, address: string | null): There | "unread" | null | undefined {
   const r = useSWR(ctx && address ? ["market-at", address] : null, () => readThere(ctx!, address!), { revalidateOnFocus: false });
@@ -130,7 +130,7 @@ export function useTradePage(marketProp?: string) {
   const nameOf = (x: MarketItem) => (plain(x) ? m.nameOf(x) : named(x.address.toBase58()).name);
   const drawn = (x: MarketItem): MarketItem => { const mint = plain(x) || x.mint ? null : named(x.address.toBase58()).mint; return mint ? { ...x, mint } : x; };
   // a market whose vault and limits have not reached this page: one this page launched (just-launched.ts), or one that the chain has at this address and the list does not have yet. With what is known of it, the real page is drawn
-  const own = !!it?.opening, unlisted = it === null && !!want && (there === "new" || (there === null && looking)), known = unlisted ? named(want!) : null, token = known?.name === NAMELESS || known?.name === UNNAMED ? null : known;
+  const own = !!it?.opening, unlisted = it === null && !!want && (there === "new" || there === "over" || (there === null && looking)), known = unlisted ? named(want!) : null, token = known?.name === NAMELESS || known?.name === UNNAMED ? null : known;
   const opening = useMemo(() => (own ? it! : unlisted ? openingItem(new PublicKey(want!), { label: token?.name ?? shortKey(want!), asset: token?.name ?? null, ...(token?.mint ? { mint: token.mint, unitExp: token.per === 1n ? -6 : token.per === 1_000n ? -9 : token.per === 1_000_000n ? -12 : null } : {}) }) : null), [own, it, unlisted, want, token?.name, token?.mint, token?.per]); // eslint-disable-line react-hooks/exhaustive-deps
   const late = useAfter(!!opening, OPENING_LATE_MS);
   const name = it ? nameOf(it) : hold ? nameOf(hold) : opening ? opening.label : want ? shortKey(want) : "Trade";

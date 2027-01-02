@@ -58,6 +58,8 @@ export function useLeanAdapter(manifest?: unknown): { adapter: EngineAdapter | n
 export interface LeanData {
   markets: EngineMarket[] | undefined;
   tokenBalance: bigint | null | undefined;
+  /** when the read of `tokenBalance` began; null = not known */
+  balanceReadAt?: () => number | null;
   refresh: () => Promise<void>;
   error: string | null;
   /** the age of the oldest number of these that is over its limit, else null */
@@ -95,5 +97,5 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   useFeedOwnKick(me, () => { invalidateReads(); markets.kick(); bal.kick(); });
   // a balance that was never read says why; one that is on the screen stays there
   const err = markets.error ?? (bal.data === undefined ? bal.error : null);
-  return { markets: markets.data, tokenBalance: bal.data, refresh, error: err ? friendlyRpcError(err) : null, overdue: (t) => oldest(markets.overdue(t), bal.overdue(t)), waiting: (t) => oldest(markets.waiting(t), bal.waiting(t)) };
+  return { markets: markets.data, tokenBalance: bal.data, balanceReadAt: bal.readAt, refresh, error: err ? friendlyRpcError(err) : null, overdue: (t) => oldest(markets.overdue(t), bal.overdue(t)), waiting: (t) => oldest(markets.waiting(t), bal.waiting(t)) };
 }
