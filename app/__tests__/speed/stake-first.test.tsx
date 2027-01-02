@@ -65,7 +65,7 @@ const asof = () => document.querySelector("[data-early-funds-asof]")!.textConten
 const answer = (old = 0, body: object = fundRows(funds, items)) => () => new Response(JSON.stringify({ v: 1, at: Date.now() - old, ...body }), { headers: { date: new Date().toUTCString(), age: "0" } });
 async function open(reply: () => Response, { frame = true } = {}) {
   window.history.replaceState(null, "", "/stake");
-  const get = vi.fn(async (u: string) => (u === FUNDS ? reply() : new Response("", { status: 404 })));
+  const get = vi.fn(async (u: string, _o?: RequestInit) => (u === FUNDS ? reply() : new Response("", { status: 404 })));
   vi.stubGlobal("fetch", get);
   new Function(bootScript(undefined))();
   if (frame) document.body.innerHTML = renderToString(<StakeFramePage />);
@@ -87,6 +87,11 @@ describe("the <head> script on /stake", () => {
     expect(asof()).toBe("Read at 14:05"); expect(note()).toBe("1 fund with less than $0.01 not shown. ");
     expect(document.querySelector("[data-early-funds-asof]")!.hasAttribute("aria-busy")).toBe(false);
     expect(get.mock.calls.filter((c) => c[0] === FUNDS)).toHaveLength(1);
+  });
+  // after Back or a restored tab Safari answers a plain request from its store where it can, and the age in a stored answer's headers is the one it had then
+  it("has the server answer for the funds every time", async () => {
+    vi.useFakeTimers(); const get = await open(answer());
+    expect(get.mock.calls.find((c) => c[0] === FUNDS)![1]).toMatchObject({ cache: "no-cache" });
   });
   it("says that some funds could not be read, where the server could not", async () => {
     vi.useFakeTimers(); await open(answer(0, { ...fundRows(funds, items), unread: true }));

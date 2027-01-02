@@ -21,7 +21,6 @@ import { readIds } from "@/lib/feeds/registrar";
 import { barsOf } from "@/lib/engine/early-bars";
 import { mayReadEarly } from "@/lib/chart-allowance";
 import { getClientIp } from "@/lib/get-client-ip";
-import { etagOf } from "@/lib/etag";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 20;
@@ -85,9 +84,8 @@ export const GET = observed("/api/lean/snapshot", async (req: NextRequest) => {
   }
   if (heads && (!keptHeads || at >= keptHeads.at)) keptHeads = { at, heads, more, first };
   const k = wantHead || keptHeads?.first, one = k ? keptHeads?.heads?.[k] ?? keptHeads?.more?.[k] : undefined;
-  const file: HeadFile = { v: 1, at: keptHeads?.at ?? at, ...(one ? { head: { k: k!, ...one, ...ownFigures(k!) } } : {}) };
-  if (!one) headers.set("Cache-Control", "no-store"); else headers.set("ETag", etagOf(file));
-  return NextResponse.json(file, { headers });
+  if (!one) headers.set("Cache-Control", "no-store");
+  return NextResponse.json({ v: 1, at: keptHeads?.at ?? at, ...(one ? { head: { k: k!, ...one, ...ownFigures(k!) } } : {}) } satisfies HeadFile, { headers });
 });
 let keptHist: Pick<Snapshot, "at" | "hist" | "first"> | null = null;
 /** where a market's bars come from does not change; the mark that comes with it is only there to refuse the bars of another unit */
@@ -101,8 +99,7 @@ async function barsAnswer(req: NextRequest, want: string): Promise<NextResponse>
   const urlOf = (path: string) => { const s = manifestSource(req.nextUrl.origin, { url: path, ...hosts() }); return s && "url" in s ? s.url : null; };
   let refused = false; // this caller has had its part: what it gets then is for it alone, and never kept for everybody
   const bars = at ? await barsOf(k!, at, Date.now() - keptHist!.at < MAX_TOTAL_AGE_MS, urlOf, () => { refused = !mayReadEarly(getClientIp(req)); return !refused; }) : null;
-  const file: BarsFile = { v: 1, at: Date.now(), ...(k ? { k } : {}), ...bars };
-  return NextResponse.json(file, { headers: { "Cache-Control": refused ? "no-store" : bars ? "public, s-maxage=20, stale-while-revalidate=40" : "public, s-maxage=10", ...(!refused && bars ? { ETag: etagOf(file) } : {}) } });
+  return NextResponse.json({ v: 1, at: Date.now(), ...(k ? { k } : {}), ...bars } satisfies BarsFile, { headers: { "Cache-Control": refused ? "no-store" : bars ? "public, s-maxage=20, stale-while-revalidate=40" : "public, s-maxage=10" } });
 }
 /** ?funds=1: the insurance funds for /stake's first picture (lib/engine/stake-first.ts). One build at a time, and one answer serves for FUNDS_MEMO_MS, however often it is asked */
 const FUNDS_MEMO_MS = 10_000;
@@ -120,7 +117,7 @@ async function fundsAnswer(req: NextRequest): Promise<NextResponse> {
       }
       await fundsFlight;
     }
-    return NextResponse.json(funds!.file, { headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=10", ETag: etagOf(funds!.file) } });
+    return NextResponse.json(funds!.file, { headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=10" } });
   } catch (e) {
     console.warn("[funds] not read:", e instanceof Error ? e.message : e);
     return NextResponse.json({ error: "funds unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });

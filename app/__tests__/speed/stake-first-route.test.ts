@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { etagOf } from "@/lib/etag";
 
 const s = vi.hoisted(() => ({ funds: null as null | (() => Promise<unknown>), asked: [] as { base?: { at: number } | null }[] }));
 vi.mock("@/lib/engine/stake-first", () => ({ buildFunds: (a: { base?: { at: number } | null }) => { s.asked.push(a); return s.funds!(); } }));
@@ -23,7 +22,7 @@ it("the funds, built on the market list of a moment ago, kept by the CDN for 10 
   const r = await ask(await instance());
   expect(r).toMatchObject({ status: 200, body: { funds: [{ k: "m1" }] } }); expect(r.cache).toBe("public, s-maxage=10, stale-while-revalidate=10");
   expect(s.asked[0]!.base).toMatchObject({ at: Date.now() });
-  expect(r.tag).toBe(etagOf(r.body)); // without a validator WebKit does not keep it for the <head> script
+  expect(r.tag).toBeNull(); // nothing for a browser to keep the answer by: a kept one would be drawn with the age it had when it was new
 });
 it("asked a thousand times, also all at once and with other words in the address: one build in 10 s", async () => {
   const GET = await instance();
