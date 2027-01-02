@@ -9,6 +9,8 @@ import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type 
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { invalidateReads } from "@/lib/engine/poll";
+import { forgetScans } from "@/lib/engine/scan";
 import { PROGRAM_LOADER } from "@/lib/engine/addons/views/programs-now";
 import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst, readEarnings } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS, creatorFeeAccount } from "@/lib/engine/addons/launcher/fee-account";
@@ -239,6 +241,15 @@ describe("the creator's shown part of the fees that wait", () => {
     w.set(buffer, { owner: ins, lamports: 1, data: pool });
     const e = (await readEarnings(w.ctx, [w.record])).get(market.toBase58())!;
     expect(e.claimable).toBe(7_000_000n);
+  });
+});
+
+describe("a node whose list of launch records comes back empty", () => {
+  it("no payout is built, and the one who asked for a way out is told that the fees may stay", async () => {
+    const w = world(); (w.ctx.conn as unknown as { getProgramAccounts: () => Promise<unknown[]> }).getProgramAccounts = async () => [];
+    invalidateReads(); forgetScans(); // neither the list of a minute nor a record seen before: a page that has just been opened
+    const stays = vi.fn();
+    expect(await planPayoutFirst(w.ctx, { market: w.market, payer }, stays)).toBeNull(); expect(stays).toHaveBeenCalledTimes(1);
   });
 });
 
