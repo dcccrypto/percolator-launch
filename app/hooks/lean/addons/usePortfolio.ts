@@ -12,6 +12,7 @@ import { useEarnings } from "@/components/lean/addons/CreatorEarnings";
 import { freeOf } from "@/lib/engine/addons/seat/free";
 import { feesOf } from "@/lib/engine/addons/views/pool-book";
 import { usePurseAndStakes } from "./usePurseAndStakes";
+import { invalidateReads } from "@/lib/engine/poll";
 import { waysHere } from "@/lib/engine/addons/seat/way-out";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { useLeanAccount, useLeanApp } from "@/components/lean/app/LeanAppProvider";
@@ -49,7 +50,7 @@ export function usePortfolio() {
   const lost = wallet ? closedMarketsOf(items).some((c) => c.holds && !!c.lpAuth?.equals(wallet)) : false; // its account is gone: what the pool still holds only the withdrawal finds out
   const liquidity: Sum = !items ? wait : unread || lost || run.some((it) => !it.trading) ? null : run.reduce((s, it) => s + plus(it.trading!.lpEquity), 0n);
   // a stake that is being taken out is counted once, here or in the wallet
-  const both = usePurseAndStakes(ctx, wallet, { value: buffers.data?.rows ?? [], at: buffers.data?.at ?? null }, { value: a.tokenBalance, at: a.balanceReadAt?.() ?? null }), unsure = both.unsure;
+  const both = usePurseAndStakes(ctx, wallet, { value: buffers.data?.rows ?? [], at: buffers.data?.at ?? null }, { value: a.tokenBalance, at: a.balanceReadAt?.() ?? null }, () => { invalidateReads(); return Promise.all([buffers.mutate(), a.refresh()]); }), unsure = both.unsure;
   const buffer = !ctx ? 0n : whole(buffers, () => both.stakes, (d) => d.unread > 0 || unsure > 0n), /** what is known of it while a part is not */ stakesKnown: Sum = buffer === null && unsure > 0n && !buffers.data?.unread ? both.stakes : buffer;
   const hasRecords = mine.some((it) => it.record);
   // a read leaves out what it could not get (readEarnings): fees of a market of one's own that are not in the answer are not known. A closed market has none

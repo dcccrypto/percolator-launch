@@ -7,7 +7,7 @@ vi.mock("@/lib/engine/addons/token-launch/state", async (o) => ({ ...(await o<ob
 vi.mock("@/lib/engine/addons/launcher/reads", async (o) => ({ ...(await o<object>()), ourCfgs: async (c: { dep: { launcher: { cfg: PublicKey; older: PublicKey[] } } }) => [c.dep.launcher.cfg, ...c.dep.launcher.older] }));
 import { browserLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { unfinishedHere } from "@/lib/engine/addons/token-launch/flow";
-import { MISSING_MS, keepPending, pendingLaunches, type PendingLaunch } from "@/lib/engine/addons/token-launch/state";
+import { MISSING_MS, dropPending, keepPending, pendingLaunches, type PendingLaunch } from "@/lib/engine/addons/token-launch/state";
 
 const k = () => Keypair.generate().publicKey, cfg = k(), older = k(), me = k();
 let m: Map<string, string>, clock: number; const store = { get: (x: string) => m.get(x) ?? null, set: (x: string, v: string) => void m.set(x, v), remove: (x: string) => void m.delete(x) };
@@ -44,4 +44,11 @@ it("a browser whose storage is full: this page still has the note of its new lau
   let full = false; const disk = new Map<string, string>(); vi.stubGlobal("window", { localStorage: { getItem: (x: string) => disk.get(x) ?? null, setItem: (x: string, v: string) => { if (full) throw new Error("QuotaExceededError"); disk.set(x, v); }, removeItem: (x: string) => void disk.delete(x) } });
   const s = browserLaunchStore(), names = (x: typeof s) => pendingLaunches(x, cfg, me).map((p) => p.symbol); keepPending(s, cfg, me, note("A")); full = true; keepPending(s, cfg, me, note("B")); expect(names(s)).toEqual(["B", "A"]);
   full = false; keepPending(s, cfg, me, note("C")); expect(names(s)).toEqual(["C", "B", "A"]); expect(names(browserLaunchStore())).toEqual(["C", "B", "A"]);
+});
+it("two pages of a browser whose storage was full for a while: a note that the other page wrote stays when this one writes again, and what was finished stays away", () => {
+  let full = false; const disk = new Map<string, string>(); vi.stubGlobal("window", { localStorage: { getItem: (x: string) => disk.get(x) ?? null, setItem: (x: string, v: string) => { if (full) throw new Error("QuotaExceededError"); disk.set(x, v); }, removeItem: (x: string) => void disk.delete(x) } });
+  const s = browserLaunchStore(), t = browserLaunchStore(), names = (x: typeof s) => pendingLaunches(x, cfg, me).map((p) => p.symbol), a = note("A"), c = note("C"); keepPending(s, cfg, me, a); full = true; keepPending(s, cfg, me, note("B")); full = false; keepPending(t, cfg, me, c); expect(names(s)).toEqual(["B", "A", "C"]);
+  full = true; keepPending(s, cfg, me, note("D")); expect(names(s).sort()).toEqual(["A", "B", "C", "D"]); full = false; dropPending(s, cfg, me, c.record); expect(names(s).sort()).toEqual(["A", "B", "D"]); expect(names(t).sort()).toEqual(["A", "B", "D"]);
+  full = true; keepPending(s, cfg, me, note("E")); full = false; dropPending(t, cfg, me, a.record); dropPending(s, cfg, me, a.record); expect(names(browserLaunchStore()).sort()).toEqual(["B", "D", "E"]);
+  full = true; keepPending(s, cfg, me, note("F")); dropPending(s, cfg, me, pendingLaunches(s, cfg, me).find((p) => p.symbol === "B")!.record); expect(names(s).sort()).toEqual(["D", "E", "F"]); // finished while the storage took nothing
 });
