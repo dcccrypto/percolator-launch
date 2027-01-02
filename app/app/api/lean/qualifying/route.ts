@@ -68,8 +68,10 @@ async function handleGet(): Promise<NextResponse> {
   if (!kept || Date.now() - kept.told > OLD_MS) return NextResponse.json({ error: "Not available right now." }, { status: 503, headers: { "Cache-Control": "public, s-maxage=30" } });
   // an empty list, or one that a failed look left short, is asked for again soon. `unchecked`: the list may lack tokens that were not checked
   // `early`: the first rows as the page writes them, for the frame that stands before the app (lib/feeds/early.ts)
-  const early = earlyTokens(still().filter((x) => x.free).map((x) => x.row));
-  return NextResponse.json({ results: still().map((x) => x.row), ...(early.length ? { early } : {}), ...(kept.whole ? {} : { unchecked: true }) }, { headers: { "Cache-Control": kept.whole && kept.rows.length ? "public, s-maxage=600, stale-while-revalidate=600" : "public, s-maxage=30" } });
+  // `priceAt`: the last try did not check this row, or no try has for longer than one takes to come round: its price and change are from that time
+  const rows = still().map((x) => (x.checked < kept!.at || Date.now() - x.checked > KEEP_MS + RETRY_MS ? { ...x, row: { ...x.row, priceAt: x.checked } } : x));
+  const early = earlyTokens(rows.filter((x) => x.free).map((x) => x.row));
+  return NextResponse.json({ results: rows.map((x) => x.row), ...(early.length ? { early } : {}), ...(kept.whole ? {} : { unchecked: true }) }, { headers: { "Cache-Control": kept.whole && kept.rows.length ? "public, s-maxage=600, stale-while-revalidate=600" : "public, s-maxage=30" } });
 }
 
 // every refusal and failure of this route is recorded (lib/obs/report/server.ts)

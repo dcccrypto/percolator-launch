@@ -308,7 +308,7 @@ async function priceBeside(ctx: AddonsContext, record: PublicKey): Promise<Trans
  * Sends a transaction with a plain deposit into the liquidity of `market`: one signature a press, and no other while the last one may still land. The hold is the caller's to end
  * (`depositDone`) once the chain shows the money.
  */
-export async function sendDeposit(d: AddonFlowDeps, market: PublicKey, label: string, plan: () => Promise<EnginePlan>): Promise<string> {
+export async function sendDeposit(d: AddonFlowDeps, market: PublicKey, label: string, plan: () => Promise<EnginePlan>, read: Read = readEnableChain): Promise<string> {
   // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
   const key = market.toBase58(), now = Date.now();
   if (now - refills.last(key) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
@@ -317,7 +317,9 @@ export async function sendDeposit(d: AddonFlowDeps, market: PublicKey, label: st
   const held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
     try { const r = await f.call(w, tx); hold(); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) hold(); throw e; }
   });
-  const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
+  // as a first opening (#4255): a wallet that signs before it sends is asked once more between its signature and the sending, and a market that ended meanwhile gets nothing sent
+  const sign = held(w.signTransaction, false), looked = sign && (async (tx: Transaction) => { const signed = await sign(tx); if (await endedNow(d, market, read)) throw markNotBroadcast(new Error(MARKET_ENDED_SIGNED)); d.press?.check(); return signed; });
+  const wallet = { ...w, publicKey: w.publicKey, signTransaction: looked, signAndSendTransaction: held(w.signAndSendTransaction, true) };
   const { signature } = await runPlan({ ...d, wallet }, label, plan, 1).catch((e) => { // one signature a press: a deposit that is signed twice can go in twice
     if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) for (const t of mine) refills.remove(key, t); // refused: nothing of this send went in
     // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
@@ -361,7 +363,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
     if (state.closed) throw new Error(endedFilled("opening", state.notice));
     return { signatures: [signature], state };
   }
-  const signature = await sendDeposit(d, a.market, "Adding to your vault…", plan);
+  const signature = await sendDeposit(d, a.market, "Adding to your vault…", plan, read);
   const state = await waitOpen(d, a.market, read);
   depositDone(a.market, signature);
   if (state.closed) throw new Error(endedFilled("adding", state.notice));

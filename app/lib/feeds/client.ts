@@ -12,6 +12,7 @@ export interface TokenResult {
   mint: string; symbol: string; name: string; icon: string | null; decimals: number; priceUsd: number | null; liquidityUsd: number | null; holders: number | null; ageHours: number | null;
   /** what was traded today, in USD, as far as Jupiter counts it organic (wash trading left out); null = not known */ volume24hUsd?: number | null;
   /** 24 h change in percent, on the trending list only; absent or null = not known */ change24h?: number | null;
+  /** the price and the 24 h change are from this time (ms): the trending list's last look did not check the token */ priceAt?: number;
   /** the server knew it to have no price feed, so no market (the trending list's `early`, lib/feeds/early.ts) */ free?: boolean;
   /** share of the supply in the ten largest wallets, percent (Jupiter); null = not known */ topHoldersPct?: number | null; /** the pools its price would come from, "PumpSwap SOL" */ pools?: string[];
   check: { status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[]; /** what a market on it is offered: most positions per side in dollars */ oiCapUsd?: number; testOnly?: boolean; /** not judged yet, not refused: ask again */ later?: boolean };
