@@ -67,6 +67,16 @@ describe("what has to be read", () => {
     page(); act(() => setShellStatus({ price: "live" })); expect(screen.getByTestId("shell-status").textContent).toBe("Live");
   });
 });
+it("a piece of a page that did not arrive: says so, and the button reloads, for trying again in the same tab cannot help", () => {
+  const again = vi.fn(), reload = vi.fn(), at = window.location; vi.spyOn(console, "error").mockImplementation(() => {});
+  Object.defineProperty(window, "location", { configurable: true, value: { ...at, pathname: "/stake", hostname: "localhost", href: "http://localhost/stake", reload } });
+  try {
+    render(<PageFault error={Object.assign(new Error("Failed to load chunk /_next/static/chunks/a.js from module 1"), { name: "ChunkLoadError" })} reset={again} where="app-error" />);
+    expect(screen.getByText(/A part of it did not arrive/)).toBeTruthy(); expect(screen.getByText(/not touched/)).toBeTruthy(); expect(screen.queryByText(/chunk/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(reload).toHaveBeenCalledTimes(1); expect(again).not.toHaveBeenCalled();
+  } finally { Object.defineProperty(window, "location", { configurable: true, value: at }); }
+});
 it("a page that stopped says that money is not touched, gives the next step and keeps the reason for a report", () => {
   const again = vi.fn(); vi.spyOn(console, "error").mockImplementation(() => {}); render(<PageFault error={new Error("x is undefined")} reset={again} where="trade" />);
   expect(screen.getByRole("heading").textContent).toBe("This page stopped"); expect(screen.getByText(/not touched/)).toBeTruthy(); fireEvent.click(screen.getByRole("button", { name: "Try again" })); expect(again).toHaveBeenCalled(); expect(screen.queryByText(/x is undefined/)).toBeNull(); expect(screen.getByText(/check your portfolio/)).toBeTruthy();

@@ -8,6 +8,7 @@ import { useCallback } from "react";
 import useSWR from "swr";
 import { indexMatchesMark, type IndexStats } from "@/lib/engine/index/candles";
 import type { OwnDay } from "@/lib/engine/index/day";
+import { takeEarlyStats } from "@/lib/engine/early-paint";
 import { joinLines, type SparkLine } from "@/lib/engine/index/day-line";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
@@ -17,10 +18,20 @@ export const markUsd = (it: Pick<MarketItem, "markPrice">): number => Number(it.
 
 type Of = Pick<MarketItem, "asset" | "markPrice" | "mint"> & Partial<Pick<MarketItem, "address">>;
 const get = async <T,>(u: string): Promise<T> => { const r = await fetch(u); if (!r.ok) throw new Error(`HTTP ${r.status}`); return (await r.json()) as T; };
+/** the early answer is on its way since the page opened: one that is not here this much later is asked for anew, and the first of the two to come is taken */
+const EARLY_WAIT_MS = 2_000;
+/** the first time the answer that was asked for before the code was here */
+const getStats = async <T,>(u: string): Promise<T> => {
+  const early = takeEarlyStats() as Promise<T | null> | undefined; if (!early) return get<T>(u);
+  const late = Symbol(), got = await Promise.race([early, new Promise<typeof late>((r) => setTimeout(r, EARLY_WAIT_MS, late))]);
+  if (got !== late) return (got as T | null) ?? get<T>(u);
+  const anew = get<T>(u);
+  return Promise.race([early.then((v) => v ?? anew), anew.catch(async (e: unknown) => { const v = await early; if (v) return v; throw e; })]);
+};
 const OFTEN = { refreshInterval: 60_000, dedupingInterval: 30_000, revalidateOnFocus: false, keepPreviousData: true };
 
-export function useIndexStats(): { /** the first answer is still on its way: a bar, not a dash */ pending: boolean; sparkOf: (it: Of) => SparkLine | null; forMarket: (it: Of) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
-  const { data, error } = useSWR("/api/lean/index-stats", get<{ stats?: Record<string, IndexStats | null>; tokens?: Record<string, number>; lines?: Record<string, SparkLine>; volume?: Record<string, number | null> | null }>, OFTEN);
+export function useIndexStats(): { /** the first answer is still on its way: a bar, not a dash */ pending: boolean; /** what was traded is not answered yet: an order by it would change once more */ volumePending: boolean; sparkOf: (it: Of) => SparkLine | null; forMarket: (it: Of) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
+  const { data, error } = useSWR("/api/lean/index-stats", getStats<{ stats?: Record<string, IndexStats | null>; tokens?: Record<string, number>; lines?: Record<string, SparkLine>; volume?: Record<string, number | null> | null }>, OFTEN);
   const { data: day } = useSWR("/api/lean/day", get<{ markets?: Record<string, OwnDay> | null } | null>, OFTEN);
   const ownOf = useCallback((it: Of): OwnDay | null => (it.address ? day?.markets?.[it.address.toBase58()] ?? null : null), [day]);
   const outsideOf = useCallback((it: Of): DayStats | null => {
@@ -45,5 +56,5 @@ export function useIndexStats(): { /** the first answer is still on its way: a b
     if (!own) return ours && outside ? outside.map(([x, y]): SparkLine[number] => [x, y, 1]) : outside;
     return own.change24h !== null ? own.line : joinLines(outside, own.line);
   }, [data, ownOf, outsideOf, ours]);
-  return { pending: !data && !error && !day?.markets, forMarket, volumeOf, sparkOf };
+  return { pending: !data && !error && !day?.markets, volumePending: !data && !error, forMarket, volumeOf, sparkOf };
 }

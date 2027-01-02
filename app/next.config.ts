@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { stripPublicRpcKeys } from "./lib/public-env-guard";
+import { tvAheadFiles } from "./lib/tv/files";
 
 // S3-C10: never inline an RPC API key into the browser bundle (see lib/public-env-guard.ts).
 // Runs before the config object below is read, i.e. before any NEXT_PUBLIC_* is inlined.
@@ -81,6 +82,7 @@ const LEAN_BUILD = process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase
 const nextConfig = {
   env: {
     NEXT_PUBLIC_TV_LIBRARY_VERSION: tvLibraryVersion(),
+    NEXT_PUBLIC_TV_AHEAD: tvLibraryVersion() ? tvAheadFiles(path.join(process.cwd(), "public", "charting_library", "bundles")) : "",
     // v2.2 preview build tag (components/v22/BuildTag.tsx): public commit + deployment ids only, no secrets.
     NEXT_PUBLIC_BUILD_SHA: (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 9),
     // Sentry release = full commit SHA (Vercel, else local git). Public, no secret.
@@ -178,13 +180,13 @@ const nextConfig = {
         source: "/charting_library/bundles/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
-      // The first data of two pages, asked for as soon as the answer's headers are in: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts).
+      // The first data of three pages, asked for as soon as the answer's headers are in: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts).
       // A header and not a <link> in the page: the router fetches pages ahead from other pages, and a <link> there would be acted on; a header is only on a page that is opened.
-      ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab"]].map(([source, file]) => ({
+      ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/stake", "/api/lean/snapshot?funds=1"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab", "/api/lean/snapshot?bars=:slab"]].map(([source, ...files]) => ({
         source: source!,
         // and only on an answer to opening the page: the browser acts on this header for a page fetched ahead too
         has: [{ type: "header" as const, key: "sec-fetch-dest", value: "document" }],
-        headers: [{ key: "Link", value: `<${file}>; rel=preload; as=fetch; crossorigin=anonymous` }],
+        headers: [{ key: "Link", value: files.map((file) => `<${file}>; rel=preload; as=fetch; crossorigin=anonymous`).join(", ") }],
       })) : []),
       // Unhashed public/ assets (art, icons, audio, PnL card art): next start / Vercel serve them
       // with max-age=0, so every page view revalidated each one (a 304 round trip apiece). An hour

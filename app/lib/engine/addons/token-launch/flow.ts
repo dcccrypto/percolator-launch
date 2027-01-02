@@ -24,7 +24,7 @@ import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
 import { SOL_FLOOR_LAMPORTS } from "@/lib/sol-floor";
 import { rentFor, balanceAt } from "../../rent";
-import { slotsToText } from "../../slot-time";
+import { learnSlotSeconds, slotsToText, slotSecondsKnown } from "../../slot-time";
 import { endedFilled, MARKET_CLOSED, MARKET_CLOSED_FILLED, MARKET_ENDED_SIGNED, defaultDials, endedNow, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type EnableChain, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planLockAgain, planMarket, planPrice, planRehearsal, planStake, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
 import type { Transaction } from "@solana/web3.js";
@@ -32,7 +32,7 @@ import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTx
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { launchSol, rentPerByte, solUp } from "./cost";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
-import { askingRent, claimLaunch, dropPending, hasBuffer, dropRent, isFresh, keepAsking, keepPending, keepRent, keysOf, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
+import { askingRent, claimLaunch, dropPending, hasBuffer, dropRent, isFresh, keepAsking, keepPending, keepRent, keysOf, lookedFor, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
 export type TokenStage = "check" | "feed" | "market" | "price" | "open" | "ready";
 export interface TokenLaunchDeps extends OpenDeps {
@@ -55,20 +55,23 @@ export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 /** this token cannot have a market (any more): the reasons are sentences for the user */
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
 /** what a creator reads of a market that is made and has no price, where they are offered to go on later */
-const unpricedEnd = (): string => `A market without a price can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}, and then it cannot be finished.`; // asked each time: the chain's slot time is measured
+export const unpricedEnd = (): string => (slotSecondsKnown() ? `A market without a price can be closed about ${slotsToText(TOKEN_TERMS.maxStaleness)} after it is made, and then it cannot be finished.`
+  : "A market without a price can be closed by anybody after a time, and then it cannot be finished: finish it soon."); // asked each time: the chain's slot time is measured. Counted from the making, as the program does: a Finish can come long after it
 /** `unpriced`: this launch has its market, and that has no price yet */
 export const askNoLock = (made: boolean, unpriced = false): string => `Your insurance stake cannot go into the program's lock this time. This press sent no USDC. Without the lock the program does not hold your stake; only this site's rule keeps it in.${unpriced ? ` ${unpricedEnd()}` : ""} Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
 /** the page had said the lock and the stake cannot go into it: no plain deposit of it is signed for before the creator has answered */
-export class LockAsk extends LaunchPaused { override name = "LockAsk"; answer: PlainOk = { finish: false }; constructor(/** the launch to go on with; null = no market was made */ readonly record: string | null, unpriced = false, options?: ErrorOptions) { super(askNoLock(record !== null, unpriced), options); } }
+export class LockAsk extends LaunchPaused { override name = "LockAsk"; answer: PlainOk = { finish: false }; constructor(/** the launch to go on with; null = no market was made */ readonly record: string | null, readonly unpriced = false, options?: ErrorOptions) { super(askNoLock(record !== null, unpriced), options); } }
 /** an earlier press of this launch was made under the words of the lock, this one was not, and the lock is there */
 export const LOCK_UNSEEN = "This page had not read that your insurance stake can go into the lock, so nothing was sent. Press Finish launch again in a moment.";
 /** the stake's own step was refused and the wallet does not hold the stake: nothing that is asked about the lock helps there */
 export const stakeShort = (): string => `This wallet no longer holds the USDC of your insurance stake, so it did not go in. Your market is there: add the USDC, then press Finish launch. ${unpricedEnd()}`;
+/** the same where the chain did not say whether the stake is in */
+export const STAKE_UNREAD = (): string => `Your market is there, but it could not be read whether your insurance stake went in. Press Finish launch in a minute: nothing is paid twice. ${unpricedEnd()}`;
 export const WALLET_TOO_LONG = "Your wallet makes this transaction too large to send, so it was not sent.";
 
 export const UNKNOWN_FIRST = "Your last launch may still arrive. Wait a minute, then press again.";
 export const UNKNOWN_MARKET = "Your market may still arrive. Wait a minute, press Finish launch. Nothing is paid twice.";
-export const endedLine = (/** its vault was looked at */ looked = true): string => `This market ended before it opened: without a price it can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}.${looked ? " None of your USDC is in it." : ""} You can launch a new one.`;
+export const endedLine = (/** its vault was looked at */ looked = true): string => `This market ended before it opened: without a price it can be closed after ${slotSecondsKnown() ? `about ${slotsToText(TOKEN_TERMS.maxStaleness)}` : "a time"}.${looked ? " None of your USDC is in it." : ""} You can launch a new one.`;
 /** started before the terms of a new market changed (its funding would never fade): finished, it would be in no list and take no order */
 export const OLD_TERMS = "Older terms: this launch cannot be finished. No USDC went in. You can launch a new one.";
 export const OLD_TERMS_BUFFERED = "Older terms: this launch cannot be finished. Withdraw your insurance stake in your portfolio. You can launch a new one.";
@@ -202,13 +205,20 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
   return open;
 }
 
-/** launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten */
-export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }): Promise<{ launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[]> {
+/**
+ * launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten. `only`: for a page that only lists, no note is written or
+ * dropped: the note has the only keys to finish that launch
+ */
+export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store" | "now"> & { creator: PublicKey }, only = false): Promise<{ launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[]> {
   const out: { launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[] = [];
   for (const launch of await notesOf(d, d.creator)) {
-    const height = await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record), receiptOf(launch));
+    const height = only ? 0 : await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record), receiptOf(launch));
     const open = state.stage === "priced" && (await readEnableChain(d.ctx, state.market!, d.creator)).stage !== "no-risk";
-    if (open || state.stage === "closed" || (state.stage === "none" && height > (await endOf(d, d.creator, launch)))) dropPending(d.store, bookOf(d), d.creator, launch.record);
+    // an ended market in which the creator's stake still is keeps its note: it is what names it
+    // where this answer has no market at the record's address the note is kept for a while (state.ts lookedFor): a node that is behind answers the same, and the note has the only keys
+    // (a page that only lists says that the market was seen, where the note waits for that, and nothing else)
+    if (state.stage !== "none" && !(only && state.missing)) lookedFor(d.store, bookOf(d), d.creator, launch, !!state.missing && !state.buffered, (d.now ?? Date.now)());
+    if (open || state.stage === "closed" || (!only && state.stage === "none" && height > (await endOf(d, d.creator, launch)))) { if (!only && !(state.stage === "closed" && (state.buffered || state.missing))) dropPending(d.store, bookOf(d), d.creator, launch.record); }
     else out.push({ launch, state, unsure: state.stage === "none" });
   }
   return out;
@@ -218,6 +228,19 @@ const STAKING = "Putting your stake into the insurance fund…", READYING = "Get
 interface Made { record: PublicKey; market: PublicKey; relay: Keypair; signatures: string[]; /** the steps after it, signed in the same approval */ batch?: SignedBatch; /** the transaction that made the market is known to be in */ sure: boolean; /** the stake went into the lock with it */ locked: boolean }
 /** the wallet holds less USDC than the stake (a read that fails does not say so) */
 const noStake = (d: TokenLaunchDeps, amount: bigint): Promise<boolean> => readWalletQuote(d.ctx, d.wallet.publicKey).then((usdc) => usdc < amount, () => false);
+/**
+ * After the stake's own step was stopped by `e`: the launch as the chain shows it, null where it does not answer. "It did not go in" is said only after a good look: the wallet can hold less than the stake because
+ * another tab has just put it in, and the node that is asked first can be silent or behind. So where the wallet is short the chain is looked at once more, and where it does not answer that is what is said
+ */
+async function stakeStopped(d: TokenLaunchDeps, look: () => Promise<TokenLaunchState>, e: unknown, amount: bigint): Promise<TokenLaunchState | null> {
+  const now = await look().catch(() => null);
+  if (now?.buffered || !(e instanceof EngineRefusal) || !(await noStake(d, amount))) return now;
+  await sleepOf(d)(STAKE_LOOK_MS); invalidateDeduped();
+  const then = await readAgain(d, look).catch(() => null);
+  if (then?.buffered) return then;
+  throw new LaunchPaused(then ? stakeShort() : STAKE_UNREAD(), { cause: e });
+}
+const STAKE_LOOK_MS = 1_500;
 const lockRefused = (e: unknown): boolean => e instanceof EngineRefusal && e.code !== null && e.code in LOCK_ERRORS, tooLong = (e: unknown): boolean => TOO_LONG.test(e instanceof Error ? e.message : "");
 /**
  * The market with its loss buffer: its empty accounts first, then everything that makes it a market in one transaction. `from`: a launch whose accounts are there already. `apart`: the stake has a transaction of its own after it. `again`: the lock was made ready once more already.
@@ -308,8 +331,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   }
   if (apart) try { signatures.push(batch ? await sendStep(d, batch, at + 1, STAKING) : (await runPlan(d, STAKING, async () => plans[at + 1]!)).signature); } catch (e) {
     batch = undefined; // what was signed for after the stake is not sent without it
-    const now = await readTokenLaunch(d.ctx, creator, record, keys.receipt.publicKey).catch(() => null);
-    if (!now?.buffered && e instanceof EngineRefusal && (await noStake(d, a.choices.bufAmount))) throw new LaunchPaused(stakeShort(), { cause: e });
+    const now = await stakeStopped(d, () => readTokenLaunch(d.ctx, creator, record, keys.receipt.publicKey), e, a.choices.bufAmount);
     if (now?.buffered || e instanceof EngineRefusal || tooLong(e)) return done(false); // in already, refused or too long: the chain then shows a market without its stake, and the creator is asked before that goes in with the price
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
     throw e;
@@ -328,10 +350,9 @@ async function stakeLate(d: TokenLaunchDeps, env: TokenLaunchEnv & { lock: NonNu
     signatures.push((await runPlan(d, STAKING, async () => ({ ...stake, instructions: [...(ready?.instructions ?? []), ...stake.instructions] }))).signature);
     return { ...st, buffered: true, locked: true };
   } catch (e) {
-    const now = await readTokenLaunch(d.ctx, creator, of.record, keys.receipt.publicKey).catch(() => null);
+    const now = await stakeStopped(d, () => readTokenLaunch(d.ctx, creator, of.record, keys.receipt.publicKey), e, bufAmount);
     if (now?.buffered) return now;
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
-    if (e instanceof EngineRefusal && (await noStake(d, bufAmount))) throw new LaunchPaused(stakeShort(), { cause: e });
     if (e instanceof EngineRefusal || tooLong(e)) return st;
     throw e;
   }
@@ -382,6 +403,9 @@ const once = <T>(first: Promise<T> | undefined, read: () => Promise<T>) => { let
 const plain = (e: unknown, buffered: boolean, st?: TokenLaunchState): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(buffered && e.code === 983 ? stakeIn(st, ROSE_BUFFERED) : PLAIN[e.code], { cause: e }) : e; };
 /** the price that goes in with the money is not there any more */
 const noPrice = (e: unknown): boolean => e instanceof EngineRefusal && [300, 301, 965, 973].includes(e.code ?? 0);
+
+/** `e` stopped a press for the price alone: the price that goes in with the money was gone, or none came. A yes to `LockAsk` outlives that for the same launch (useTokenLaunch) */
+export const priceWent = (e: unknown): boolean => { for (let x = e instanceof LaunchPaused ? e as unknown : null; x instanceof Error; x = x.cause) if (noPrice(x) || x.message === PRICE_LATE || x.message === TOO_LOW) return true; return false; };
 
 /** `plain`, once the market is there: 973 is the relay's word for a feed that was stopped by hand, and also for a live price that a market without any cannot start on. The feed says which */
 async function whyNoPrice(d: Pick<TokenLaunchDeps, "ctx">, feed: PublicKey, program: PublicKey, e: unknown, buffered: boolean, st?: TokenLaunchState): Promise<never> {
@@ -468,6 +492,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
   const { ctx } = d, creator = d.wallet.publicKey, on = d.onStage ?? (() => {}), signatures: string[] = [];
   on("check");
   prewarmTxLanding(ctx.conn);
+  if (!slotSecondsKnown()) void learnSlotSeconds(ctx.conn); // for the sentences that say how long a market without a price stays
   const changed = a.saidUnlocked ? await stillUnlocked(ctx) : null; // before the price feed is paid for; planOpen asks again
   if (changed) throw new PlanRefusal(changed);
   // the server's answer and the wallet's money are read beside the launcher's own settings; what each says is looked at in the same order as before
@@ -487,6 +512,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
   if (!a.stakeLocked && !a.plainOk && note?.saidLocked && (st.stage === "made" || (late && !!st.lockReady)) && (await readAgain(d, () => stakeLockThere(ctx)))) throw new LaunchPaused(LOCK_UNSEEN);
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
+  /** its market is over, as `st` was read. Where that answer had no market at all the note stays for now (unfinishedHere) */ const forgetOver = () => { if (!st.missing) forget(); };
   const filled = (how: "opening" | "found", notice?: EnableChain["notice"] | null) => endedFilled(how, notice) + (st.buffered ? stakeAfter(st.locked) : "");
   /** a launch whose market is over. Money in its vault, from another tab or an earlier press, is named with the way to it (#4255). The look has 2 seconds; where it fails, nothing is said of the vault */
   const overSays = async (): Promise<string> => {
@@ -495,7 +521,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
     return st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine(!!now);
   };
   const finish = (state: TradingState & Pick<EnableChain, "closed" | "notice">, how: "opening" | "found" = "opening"): TokenLaunchResult => { forget(); if (state.closed) throw new Error(filled(how, state.notice)); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
-  if (st.stage === "closed") { forget(); throw new Error(await overSays()); }
+  if (st.stage === "closed") { forgetOver(); throw new Error(await overSays()); }
   if (record && st.stage === "none") {
     if (note && (await settle(d, note)) === "gone") { forget(); throw new Error("Your last launch did not reach the network and no market was made. You can launch again."); }
     throw new LaunchPaused(UNKNOWN_FIRST);
@@ -550,7 +576,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
     const receipt = launchKeys(relay).receipt.publicKey;
     if (batch && made.sure) st = { stage: "market", market: made.market, relay: relay.publicKey, buffered: true, ...(made.locked ? { locked: true } : {}) };
     else for (let i = 0; (st = await readAgain(d, () => readTokenLaunch(ctx, creator, record!, receipt))).stage === "none" || st.stage === "made" || /* its stake is in, by a later transaction than the market */ (made.sure && !st.buffered && st.stage !== "closed"); i++) { if (i > 20) throw new LaunchPaused(UNKNOWN_MARKET); await sleepOf(d)(500); }
-    if (st.stage === "closed") { forget(); throw new Error(await overSays()); }
+    if (st.stage === "closed") { forgetOver(); throw new Error(await overSays()); }
     if (saidLocked && !st.locked) plainStake = true;
     if (!st.buffered) batch = undefined; // it was signed for a market that has its stake
   }

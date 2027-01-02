@@ -12,7 +12,7 @@ import * as O from "./orders";
 import { keyWorks, poolOf, readSeat, readSeatView, type SeatView } from "./read";
 import { askWorst } from "./flow";
 import { heldOf } from "./entry";
-import { readLock, stakeLockOf } from "../launcher/lock";
+import { hasPool, hasVault, readLock, stakeLockOf } from "../launcher/lock";
 import { nobodyIn, stakeEnd } from "../my-money";
 import { sameSize } from "../../press";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
@@ -254,21 +254,26 @@ export async function planEndMarket(ctx: AddonsContext, a: { cfgAddress: PublicK
 }
 /**
  * The same for a creator whose opening stake is in its lock: without a notice for the pool it leaves only once the market is resolved, and a market that never opened, or whose price is gone, would never come to that by itself.
- * After a whole day without a price, and with somebody in it only if no price can come any more. With nobody in it the market is resolved with it; else the keeper does that once everyone is out.
+ * After a whole day without a price (a market that was never opened and has nobody in it: after its own limit, my-money.ts endAfter), and with somebody in it only if no price can come any more. With nobody in it the market is resolved with it; else the keeper does that once everyone is out.
  */
 export async function planStakeEnd(ctx: AddonsContext, a: { market: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
   const { percolator } = ctx.lean.deployment.programs, { market, wallet } = a, program = ctx.dep.openingStake?.program, at = program && stakeLockOf(program, market, wallet);
-  const [[mi, li], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([market, ...(at ? [at] : [])], "confirmed"), ctx.conn.getSlot("confirmed")]), m = mi?.data.length ? parseMarket(Buffer.from(mi.data)) : null;
+  const risk = ctx.dep.risk?.program, cfgAt = risk && companions.riskController.deriveRiskCfg(risk, market, wallet)[0];
+  const [[mi, li, ci], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([market, ...(at ? [at, ...(cfgAt ? [cfgAt] : [])] : [])], "confirmed"), ctx.conn.getSlot("confirmed")]), m = mi?.data.length ? parseMarket(Buffer.from(mi.data)) : null;
   if (!m || !at || !readLock(ctx, at, li)) throw new Error("You have no locked stake in this market. Nothing was sent."); if (m.status >= STATUS.RESOLVED) throw new Error("This market has ended. Your stake can leave now.");
-  const what = stakeEnd(m, BigInt(slot)), empty = nobodyIn(m), settle = resolveMarket(percolator, { market });
+  // the shorter wait is for a market that was never opened: asked of its settings and of its vault's account, as the row asks (lock.ts)
+  const empty = nobodyIn(m), vault = !!risk && empty && !hasPool(ci ?? null, risk) ? await hasVault(ctx, risk, market, wallet) : true, sure = vault === false;
+  const what = stakeEnd(m, BigInt(slot), sure), settle = resolveMarket(percolator, { market });
   if (what === "settle") return { label: "settle the market", signers: [], instructions: [settle] };
+  // it may be one that the shorter wait is for, and that could not be asked: then it is not said that a price can come
+  if (what !== "end" && vault === null && stakeEnd(m, BigInt(slot), true) === "end") throw new Error(NOT_CHECKED);
   if (what !== "end") throw new Error(m.status === STATUS.ACTIVE ? STILL_PRICED : "This market is ending. Your stake can leave once everyone in it is settled.");
   const p = await ending(ctx, { market }, wallet, async () => null, { empty, back: STILL_PRICED }); return empty ? { ...p, instructions: [...p.instructions, settle] } : p;
 }
-const STILL_PRICED = "This market can still get a price, so it was not ended and nothing was sent.";
-/** would `planStakeEnd` be refused now because a price can still come? The page asks it before it offers the press */
-export async function stakeEndStillPriced(ctx: AddonsContext, a: { market: PublicKey; wallet: PublicKey }): Promise<boolean> {
-  try { await planStakeEnd(ctx, a); return false; } catch (e) { if (e instanceof Error && e.message === STILL_PRICED) return true; throw e; }
+const STILL_PRICED = "This market can still get a price, so it was not ended and nothing was sent.", NOT_CHECKED = "Whether this market was ever opened could not be checked just now, so it was not ended and nothing was sent. Press again in a minute.";
+/** would `planStakeEnd` be refused now because a price can still come, or ("unread") because it could not be checked whether the market was opened? The page asks it before it offers the press */
+export async function stakeEndStillPriced(ctx: AddonsContext, a: { market: PublicKey; wallet: PublicKey }): Promise<boolean | "unread"> {
+  try { await planStakeEnd(ctx, a); return false; } catch (e) { if (e instanceof Error && e.message === STILL_PRICED) return true; if (e instanceof Error && e.message === NOT_CHECKED) return "unread"; throw e; }
 }
 /** `leaves`: the steps that end the market and take a position out with it; null = it only ends. `slots`: the age of its price. `empty`: nobody is in it, so whether a price could still come changes nothing for anybody; `back`: what is said when one can */
 async function ending(ctx: AddonsContext, pool: O.Pool | { market: PublicKey }, wallet: PublicKey, leaves: (slots: bigint) => Promise<EnginePlan | null>, o: { empty?: boolean; back?: string } = {}): Promise<EnginePlan> {

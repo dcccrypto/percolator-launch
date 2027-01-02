@@ -3,11 +3,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ market: null as unknown, rows: [] as unknown[], creatorTok: null as unknown }));
+const h = vi.hoisted(() => ({ market: null as unknown, rows: [] as unknown[], creatorTok: null as unknown, version: true as boolean | null }));
 const key = () => Keypair.generate().publicKey, U = 1_000_000n;
 vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => h.market, parseInsPool: () => ({ totalShares: 10_000n }) }));
 vi.mock("@/lib/engine/addons/launcher/fee-account", async (orig) => ({ ...(await orig<object>()), creatorFeeAccount: async () => ({ account: h.creatorTok, setup: [] }) }));
-vi.mock("@/lib/engine/addons/views/programs-now", () => ({ newSharesThere: async () => true }));
+vi.mock("@/lib/engine/addons/views/programs-now", () => ({ newSharesThere: async () => h.version === true, launcherVersion: async () => h.version }));
 vi.mock("@/lib/engine/addons/launcher/reads", async (orig) => ({ ...(await orig<object>()), ourCfgs: async () => [cfgKey], launcherRecordRows: async () => h.rows }));
 import { planClaim, planPayoutFirst, readEarnings, waitingIn } from "@/lib/engine/addons/launcher/earnings";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -34,7 +34,7 @@ const set = (keeps: boolean, kept: bigint) => {
   h.rows = [{ pubkey: recordKey, account: { data: record(kept) } }];
 };
 const account = { owner: core, data: Buffer.alloc(424) };
-beforeEach(() => { cfgReads = 0; invalidateReads(); });
+beforeEach(() => { cfgReads = 0; h.version = true; invalidateReads(); });
 
 it("ended, and the config keeps: nothing goes into the buffer, and the request's limit counts", async () => {
   set(true, 40n * U); market(2, 10n * U);
@@ -108,8 +108,19 @@ it("a payout of a running market, or of an ended one that does not keep, asks fo
 });
 it("an ended market that names the Clock is never taken for one that keeps nothing: a list without its record, or a config not read, is said to be not read", async () => {
   set(true, 40n * U); market(2, 10n * U); h.rows = [];
-  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: true, fees: 10n * U, toBuffer: null, atMost: null, unread: {} });
+  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: true, fees: 10n * U, toBuffer: null, atMost: null, keptUnread: {} });
   set(true, 40n * U); market(2, 10n * U); delete accounts[cfgKey.toBase58()]; invalidateReads();
   // a payout in front of the way out puts nothing into the buffer of this market
-  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: true, fees: 10n * U, toBuffer: 0n, atMost: 1_600_000n, unread: { part: 41_600_000n } });
+  expect(await waitingIn(ctx(), marketKey, 1n, account, false)).toEqual({ resolved: false, settled: true, fees: 10n * U, toBuffer: 0n, atMost: 1_600_000n, keptUnread: { part: 41_600_000n } });
+});
+it("what an ended market keeps does not hang on reading which Launcher is there", async () => {
+  set(true, 40n * U); accounts[poolAt.toBase58()] = pool(); market(2, 10n * U, poolAt); h.version = null; // 10,000 shares: enough for the Launcher that keeps, not for the one before
+  expect((await waitingIn(ctx(), marketKey, 1n, account, false))!.atEnd!.kept).toBe(41_600_000n);
+});
+it("a payout counts no account for the split address while something is held: it makes none there", async () => {
+  h.creatorTok = key(); set(true, 0n); market(2, 10n * U);
+  const first = await planClaim(ctx(), { record: recordKey, payer: key() });
+  set(true, 40n * U); invalidateReads();
+  const held = await planClaim(ctx(), { record: recordKey, payer: key() });
+  expect([first.opens, held.opens]).toEqual([2, 1]);
 });

@@ -286,7 +286,7 @@ describe("deleted with their UI (no data source left)", () => {
     expect(existsSync(join(APP, f))).toBe(false);
   });
   it("no surface still fetches the deleted routes", () => {
-    for (const f of ["components/trade/PositionPanel.tsx", "components/trade/FundingRateCard.tsx", "components/trade/MarketStatsCard.tsx", "app/analytics/[slab]/page.tsx"]) {
+    for (const f of ["components/trade/PositionPanel.tsx", "components/trade/FundingRateCard.tsx", "components/trade/MarketStatsCard.tsx", "app/analytics/[slab]/RustPage.tsx"]) {
       const src = readFileSync(join(APP, f), "utf8");
       expect(src, f).not.toMatch(/\/api\/adl|\/history|AdlLeaderboard|FundingRateChart/);
     }

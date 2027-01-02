@@ -4,6 +4,7 @@
 import { stillClosing } from "@/lib/engine/addons/seat/way-out";
 import { NoLiqHelp, cents } from "../PositionCells";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { orderSheet } from "@/lib/chart-first";
 import { takeEarlyOpen } from "@/lib/engine/early-paint";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
@@ -35,6 +36,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
   const go = (b: boolean) => { setBuys(b); setOpen(true); };
   // Long or Short pressed before the page was there: its sheet opens now
   useEffect(() => { if (takeEarlyOpen()) setOpen(true); }, []);
+  useEffect(() => (open ? orderSheet() : undefined), [open]); // the order first, then the chart behind it
   // filled: the sheet goes, and the position stands where it was opened from. What was said stays in the toast
   const filled = (d.status?.tone === "good" && /* a close that is only asked for stays in sight */ d.status.was === undefined) || d.status?.stage === "filled" || d.status?.stage === "confirmed";
   useEffect(() => { if (filled || closing) setOpen(false); }, [filled, closing]);

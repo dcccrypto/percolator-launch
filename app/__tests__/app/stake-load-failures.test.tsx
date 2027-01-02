@@ -69,7 +69,7 @@ vi.mock("@/hooks/useStakeWithdrawByPool", () => ({ useStakeWithdrawByPool: () =>
 vi.mock("@/components/market/MarketLogo", () => ({ MarketLogo: () => null }));
 vi.mock("@/components/wallet/ConnectWalletCta", () => ({ ConnectWalletCta: ({ label }: { label: string }) => <button>{label}</button> }));
 
-import StakePage from "@/app/stake/page";
+import StakePage from "@/app/stake/RustPage";
 
 function apiPool(slab: PublicKey, name: string) {
   return {

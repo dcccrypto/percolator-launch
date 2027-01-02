@@ -76,7 +76,7 @@ export { openInterestNotional };
  */
 /** `early`: also what the page's file says while the live list is on its way (`isEarly`): for pages that show markets, not for those that say what a wallet has */
 export function useOrderedMarkets(early = false) {
-  const read = useLeanMarkets(), app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats();
+  const read = useLeanMarkets(), app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf, volumePending } = useIndexStats();
   // a live list that lost markets to a refused read is not shown in place of a fuller one
   const isEarly = early && !!read.early && (!read.items || (listIncomplete(read.items) && read.early.length > read.items.length));
   // what the live list does have wins over the saved one, entry by entry: a market that was read, with what the wallet holds there, is never swapped for its saved copy
@@ -86,7 +86,7 @@ export function useOrderedMarkets(early = false) {
   const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
   /** a market by its address: also one that is on no list, which only its address opens */
   const at = (k: string | null | undefined): MarketItem | undefined => m.items?.find((x) => x.address.toBase58() === k) ?? asideOf(read.items, k) ?? asideOf(read.early, k);
-  return { ...m, isEarly, ordered, at, nameOf: (it: MarketItem) => drawn(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) || !!asideOf(read.items, it.address.toBase58()) };
+  return { ...m, isEarly, volumePending, ordered, at, nameOf: (it: MarketItem) => drawn(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) || !!asideOf(read.items, it.address.toBase58()) };
 }
 
 /** a part of the wallet's money could not be read: a market says so itself, or the list is short of markets it may be in. Nothing is then said to be zero or none */

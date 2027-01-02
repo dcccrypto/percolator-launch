@@ -19,6 +19,7 @@ import { BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { askProblem, planBufferAgain, planBufferAsk, planBufferClose, planBufferTake, planLockedTake, sharesFor, stakeNow, END_MAY_COME, EndMayCome, GIVES_UP_LATER, LockLeaves, NOTHING_LEFT_OUT } from "@/lib/engine/addons/buffer";
 import { FEES_FIRST, leaveIx } from "@/lib/engine/addons/launcher/at-end";
 import { asTheyPayNow } from "@/lib/engine/addons/stake-now";
+import { leavingNow, purseAndStakes, receiptsOf, type Leaving } from "@/lib/engine/addons/taken";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), launcher = key(), insurance = key(), core = key(), lockProgram = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: { launcher: { program: launcher, cfg: key() } }, lean: { deployment: { programs: { percolator: core, insuranceModule: insurance }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
@@ -151,9 +152,10 @@ it("the page: used up in the buffer, with fees left, is not said to be empty", a
   expect(screen.getByTestId("buffer-row").textContent).toContain("go to those who are still in");
   fireEvent.click(screen.getByTestId("buffer-take"));
   await waitFor(() => expect(h.sent).toEqual([["token account", "leave 0 0", expect.stringContaining("pool ")]]));
+  await waitFor(() => expect(leavingNow().map((t) => t.pays)).toContain(8n * U)); // money on its way, for the sum on the portfolio page
 });
 it("the page: of an ended market whose stakers' part is not read, it says so, offers to read again, and a press signs nothing before that was said", async () => {
-  h.stakes = [{ ...stake({ cash: 103n, unlock: 900n }), unread: { part: 8n * U } }]; h.waiting = { resolved: false, settled: true, fees: 0n, toBuffer: 0n, atMost: 0n, unread: { part: 8n * U } };
+  h.stakes = [{ ...stake({ cash: 103n, unlock: 900n }), keptUnread: { part: 8n * U } }]; h.waiting = { resolved: false, settled: true, fees: 0n, toBuffer: 0n, atMost: 0n, keptUnread: { part: 8n * U } };
   show();
   await waitFor(() => expect(screen.getByTestId("buffer-not-read").textContent).toContain("$8.00 as far as it is read. This cannot be fetched later."));
   expect(screen.getByTestId("buffer-read-again").textContent).toBe("Read again");
@@ -165,7 +167,7 @@ it("the page: of an ended market whose stakers' part is not read, it says so, of
   await waitFor(() => expect(h.sent).toEqual([["token account", expect.stringContaining("pool ")]]));
 });
 it("the page: the same beside a stake in the lock and beside a used-up one", async () => {
-  for (const s of [{ ...stake({ cash: 103n, unlock: 900n }), lock: { at: "free" }, unread: {} }, { ...stake({ cash: 0n }), unread: {} }]) {
+  for (const s of [{ ...stake({ cash: 103n, unlock: 900n }), lock: { at: "free" }, keptUnread: {} }, { ...stake({ cash: 0n }), keptUnread: {} }]) {
     h.stakes = [s]; show();
     await waitFor(() => expect(screen.getByTestId("buffer-not-read").textContent).toContain("may stay behind. This cannot be fetched later."));
     cleanup(); await forget(() => true, undefined, { revalidate: false });
@@ -177,4 +179,54 @@ it("Leave's accounts and bytes are the program's (percolator-lean companions/cli
   expect([...ix.data]).toEqual([10, 7, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
   expect(ix.keys.map((k) => k.pubkey)).toEqual(Object.values(a));
   expect(ix.keys.map((k) => (k.isSigner ? "s" : k.isWritable ? "w" : "r")).join("")).toBe("rwrrwrrwrrwwsww");
+});
+it("an ended market that keeps: the payout goes in front also where none of what waits goes into the buffer, because Leave is refused until all of it is split", async () => {
+  h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.payout = front(); h.waiting = ended(50n, 5n);
+  expect((await planBufferTake(ctx, at)).instructions.map(nameOf)).toEqual(["payout", "token account", expect.stringContaining("leave "), expect.stringContaining("pool ")]);
+});
+it("an ended market that keeps: a close that brings fees is not held back for what the accounts cost, one that brings none is", async () => {
+  const priced = { ...(ctx as object), conn: { getMinimumBalanceForRentExemption: async (n: number) => (n + 128) * 2_575 } } as never;
+  h.stakes = [stake({ cash: 0n })]; h.payout = { ...front(), opens: 2 }; h.waiting = ended(8n, 5n);
+  expect((await planBufferClose(priced, at)).instructions.map(nameOf)).toEqual(["payout", "token account", "leave 0 0", expect.stringContaining("pool ")]);
+  h.waiting = ended(0n, 5n);
+  await expect(planBufferClose(priced, at)).rejects.toThrow("at your cost");
+});
+it("a partly withdrawn stake of an ended market that keeps: the portfolio's sum counts the kept fees of what stays", () => {
+  const s = stake({ cash: 100n, kept: 50n });
+  const t: Leaving = { owner: wallet.toBase58(), receipt: s.address.toBase58(), stake: s, pays: 90n * U, sentAt: 1_000 };
+  const both = { at: 2_000, of: receiptsOf([t], [s]).join(), wallet: 90n * U, shares: new Map([[t.receipt, 40n * U]]) };
+  expect(purseAndStakes([t], { value: [s], at: 1_500 }, { value: 0n, at: 1_500 }, both).stakes).toBe(60n * U);
+});
+/** one press of the take button, to its answer */
+const pressTake = async () => {
+  const button = await screen.findByTestId("buffer-take") as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  await waitFor(() => expect(button.disabled).toBe(true));
+  await waitFor(() => expect(button.disabled).toBe(false));
+  return screen.getByTestId("buffer-said").textContent!;
+};
+it("the page: before the end of a market that will keep, the yes on waiting fees and the word on an end both hold, and more waiting is asked again", async () => {
+  const runs = (fees: bigint) => ({ resolved: false, settled: false, fees: fees * U, toBuffer: 0n, atMost: (fees * U * 16n) / 100n, keeps: true });
+  h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.payout = "none"; h.waiting = runs(5n);
+  show();
+  expect(await pressTake()).toContain(END_MAY_COME);
+  expect(await pressTake()).toContain("$5.00 of fees wait in this market");
+  h.waiting = runs(50n);
+  expect(await pressTake()).toContain("$50.00 of fees wait in this market");
+  expect(h.sent).toEqual([]);
+  await pressTake();
+  expect(h.sent).toEqual([["token account", expect.stringContaining("pool ")]]);
+});
+it("the page: in an ended market that is not read, the yes on waiting fees and the sum that stays behind both hold, and more of either is said again", async () => {
+  const unread = (part: bigint) => ({ resolved: false, settled: true, fees: 5n * U, toBuffer: 0n, atMost: 800_000n, keptUnread: { part: part * U } });
+  h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.payout = "none"; h.waiting = unread(8n);
+  show();
+  expect(await pressTake()).toContain("$8.00 as far as it is read");
+  expect(await pressTake()).toContain("$5.00 of fees wait in this market");
+  h.waiting = unread(20n);
+  expect(await pressTake()).toContain("$20.00 as far as it is read");
+  expect(h.sent).toEqual([]);
+  await pressTake();
+  expect(h.sent).toEqual([["token account", expect.stringContaining("pool ")]]);
 });

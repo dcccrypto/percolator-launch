@@ -31,6 +31,7 @@ export default function LeanCreate() {
     <div className="flex flex-col gap-1">
       <Button size="l" full data-testid="lean-faucet" busy={faucet.busy} busyText="Sending" onClick={() => void faucet.claim().then(() => a.refresh())}>Get free test money</Button>
       {faucet.msg && <span data-testid="lean-faucet-msg" role="status" className="text-soft">{faucet.msg}</span>}
+      {faucet.msg && !faucet.busy && !/sent/i.test(faucet.msg) ? <span className="text-soft">Devnet SOL for fees is also at <a className="-my-2 inline-block py-2 text-act underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a>.</span> : null}
     </div>
   ) : undefined;
   return (

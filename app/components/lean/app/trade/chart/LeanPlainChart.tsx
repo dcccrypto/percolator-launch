@@ -5,6 +5,7 @@ import { PHONE } from "../../terminal/kept";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useChartTheme } from "@/hooks/useChartTheme";
+import { chartStands } from "@/lib/chart-first";
 import { LiqEdgeChip } from "@/components/trade/LiqEdgeChip";
 import { liqEdgeFromCoordinate } from "@/lib/chart-liq-edge";
 import { openingRange } from "@/lib/chart-fit";
@@ -22,7 +23,7 @@ const candle = (b: ProviderBar) => ({ time: b.timeSec as UTCTimestamp, open: b.o
 /** bought: an arrow up under the bar; sold: one down over it; a side that is not known: a dot on the bar */
 const SIGN = { up: { position: "belowBar", shape: "arrowUp" }, down: { position: "aboveBar", shape: "arrowDown" }, none: { position: "inBar", shape: "circle" } } as const;
 
-export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly FillMark[]; head: ReactNode; foot: ReactNode }> = ({ slab, mint, provider, lines, marks, head, foot }) => {
+export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly FillMark[]; head: ReactNode; foot: ReactNode; /** it has its bars, or says why not */ onStands?(): void }> = ({ slab, mint, provider, lines, marks, head, foot, onStands }) => {
   const theme = useChartTheme();
   const box = useRef<HTMLDivElement>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -33,6 +34,7 @@ export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: C
   const [state, setState] = useState<"loading" | "bars" | "empty" | "error">("loading");
   const [round, setRound] = useState(0);
   const [made, setMade] = useState(0);
+  useEffect(() => { if (state !== "loading") { chartStands(); onStands?.(); } }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const el = box.current;
@@ -104,7 +106,7 @@ export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: C
       <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-3 md:hidden">{head}<LiqEdgeChip edge={edge} price={liq} /></div>
       <div className="relative min-h-0 flex-1">
         <div ref={box} className="absolute inset-0" />
-        {state === "loading" ? <ChartPicture mint={mint} /> : state !== "bars" && (
+        {state === "loading" ? <ChartPicture mint={mint} slab={slab} /> : state !== "bars" && (
           <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-soft">
             {state === "empty" ? "No price history yet" : "Price history could not be loaded"}
             {state === "error" && <Button size="s" onClick={() => setRound((r) => r + 1)}>Retry</Button>}

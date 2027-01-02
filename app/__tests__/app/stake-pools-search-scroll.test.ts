@@ -16,7 +16,7 @@ import fs from "fs";
 import path from "path";
 
 const SRC = fs.readFileSync(
-  path.resolve(__dirname, "../../app/stake/page.tsx"),
+  path.resolve(__dirname, "../../app/stake/RustPage.tsx"),
   "utf8",
 );
 

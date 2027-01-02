@@ -91,7 +91,7 @@ vi.mock("@/components/limits/ResolvedExitPanel", () => ({ ResolvedExitPanel: () 
 vi.mock("@/components/earn/DepositWithdrawPanel", () => ({ DepositWithdrawPanel: () => null }));
 vi.mock("@/components/market/MarketLogo", () => ({ MarketLogo: () => null }));
 
-import VaultDetailPage from "@/app/earn/[slab]/page";
+import VaultDetailPage from "@/app/earn/[slab]/RustPage";
 import { VaultDepositRail } from "@/components/earn/VaultDepositRail";
 
 const pricing = () => earnPanelPricing(h.limits as never, h.backing)!;

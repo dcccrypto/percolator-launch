@@ -39,7 +39,7 @@ function toApiTotalVolume(microUsd: bigint): number {
   return Number(microUsd) / 1_000_000;
 }
 
-/** Mirrors app/leaderboard/page.tsx's fmtVolume — a plain-number USD formatter,
+/** Mirrors app/leaderboard/RustPage.tsx's fmtVolume — a plain-number USD formatter,
  *  no divisor argument (that parameter, and the divisor/collateralDecimals
  *  machinery around it, is exactly what this finding removed). */
 function fmtVolume(usd: number): string {

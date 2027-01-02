@@ -7,11 +7,12 @@ import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, ge
 import { MODULE_INS_RECEIPT_SIZE, companions, insCloseReceipt, insRequestWithdraw, insWithdraw, poolCancelIxs, poolCloseIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, readStake, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
 import { FEES_FIRST, feeShare, leaveIx, type AtEnd } from "./launcher/at-end";
 import type { EnginePlan } from "../types";
-import { rentFor } from "../rent";
+import { rentFor, rentLeast, rentWasSaid } from "../rent";
 import { slotsToText } from "../slot-time";
 import { mergePlans, runPlan, type AddonFlowDeps, type AddonsContext } from "./context";
 import { errorCodeOf } from "../send";
 import { knowsAsked } from "../stopped";
+import { SimulationRefusal } from "@/lib/tx";
 import { invalidateReads } from "../poll";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { within } from "../within";
@@ -70,7 +71,7 @@ export function askedFor(s: Stake): { pays: bigint; stays: bigint } | null {
   const worth = (r.shares * s.pool.money) / total; return { pays: (worth < r.most ? worth : r.most) + feesOf(s, r.shares), stays: ((s.receipt.shares - r.shares) * moneyOf(s)) / total };
 }
 
-export type BufferState = { at: "in" } | { at: "waiting"; left: string; gainLeft?: bigint } | { at: "ready"; pays: bigint; /** what the shares gained after the money was asked for: it is not paid with it */ gainLeft?: bigint };
+export type BufferState = { at: "in" } | { at: "waiting"; left: string; slots: bigint; gainLeft?: bigint } | { at: "ready"; pays: bigint; /** what the shares gained after the money was asked for: it is not paid with it */ gainLeft?: bigint };
 /** what came in for the shares after they were asked for: the program fixed the most that they pay then */
 export const cameLater = (s: StakeView): bigint => { const r = s.request, all = s.pool.pool?.totalShares ?? 0n; if (!r || all === 0n) return 0n; const now = (r.shares * s.pool.money) / all; return now > r.most ? now - r.most : 0n; };
 /** what a stake is worth to its owner now: while a withdrawal is asked for, no more than that pays */
@@ -78,7 +79,7 @@ export const stakeNow = (s: Stake): bigint => worthOf(s) - cameLater(s);
 export function bufferState(s: Stake): BufferState {
   if (!s.request) return { at: "in" };
   const free = s.request.unlockSlot > s.cooldownUntil ? s.request.unlockSlot : s.cooldownUntil;
-  if (s.pool.slot < free) { const later = cameLater(s); return { at: "waiting", left: slotsToText(free - s.pool.slot), ...(later > 0n ? { gainLeft: later } : {}) }; }
+  if (s.pool.slot < free) { const later = cameLater(s); return { at: "waiting", left: slotsToText(free - s.pool.slot), slots: free - s.pool.slot, ...(later > 0n ? { gainLeft: later } : {}) }; }
   let pays = 0n, more = 0n; try { const q = quotePayout(s); pays = q.payout + feesOf(s, q.shares); more = q.worth - q.payout; } catch { /* nothing can be paid now: the button is off */ }
   return { at: "ready", pays, ...(more > 0n ? { gainLeft: more } : {}) };
 }
@@ -104,16 +105,21 @@ export const FEES_STAY = "The fees waiting in this market could not be paid out 
 export const HELD_BY_FEES = "Fees still wait in this market and could not be paid out just now: the SOL of your receipt can come back once they are. Nothing was sent.";
 export const NEEDS_PAYOUT = "What your stake here is worth is in the fees that wait in this market, and they could not be paid out just now. Nothing was sent.";
 /** read before the wallet opens on a way out without the payout: the person then presses again, or not. `waiting`: what waits in the market at this press; `own`: the most of it that would be paid to the leaver now, in whole cents */
-export const feesStayFirst = (waiting: bigint, own: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. ${own === 0n ? "None of them would be paid to you with this." : `Up to ${usdText(own)} of them would be yours, and that stays in the market.`} Press again within 2 minutes to go on without them: if more than ${usdText(mostLeft(waiting))} waits by then, you are asked again. Nothing was sent.`;
+export const feesStayFirst = (waiting: bigint, own: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. ${own === 0n ? "None of them would be paid to you with this." : `Up to ${usdText(own)} of them would be yours, and that stays in the market.`} Press again within 2 minutes to go on without them: if more than ${usdText(mostLeft(waiting))} waits by then, ${mostLeft(own) < mostLeft(waiting) ? `or more than ${usdText(mostLeft(own))} of it would be yours, ` : ""}you are asked again. Nothing was sent.`;
 /** the same of a way out that has gone, with what waited at its press */
 export const feesStayed = (waiting: bigint): string => (waiting < CENT ? FEES_STAY : `The ${usdText(waiting)} of fees waiting in this market could not be paid out first. They stay in the market, and none of them is in this.`);
 /** how long after the question the yes stands */
 export const AGREED_MS = 120_000;
-/** up to how much that waits one yes goes on: fees come in with every trade, so a tenth more than what was told, and 10 cents at least, in whole cents */
+/** up to how much one yes goes on, of what waits and of the leaver's part of it: fees come in with every trade, so a tenth more than what was told, and 10 cents at least, in whole cents */
 export const mostLeft = (waiting: bigint): bigint => { const more = waiting / 10n; return ((waiting + (more > 10n * CENT ? more : 10n * CENT) + CENT - 1n) / CENT) * CENT; };
-/** The yes to `feesStayFirst`: one way out of one stake, asked `at`, while no more than `upTo` waits in the market. It holds until a press of it has gone through */
-export interface Yes { at: number; upTo: bigint }
-export class FeesStayFirst extends Error { readonly upTo: bigint; constructor(waiting: bigint, own: bigint) { super(feesStayFirst(waiting, own)); this.upTo = mostLeft(waiting); } }
+/**
+ * The yes to `feesStayFirst`: one way out of one stake, asked `at`, while no more than `upTo` waits in the market and no more than `own` of it would be the leaver's. It holds until a press of it
+ * has gone through. `of`, `fund`: what waited at the question, and what of that the market's record gives the buffer (null: not read)
+ */
+export interface Yes { at: number; upTo: bigint; own: bigint; of: bigint; fund: bigint | null }
+export class FeesStayFirst extends Error { readonly yes: Omit<Yes, "at">; constructor(waiting: bigint, own: bigint, fund: bigint | null = null) { super(feesStayFirst(waiting, own)); this.yes = { upTo: mostLeft(waiting), own: mostLeft(own), of: waiting, fund }; } }
+/** the leaver's part at this press, to hold against the yes. Where the buffer's part is not read now and was at the question, it is the same part of what waits now: the record's split is for good */
+const ownNow = (p: OutPlan, yes: Yes): bigint => (p.fund === null && yes.fund != null ? p.ownOf!((yes.fund * p.waiting! + yes.of - 1n) / yes.of) : p.own!);
 /**
  * The most that is lost to the leaver by fees that stay: the part of them that the market's record gives the buffer, for the shares that go (`shares`). Where no record was read, all that waits counts.
  * A take in a running market pays no more than its request fixed, so no more than the room under that is lost. In whole cents, upwards
@@ -137,9 +143,20 @@ type At = { receipt: PublicKey; owner: PublicKey };
 type StakeRead = Awaited<ReturnType<typeof readStake>>;
 /**
  * `first`: the payout of the waiting fees, when it does not fit in front of the step: it is sent first, by itself. `paying`: a payout is in this plan. `onlyBehind`: what there is to take is
- * there only behind it. `feesStay`: the fees that wait, `waiting` in all, are left in the market, and with them up to `own` of the leaver's
+ * there only behind it. `feesStay`: the fees that wait, `waiting` in all, are left in the market, and with them up to `own` of the leaver's. `fund`: what of them the record gives the buffer,
+ * null where it was not read; `ownOf`: what `own` is if that is this much. `accounts`: the token accounts that the payout opens at the leaver's cost
  */
-export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; own?: bigint };
+export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; own?: bigint; fund?: bigint | null; ownOf?: (fund: bigint | null) => bigint; accounts?: Opened };
+/** token accounts that are opened, and what their rent comes to */
+export interface Opened { n: number; lamports: number }
+const TOKEN_ACCOUNT_BYTES = 165;
+/** four places, upwards: one account and one receipt differ in the fourth */
+const rentSum = (lamports: number): string => `${(Math.ceil(lamports / 1e5) / 1e4).toFixed(4)} SOL`;
+const accountsSay = (n: number): string => (n === 1 ? "a token account" : `${n} token accounts`);
+/** said when the wallet is asked */
+export const opensSays = (o: Opened): string => `Your wallet also pays up to ${rentSum(o.lamports)} to open ${accountsSay(o.n)} for the fee payout, and does not get that back.`;
+/** instead of a close of a used-up stake that would cost its owner more SOL than it returns */
+export const costsMore = (o: Opened, back: number): string => `The fees waiting in this market would have to be paid out first, and that opens ${accountsSay(o.n)} at your cost: about ${rentSum(o.lamports)}, and closing returns about ${rentSum(back)}. Nothing was sent. Try again once those fees have been paid out.`;
 /** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
 export type Alone = boolean | "refused";
 /** said before a way out of a market that will keep the stakers' part of the fees, while it has not ended: what is signed then can land after the end */
@@ -156,7 +173,7 @@ export class NotAllRead extends Error { readonly told: UnreadTold; constructor(y
 /** not said yet, or more is read to stay behind than was said */
 const unsaid = (yours: bigint | undefined, told: UnreadTold | undefined): boolean => !told || (yours !== undefined && yours >= CENT && (told.yours === undefined || yours > mostLeft(told.yours)));
 /** this stake's part of what an ended market keeps, where only the record could be read */
-export const unreadPart = (s: Stake, shares: bigint = s.receipt.shares): bigint | undefined => { const all = s.pool.pool?.totalShares ?? 0n, part = s.unread?.part; return part === undefined || all === 0n ? undefined : (part * shares) / all; };
+export const unreadPart = (s: Stake, shares: bigint = s.receipt.shares): bigint | undefined => { const all = s.pool.pool?.totalShares ?? 0n, part = s.keptUnread?.part; return part === undefined || all === 0n ? undefined : (part * shares) / all; };
 /** a stake in the lock takes no part of the kept fees: said with the amount before it leaves */
 export const lockLeaves = (part: bigint): string => `The market has ended and kept part of its fees for stakers. A stake in the lock cannot take its part, ${usdText(part)}: it stays behind when you withdraw. Press again to withdraw without it. Nothing was sent.`;
 export class LockLeaves extends Error { readonly part: bigint; constructor(part: bigint) { super(lockLeaves(part)); this.part = part; } }
@@ -164,7 +181,8 @@ export class LockLeaves extends Error { readonly part: bigint; constructor(part:
 const PART_MS = 8_000, PAYOUT_MS = 12_000;
 /**
  * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. The way out does not hang on
- * that payout: one that cannot be read or made is left out and the plan says `feesStay`. `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares.
+ * that payout: one that cannot be read or made is left out and the plan says `feesStay`. Where none of what waits would be the leaver's, no payout is put in front: it would cost them the accounts
+ * it opens and bring them nothing. `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares.
  * `goes`: the shares that the step takes out or asks for, where that is not all that was asked for before, or all of the receipt
  */
 async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: Alone, step: (now: Stake) => Promise<EnginePlan>, closing = false, /** nothing leaves with this step */ asking = false, goes?: bigint): Promise<OutPlan> {
@@ -174,35 +192,53 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   const look = () => within(waits(true), PART_MS).catch(() => within(waits(false), PART_MS));
   let w = await look();
   // not read whether something stays behind: every list and account is read again before anything is built
-  if (w?.unread) { invalidateReads(); w = await look(); }
+  if (w?.keptUnread) { invalidateReads(); w = await look(); }
   let left = alone === "refused";
+  // (a close counts all that waits, as the program does before it gives shares up: buffer-end.md, 516. The others what the market's record gives the buffer, where it was read)
+  // Not in an ended market that keeps: Leave is refused while anything is unsplit (1137), whoever's it would be
+  const none = !w?.atEnd && !!w?.fees && (s.receipt.shares * (closing ? w.fees : (w.atMost ?? w.fees))) / (s.pool.pool?.totalShares || 1n) === 0n;
   // in an ended market that keeps the stakers' part nothing goes into the buffer, so a request needs no payout in front; a way out does, or the program refuses it (1137)
-  const pay = alone || !w?.fees || (w.atEnd && asking) ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
+  const pay = alone || none || !w?.fees || (w.atEnd && asking) ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
   if (w?.atEnd && !asking && !pay && left && w.fees) throw new Error(FEES_FIRST);
   const stays = !w?.atEnd && !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
   if (stays && hangs) throw new Error(NEEDS_PAYOUT);
   if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
-  const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n, atEnd: w?.atEnd, keeps: w?.keeps, unread: w?.unread }));
+  const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n, atEnd: w?.atEnd, keeps: w?.keeps, keptUnread: w?.keptUnread }));
   // a used-up stake that is given up here has no part in them (above): there is nothing to tell
-  if (!pay) return stays && !closing ? { ...plan, feesStay: true, waiting: w!.fees, own: ownPart(s, w!, goes ?? s.request?.shares ?? s.receipt.shares) } : plan;
-  const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
+  if (!pay && stays && !closing) {
+    const ownOf = (atMost: bigint | null) => ownPart(s, { ...w!, atMost }, goes ?? s.request?.shares ?? s.receipt.shares), fund = w!.atMost ?? null;
+    return { ...plan, feesStay: true, waiting: w!.fees, own: ownOf(fund), fund, ownOf };
+  }
+  if (!pay) return plan;
+  const accounts = pay.opens ? { n: pay.opens, lamports: pay.opens * (await rentFor(ctx.conn, TOKEN_ACCOUNT_BYTES)) } : undefined;
+  // the press that is there for the SOL does not cost more SOL than it returns
+  // what comes back is what the receipt holds, which can be more than an account of its size costs now. A rent that no node has said is the app's upper figure: no close is held back on that,
+  // only on the lowest the accounts can cost
+  // Leave pays the part of the kept fees with the close: such a press is not there for the SOL alone
+  if (closing && accounts && feeShare(w?.atEnd, s.receipt.shares, s.pool.pool?.totalShares ?? 0n) < CENT) {
+    const held = read?.account(s.address)?.lamports, back = held ?? (await rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)), cost = rentWasSaid() ? accounts.lamports : accounts.n * rentLeast(TOKEN_ACCOUNT_BYTES);
+    if (cost >= back) throw new Error(costsMore({ n: accounts.n, lamports: cost }, back));
+  }
+  const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}), ...(accounts ? { accounts } : {}) };
   return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
-/** the program said no before anything was signed, or the wallet has too little for the accounts that a payout opens */
-const refusedByChain = (e: unknown): boolean => errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
+/** the test run or a program said no, or the wallet has too little for the accounts that a payout opens. Not a wallet with no account at all: that is no payout's doing */
+const refusedByChain = (e: unknown): boolean => (e instanceof SimulationRefusal && e.err !== "AccountNotFound") || errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
 /**
  * Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked.
- * A way out that leaves waiting fees behind is built for the wallet only with `yes`: the person has read the question and pressed again. Without it, or with more waiting than it covers: `FeesStayFirst`.
+ * A way out that leaves waiting fees behind is built for the wallet only with `yes`: the person has read the question and pressed again. Without it, or with more waiting, or more of that the leaver's, than it covers: `FeesStayFirst`.
  * With it, the sum that waits at this press is said with the wallet's own word, and returned as `waiting`
  */
 export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>, yes?: Yes): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true; waiting?: bigint }> {
-  const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan; leaves?: bigint } = {};
+  const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan; leaves?: bigint; opens?: Opened } = {};
   const ready = async (alone: Alone): Promise<OutPlan> => {
     const p = await make(alone);
-    if (p.feesStay && (!yes || p.waiting! > yes.upTo)) throw new FeesStayFirst(p.waiting!, p.own!);
-    built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; return p;
+    if (p.feesStay && (!yes || p.waiting! > yes.upTo || ownNow(p, yes) > yes.own)) throw new FeesStayFirst(p.waiting!, p.own!, p.fund);
+    built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; built.opens = p.accounts; return p;
   };
-  const say = d.onStatus, from: AddonFlowDeps = say ? { ...d, onStatus: (m) => say(m === label && built.leaves !== undefined ? `${built.leaves < CENT ? "Fees" : `${usdText(built.leaves)} of fees`} stay in the market. ${m}` : m) } : d;
+  /** in front of the words that go with the wallet's question */
+  const told = (): string => (built.leaves !== undefined ? `${built.leaves < CENT ? "Fees" : `${usdText(built.leaves)} of fees`} stay in the market. ` : built.opens ? `${opensSays(built.opens)} ` : "");
+  const say = d.onStatus, from: AddonFlowDeps = say ? { ...d, onStatus: (m) => say(m === label ? `${told()}${m}` : m) } : d;
   const gone = <T,>(sent: T) => (built.leaves === undefined ? sent : { ...sent, feesStay: true as const, waiting: built.leaves });
   let again: Alone = true;
   try {
@@ -281,7 +317,7 @@ export async function planBufferClose(ctx: AddonsContext, a: At & { /** the page
       const { mint } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner);
       return { label: feesOf(now) > 0n ? "withdraw your part of the fees" : "close the used-up stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), await leaveOf(ctx, now, now.atEnd, a, { dest, shares: 0n, least: 0n }), insCloseReceipt(k.insuranceModule, a)] };
     }
-    if (now.unread && unsaid(unreadPart(now), a.unreadTold)) throw new NotAllRead(unreadPart(now));
+    if (now.keptUnread && unsaid(unreadPart(now), a.unreadTold)) throw new NotAllRead(unreadPart(now));
     if (now.keeps && !a.told) throw new EndMayCome(`${GIVES_UP_LATER} Press again to get it back all the same.`);
     return { label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner }) };
   }, true);
@@ -304,7 +340,7 @@ export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigin
     const q = quotePayout(now), { payout, shares } = q, min = lessOne(payout), fees = feesOf(now, shares);
     if (a.shown !== undefined && payout + fees < lessOne(a.shown)) throw paidLess({ payout: payout + fees, worth: q.worth + fees }, a.shown);
     const close = stake.request?.shares === stake.receipt.shares ? [insCloseReceipt(k.insuranceModule, a)] : [];
-    if (now.unread && unsaid(unreadPart(now, shares), a.unreadTold)) throw new NotAllRead(unreadPart(now, shares));
+    if (now.keptUnread && unsaid(unreadPart(now, shares), a.unreadTold)) throw new NotAllRead(unreadPart(now, shares));
     if (now.keeps && !a.told) throw new EndMayCome();
     // an ended market that keeps the stakers' part: the pool's shares and their part of it leave in one instruction, also while nothing is kept yet: a
     // payout that lands first would put their part out of the reach of the pool's own way
@@ -337,7 +373,7 @@ export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigin
     // the end as it was read at this press: the page may not have seen it, or not the sum
     const behind = feeShare(now.atEnd, shares, now.pool.pool?.totalShares ?? 0n);
     if (behind >= CENT && (a.said === undefined || behind > mostLeft(a.said))) throw new LockLeaves(behind);
-    if (now.unread && unsaid(unreadPart(now, shares), a.unreadTold)) throw new NotAllRead(unreadPart(now, shares));
+    if (now.keptUnread && unsaid(unreadPart(now, shares), a.unreadTold)) throw new NotAllRead(unreadPart(now, shares));
     if (now.keeps && !a.told) throw new EndMayCome();
     return { label: "withdraw your opening stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), takeLocked(lock, { ...on, dest, shares, minPayout: lessOne(payout) })] };
   });

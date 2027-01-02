@@ -9,7 +9,7 @@ import fs from "fs";
 import path from "path";
 import { STAKE_COPY, cooldownDuration } from "@/lib/stake-copy";
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/page.tsx"), "utf8");
+const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/RustPage.tsx"), "utf8");
 /** String literals, template literals and JSX text nodes (identifiers like cooldownSlots are none of these). */
 const visible = (src: string): string[] => [
   ...(src.match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`[^`]*`/g) ?? []),

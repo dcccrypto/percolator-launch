@@ -7,11 +7,12 @@ import { STATUS, companions, parseInsPool, parseMarket } from "@percolator/lean"
 import type { AddonsContext } from "../context";
 import { isOurs, launcherRecordRows, ourCfgs, recordOfNow } from "../launcher/reads";
 import { isOurBufferPool } from "../launcher/split";
+import { STAKE_PAGE } from "@/lib/stake-page";
 
 const { launcher: L } = companions;
 
 /** the one explanation, the same everywhere */
-export const STAKE_SAYS = "Stake USDC in a market's insurance fund and earn a part of its fees. The fund pays first when a trader owes more than they have, so you can lose your stake.";
+export const STAKE_SAYS = STAKE_PAGE.description;
 /** where a vault and an insurance fund stand side by side */
 export const TWO_POTS = "A vault is the other side of every trade and earns or loses with it. The insurance fund only pays when a trader cannot.";
 /** the vaults on the Stake page: who may move their money */
@@ -40,7 +41,7 @@ export async function readFunds(ctx: AddonsContext, markets: readonly PublicKey[
   let unread = 0;
   const seen = markets.flatMap((key, i) => {
     const a = accounts[i];
-    try { if (!a || !a.owner.equals(programs.percolator)) return []; const m = parseMarket(Buffer.from(a.data)); return m.bufferAuth ? [{ key, data: a.data, m, at: m.bufferAuth }] : []; } catch { unread++; return []; }
+    try { if (!a || !a.owner.equals(programs.percolator)) return []; const m = parseMarket(Buffer.from(a.data)); return m.bufferAuth && /* a market of another exchange has no fund of this site, and no later read changes that */ m.dex.equals(dex) ? [{ key, data: a.data, m, at: m.bufferAuth }] : []; } catch { unread++; return []; }
   });
   const pools = await read(seen.map((s) => s.at));
   const records = rows.flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return isOurs(cfgs, rec) ? [{ rec, record: r.pubkey }] : []; } catch { return []; } });

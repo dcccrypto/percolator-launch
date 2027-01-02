@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 
-import TradeRedirectPage from "@/app/trade/page";
+import TradeRedirectPage from "@/app/trade/RustPage";
 
 function markets(rows: unknown[]) {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ markets: rows }) })));

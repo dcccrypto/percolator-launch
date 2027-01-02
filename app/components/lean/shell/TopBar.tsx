@@ -2,16 +2,20 @@
 import { useEffect, useState, type FC } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMaintenance } from "@/components/layout/MaintenanceBanner";
 import { useTheme } from "@/components/ui/ThemeToggle";
-import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
+import { ConnectButton as HereButton } from "@/components/wallet/ConnectButton";
+import { ConnectButton as LaterButton } from "@/components/wallet/ConnectButtonLazy";
 import { getNetwork } from "@/lib/config";
 import { Figure, Icon, IconButton, Menu, MenuItem, Sheet, menuItemCls, ring } from "../kit";
 import { useLeanAccount } from "../app/LeanAppProvider";
+import { AheadLink as Link } from "./Ahead";
 import { buildLine } from "./Notices";
 import { MAIN, MORE, OUTSIDE, isAt, open } from "./places";
+
+/** the header's button comes with the frame: a file of its own is asked for only once the frame has run, behind the page's code. Privy's build keeps that way: its button brings the account window with it */
+const ConnectButton = process.env.NEXT_PUBLIC_PRIVY_APP_ID ? LaterButton : HereButton;
 
 /** what needs the owner (app/OwnerNotices.tsx): its own chunk, so the header does not wait for it */
 const OwnerNotices = dynamic(() => import("../app/OwnerNotices"), { ssr: false });

@@ -16,7 +16,7 @@ vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <butt
 
 import { ConnectWalletCta } from "@/components/wallet/ConnectWalletCta";
 
-const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/page.tsx"), "utf8");
+const SRC = fs.readFileSync(path.resolve(__dirname, "../../app/stake/RustPage.tsx"), "utf8");
 
 describe("Stake connect CTAs", () => {
   beforeEach(() => {

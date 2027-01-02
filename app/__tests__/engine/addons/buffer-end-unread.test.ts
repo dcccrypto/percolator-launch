@@ -7,7 +7,7 @@ const h = vi.hoisted(() => ({ market: null as unknown, stake: null as unknown })
 const key = () => Keypair.generate().publicKey, U = 1_000_000n;
 vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => h.market, readStake: async () => ({ stake: h.stake, read: { account: () => ({ owner: core, data: Buffer.alloc(424) }) } }), poolWithdrawIxs: async () => [], poolCloseIxs: async () => [] }));
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => owner }));
-vi.mock("@/lib/engine/addons/views/programs-now", () => ({ newSharesThere: async () => true }));
+vi.mock("@/lib/engine/addons/views/programs-now", () => ({ newSharesThere: async () => true, launcherVersion: async () => true }));
 import { planBufferClose, planBufferTake, planLockedTake } from "@/lib/engine/addons/buffer";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";

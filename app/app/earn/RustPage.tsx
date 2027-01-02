@@ -8,8 +8,8 @@ import { prefetchOnIdle } from "@/lib/prefetch-on-idle";
 
 // Only the default tab (Vaults) is in this page's first-load bundle; the others are split out and
 // warmed at idle so switching to one is still instant (see app/portfolio/page.tsx).
-const loadStake = () => import("@/app/stake/page");
-const loadMyMarkets = () => import("@/app/my-markets/page");
+const loadStake = () => import("@/app/stake/RustPage");
+const loadMyMarkets = () => import("@/app/my-markets/RustPage");
 const tabLoading = () => <div className="min-h-[60vh]" aria-busy="true" />;
 const StakePage = dynamic(loadStake, { ssr: false, loading: tabLoading });
 const MyMarketsPage = dynamic(loadMyMarkets, { ssr: false, loading: tabLoading });

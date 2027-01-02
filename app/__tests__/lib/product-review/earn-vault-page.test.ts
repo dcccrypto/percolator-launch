@@ -23,7 +23,7 @@ describe("earn vault page", () => {
     expect(earnVaultStatusLabel(false, false)).toBe("Unavailable");
   });
   it("the vault page wires all three and shows the loss line; the hub header uses the same line", () => {
-    const page = src("app/earn/[slab]/page.tsx");
+    const page = src("app/earn/[slab]/RustPage.tsx");
     expect(page).toContain("depositBlockedReason={earnPageDepositBlock(marketHealth, null)}");
     expect(page).toContain("earnVaultStatusLabel(vaultAvailable, earnMarketSettled(marketHealth))");
     expect(page).toContain('data-testid="earn-vault-loss-line"');

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLockBodyScroll } from "@/hooks/useLockBodyScroll";
 import { LiqEdgeChip } from "@/components/trade/LiqEdgeChip";
+import { chartStands } from "@/lib/chart-first";
 import type { ChartDataProvider } from "@/lib/tv/data/provider";
 import type { LiqEdge } from "@/lib/tv/liqEdge";
 import type { DesiredLines } from "@/lib/tv/positionLines";
@@ -19,7 +20,7 @@ import { ChartPicture } from "./ChartPicture";
 import { LeanTvChart, type LeanTvHandle } from "./LeanTvChart";
 import { useSize } from "./sizes";
 
-interface Props { slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly TvMark[]; head: ReactNode; foot: ReactNode; /** only the mark can be shown: the chart is made anew so that its title says so */ atMark: boolean; onFailure(reason: string): void }
+interface Props { slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly TvMark[]; head: ReactNode; foot: ReactNode; /** only the mark can be shown: the chart is made anew so that its title says so */ atMark: boolean; onFailure(reason: string): void; /** the chart is drawn */ onStands?(): void }
 
 const Sheet: FC<Props & { onClose(): void }> = ({ slab, provider, lines, marks, head, atMark, onClose, onFailure }) => {
   const [off, setOff] = useState<{ edge: LiqEdge; price: number | null }>({ edge: null, price: null });
@@ -60,9 +61,9 @@ export const LeanTvPanel: FC<Props> = (p) => {
       <div className="relative min-h-0 flex-1 overflow-hidden [contain:paint]">
         {full ? null : (
           <LeanTvChart key={`${mode}:${round}:${p.atMark}`} slab={p.slab} provider={p.provider} lines={p.lines} marks={p.marks} mode={mode} handleRef={handle} onFailure={p.onFailure}
-            onReady={() => setReady(true)} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
+            onReady={() => { setReady(true); chartStands(); p.onStands?.(); }} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
         )}
-        {!ready && !full && <ChartPicture mint={p.mint} />}
+        {!ready && !full && <ChartPicture mint={p.mint} slab={p.slab} />}
         {failed && (
           <div role="alert" data-testid="chart-data-error" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-panel/85 text-soft">
             <span>Price history could not be loaded</span>

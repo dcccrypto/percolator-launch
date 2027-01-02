@@ -225,9 +225,9 @@ html {
 
   /* ─── Semantic Theme Colors ─── */
 
-  --font-sans: var(--font-geist), system-ui, sans-serif; /* words */
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
-  --font-display: var(--font-outfit), system-ui, sans-serif; /* the name, market names, page titles */
+  --font-sans: var(--font-geist-rest), var(--font-geist), system-ui, sans-serif; /* words */
+  --font-mono: var(--font-jetbrains-mono-rest), var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
+  --font-display: var(--font-outfit-rest), var(--font-outfit), system-ui, sans-serif; /* the name, market names, page titles */
 
   /* Custom Animations & Keyframes for Tailwind v4 */
   --animate-shimmer-sweep: shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
@@ -312,6 +312,10 @@ body {
 /* the line of open positions under the header: its room is there as soon as this browser knows that there are some (shell/held.ts), and has no height without them */
 .k-positions { height: 0; overflow: hidden; }
 html[data-held] .k-positions { height: 33px; border-bottom: 1px solid var(--color-page, var(--bg)); }
+
+/* /portfolio's first picture (components/lean/app/PortfolioFrame): which of its two sentences is said. "Connect a wallet" only where this browser remembers no wallet */
+html[data-no-wallet] .k-visitor { display: block !important; }
+html[data-no-wallet] .k-known { display: none; }
 
 input[type="range"].k-slider {
   height: 40px;

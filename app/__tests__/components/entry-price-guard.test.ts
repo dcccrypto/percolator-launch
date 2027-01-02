@@ -83,7 +83,7 @@ describe("the entry-price surface list is discovered, not hand-maintained", () =
         "components/trade/PositionsDock.tsx",
         "components/trade/PositionPanel.tsx",
         "components/trade/OtherMarketPositions.tsx",
-        "app/trader/[wallet]/page.tsx",
+        "app/trader/[wallet]/RustPage.tsx",
       ]),
     );
     // Pinned exactly: adding a surface must fail here and get a reviewed edit.

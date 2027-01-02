@@ -51,7 +51,7 @@ describe("Earn hub Insurance Fund card (S11)", () => {
 });
 
 describe("Earn vault page Insurance cell (S12)", () => {
-  const page = readFileSync(resolve(process.cwd(), "app/earn/[slab]/page.tsx"), "utf8");
+  const page = readFileSync(resolve(process.cwd(), "app/earn/[slab]/RustPage.tsx"), "utf8");
   it("shows '—' until marketInfo resolves, like Open Interest and Max Leverage", () => {
     expect(page).not.toMatch(/insuranceFund \?\? 0/);
     expect(page).toContain('{marketInfo && marketInfo.insuranceFund != null ? `$${formatCompact(marketInfo.insuranceFund / collDivisor)}` : "—"}');
