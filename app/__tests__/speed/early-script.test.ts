@@ -72,9 +72,11 @@ describe("the early asks", () => {
     expect(win.__LEAN_BOOT__!.trendAt).toBe(1_000_000);
   });
 
-  it("the page puts the first script ahead of the other as a module marked async, which is what does not wait for style sheets", () => {
-    const layout = readFileSync(path.resolve(__dirname, "../../app/layout.tsx"), "utf8");
-    const first = layout.indexOf(`<script id="lean-early" type="module" async dangerouslySetInnerHTML={{ __html: earlyScript() }} />`);
-    expect(first).toBeGreaterThan(0); expect(layout.indexOf(`<script id="lean-boot"`)).toBeGreaterThan(first);
+  it("is the first script of the page's <head>, a module marked async: a classic script before it would wait for the style sheets, and this one could not run before that one had", () => {
+    const layout = readFileSync(path.resolve(__dirname, "../../app/layout.tsx"), "utf8"), head = layout.slice(layout.indexOf("<head>"), layout.indexOf("</head>"));
+    const scripts = [...head.matchAll(/<(script|Script)\b[^>]*?(?=dangerouslySetInnerHTML|src=|\/>|\n)/g)].map((m) => m[0].trim());
+    expect(scripts[0]).toBe('<script id="lean-early" type="module" async');
+    expect(head).toContain(`<script id="lean-early" type="module" async dangerouslySetInnerHTML={{ __html: earlyScript() }} />`);
+    expect(head.indexOf(`<script id="lean-boot"`)).toBeGreaterThan(head.indexOf(`<script id="lean-early"`));
   });
 });
