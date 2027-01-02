@@ -1,7 +1,7 @@
 // node views.mjs <appDir> <runs> name=origin ... : the other pages on the same phone, until their own first data stands on the screen (the marks of sp.mjs); targets in turn
 import { createRequire } from "module"; import fs from "fs";
 const [, , dir, runs, ...targets] = process.argv; const { chromium } = createRequire(dir + "/")("@playwright/test");
-const PAGES = { "/": /\$0\.0\d+/, "/markets": /\$0\.0\d+/, "/stake": /Your stake|\$\d/, "/create": /Liquidity/, "/portfolio": /connect|wallet/i };
+const PAGES = { "/": /\$0\.0\d+/, "/markets": /\$0\.0\d+/, "/stake": /\$\d/, "/create": /Liquidity/, "/portfolio": /connect|wallet/i };
 // analytics are kept away by name (the live devnet site loads none); never by route(), which switches the browser's cache off. The front's key is trusted by its hash (SPKI): with ignoreHTTPSErrors nothing it answers is kept in the cache
 const b = await chromium.launch({ args: [`--ignore-certificate-errors-spki-list=${process.env.SPKI}`, "--host-resolver-rules=" + ["www.googletagmanager.com", "static.cloudflareinsights.com", "cloudflareinsights.com", "*.google-analytics.com", "cdn.vercel-insights.com"].map((h) => `MAP ${h} ~NOTFOUND`).join(",")], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) }), out = [];
 for (let run = 0; run < +runs; run++) for (const [path, want] of Object.entries(PAGES)) for (const t of run % 2 ? [...targets].reverse() : targets) {
