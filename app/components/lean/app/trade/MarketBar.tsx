@@ -13,7 +13,7 @@ import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
 import { PagePrice } from "@/lib/live/PagePrice";
 import { tokenPxText, tokenUsd, tokensPer, usdPxText } from "@/lib/engine/per-token";
-import { Chip, Figure, Icon, IconButton, MarketImg, MarketName, Menu, Sheet, Stat, moneyText, ring } from "../../kit";
+import { Button, Chip, Figure, Icon, IconButton, MarketImg, MarketName, Menu, Sheet, Stat, moneyText, ring } from "../../kit";
 import { StatusBadge, fundingText, maxLevText, openInterestSides, volumeText } from "../shared";
 import { Rail, StarButton } from "../terminal/Rail";
 
@@ -50,7 +50,7 @@ function useOffRow() {
 }
 /** what the row has no room for, one press away */
 const MoreFigures: FC<{ figs: Fig[] }> = ({ figs }) => (
-  <Menu label="More figures" testid="lean-figures-more" align="right" width={240} button={({ props }) => <button data-k="icon" type="button" {...props} data-testid="lean-figures-more-open" title="More figures" aria-label={`${figs.length} more figure${figs.length === 1 ? "" : "s"}`} className={`fig inline-flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-btn px-1 text-label text-soft transition-colors duration-[120ms] hover:bg-raised hover:text-ink ${ring}`}>+{figs.length}</button>}>
+  <Menu label="More figures" testid="lean-figures-more" align="right" width={240} button={({ props }) => <Button {...props} kind="quiet" size="s" className="fig" data-testid="lean-figures-more-open" title="More figures" aria-label={`${figs.length} more figure${figs.length === 1 ? "" : "s"}`}>+{figs.length}</Button>}>
     <div className="flex flex-col gap-3 p-2">{figs.map((f) => <div key={f.label} title={f.title}><Stat label={f.label}>{f.value}</Stat></div>)}</div>
   </Menu>
 );
