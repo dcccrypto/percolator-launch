@@ -250,6 +250,7 @@ describe("a node whose list of launch records comes back empty", () => {
     invalidateReads(); forgetScans(); // neither the list of a minute nor a record seen before: a page that has just been opened
     const stays = vi.fn();
     expect(await planPayoutFirst(w.ctx, { market: w.market, payer }, stays)).toBeNull(); expect(stays).toHaveBeenCalledTimes(1);
+    invalidateReads(); // the empty list is not kept for the rows after this one
   });
 });
 
