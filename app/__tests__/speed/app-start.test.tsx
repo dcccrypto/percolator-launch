@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 describe("the header's connect button", () => {
   beforeEach(() => { vi.resetModules(); });
-  afterEach(() => { vi.unstubAllEnvs(); });
+  afterEach(() => { for (const m of ["next/navigation", "@/components/lean/app/LeanAppProvider", "@/hooks/useToast", "@/hooks/useWalletAdapterAvailable", "@solana/wallet-adapter-react"]) vi.doUnmock(m); });
 
   it("is there with the header itself, without waiting for a file of its own", async () => {
     vi.doMock("next/navigation", () => ({ usePathname: () => "/markets" }));
