@@ -14,6 +14,8 @@ import { stakeNow, type StakeView } from "./buffer";
 export const MAY_LAND_MS = 160_000;
 /** the two reads are not trusted before they were asked for this long after the approval: a node that is behind can still answer from before it, also after a good answer */
 export const QUIET_MS = 20_000;
+/** the one read is asked every 2 s, or every 5 s where a withdrawal stays open for long; an answer older than this is not gone by any more */
+export const FRESH_MS = 15_000;
 /** one answer holds this many accounts; the first is the wallet's */
 const MOST = 100;
 
@@ -63,10 +65,16 @@ export function purseAndStakes(open: readonly Leaving[], rows: ReadAt<readonly S
   return { wallet: wallet.value, stakes: sum(rows.value.filter((s) => !last.has(s.address.toBase58()))) + stays, unsure: [...last.values()].reduce((n, t) => n + t.pays, 0n) };
 }
 
+const fromOn = (t: Leaving, ms: number, ...reads: readonly { at: number | null }[]): boolean => reads.every((r) => r.at !== null && r.at >= t.sentAt + ms);
+/** the money of this withdrawal has left the stake, by the one read */
+const left = (t: Leaving, together: Together | undefined): boolean => !!together && together.at >= t.sentAt && (together.shares.get(t.receipt) ?? t.stake.receipt.shares) < t.stake.receipt.shares;
+/** Is it time that the two reads are asked for anew, so that a withdrawal can be over (`settle`)? When its money has left and the quiet time is over, and when nothing of it can land any more; until they have answered, and in the first case until they say the same */
+export function owed(owner: string, rows: ReadAt<unknown>, wallet: ReadAt<unknown>, together: Together | undefined, now: number): boolean {
+  return leaving.some((t) => t.owner === owner && ((left(t, together) && now >= t.sentAt + QUIET_MS) || (now >= t.sentAt + MAY_LAND_MS && !fromOn(t, MAY_LAND_MS, rows, wallet))));
+}
 /** The two reads say what the one read said, after the money has left and some time has gone by; or both were asked for when nothing of the press could land any more. From then on they are right by themselves */
 export function settle(owner: string, rows: ReadAt<readonly StakeView[]>, wallet: ReadAt<bigint | null | undefined>, together: Together | undefined): void {
   const sharesNow = (r: string) => rows.value.find((s) => s.address.toBase58() === r)?.receipt.shares ?? 0n, agree = !!together && wallet.value === together.wallet && [...together.shares].every(([r, n]) => sharesNow(r) === n);
-  const over = (t: Leaving) => { const after = (ms: number) => rows.at !== null && wallet.at !== null && rows.at >= t.sentAt + ms && wallet.at >= t.sentAt + ms;
-    return after(MAY_LAND_MS) || (agree && together!.at >= t.sentAt && after(QUIET_MS) && (together!.shares.get(t.receipt) ?? t.stake.receipt.shares) < t.stake.receipt.shares); };
+  const over = (t: Leaving) => fromOn(t, MAY_LAND_MS, rows, wallet) || (agree && left(t, together) && fromOn(t, QUIET_MS, rows, wallet));
   if (leaving.some((t) => t.owner === owner && over(t))) change(leaving.filter((t) => t.owner !== owner || !over(t)));
 }

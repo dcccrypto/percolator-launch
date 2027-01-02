@@ -76,7 +76,7 @@ export async function hasBuffer(ctx: AddonsContext, owner: PublicKey, market: Pu
  * The keys of the three accounts that are made first come from it (launchKeys): each signs once for its empty account and once for what is written into it, and opens nothing after that.
  * It holds no money and no right before it either: the program accepts only the fixed terms of a user market (982, 983). It is forgotten as soon as the market has its price. */
 export interface PendingLaunch { record: string; market: string; mint: string; symbol: string; relay: number[]; at: number; /** the last block that can still include the first transaction, moved on while its approval is open (flow.ts whileOpen); null = not known yet */ until: number | null; /** what the creator chose, atoms as text: finishing it later must not use other numbers */ chose?: { spreadBps: string; lpAmount: string; bufAmount: string; maxLevX100?: string; feesTo?: string }; /** a press of this launch was made under the words that the program holds its insurance stake */ saidLocked?: true; /** since when no answer has shown its market, by this computer's clock */ missingSince?: number }
-export interface PendingStore { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
+export interface PendingStore { get(k: string): string | null; /** launcher/store.ts */ other?(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
 const keyOf = (cfg: PublicKey, wallet: PublicKey) => `percolator:token-launch:v1:${cfg.toBase58()}:${wallet.toBase58()}`;
 const isPending = (x: unknown): x is PendingLaunch => { const p = x as PendingLaunch; return !!p && [p.record, p.market, p.mint].every((k) => { try { return new PublicKey(k).toBase58() === k; } catch { return false; } }) && typeof p.at === "number" && Array.isArray(p.relay) && p.relay.length === 32; };
 /** the creator's own choices of a launch that stopped; null for one that was written down without them */
@@ -97,7 +97,8 @@ export function keysOf(p: PendingLaunch): LaunchKeys | null { const k = launchKe
 export type Books = PublicKey | readonly PublicKey[];
 const each = (cfg: Books): readonly PublicKey[] => (Array.isArray(cfg) ? cfg as readonly PublicKey[] : [cfg as PublicKey]);
 export function pendingLaunches(store: PendingStore, cfg: Books, wallet: PublicKey): PendingLaunch[] {
-  return each(cfg).flatMap((c) => { try { const v = JSON.parse(store.get(keyOf(c, wallet)) ?? "[]") as unknown; return Array.isArray(v) ? v.filter(isPending) : []; } catch { return []; } });
+  const read = (s: string | null | undefined): PendingLaunch[] => { try { const v = JSON.parse(s ?? "[]") as unknown; return Array.isArray(v) ? v.filter(isPending) : []; } catch { return []; } };
+  return each(cfg).flatMap((c) => { const k = keyOf(c, wallet), mine = read(store.get(k)); return [...mine, ...read(store.other?.(k)).filter((x) => !mine.some((y) => y.record === x.record))]; });
 }
 /** this browser's note of the launch of `market`, if it began that one: the keys of the next step of a market without a price are in it */
 export function noteOf(ctx: Pick<AddonsContext, "dep">, store: PendingStore, wallet: PublicKey, market: string): PendingLaunch | undefined {

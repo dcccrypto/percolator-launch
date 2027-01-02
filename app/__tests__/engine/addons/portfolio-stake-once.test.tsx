@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 /** The portfolio's sum while a stake is withdrawn: wallet and stakes are read apart, and each dollar is counted once whichever read is the older one, by one read of both at one moment. */
+import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
@@ -8,14 +9,14 @@ import { AccountLayout } from "@solana/spl-token";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { MAGIC, MODULE_INS_RECEIPT_SIZE } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: 0, quiet: false, ctx: null as unknown, me: null as unknown, wallet: 0n as bigint | null, readAt: 0, /** what is so on the chain at this moment; null = it does not answer */ chain: null as { wallet: bigint; shares: bigint } | null, asked: 0, answer: (async () => ({ signature: "s" })) as () => Promise<unknown> }));
-vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: 0, quiet: false, ctx: null as unknown, me: null as unknown, wallet: 0n as bigint | null, readAt: 0, /** what is so on the chain at this moment; null = it does not answer */ chain: null as { wallet: bigint; shares: bigint } | null, asked: 0, /** reads of the stakes */ scans: 0, /** how long one takes, or that it is refused */ scan: (async () => {}) as () => Promise<void>, /** what the wallet's own read does when it is asked for */ refresh: (() => {}) as () => void, /** whoever draws the sum anew: the live price of an open position */ draws: new Set<() => void>(), drawn: 0, answer: (async () => ({ signature: "s" })) as () => Promise<unknown> }));
+vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => { h.scans++; await h.scan(); return h.stakes; } }));
 vi.mock("@/lib/engine/addons/views/opening-stake", async (o) => ({ ...(await o<object>()), readHold: async () => false, readStand: async () => ({ hold: false, later: false }) }));
 vi.mock("@/lib/engine/addons/buffer", async (o) => ({ ...(await o<object>()), planLockedTake: async () => ({}), planBufferTake: async () => ({}) }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: async (d: { onStatus?: (m: string) => void }, _l: string, plan: () => Promise<unknown>) => { await plan(); if (!h.quiet) d.onStatus?.("Approved. Sending…"); h.pressed++; return h.answer(); } }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
-vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => ({ addons: { ctx: h.ctx } }), useLeanAccount: () => ({ wallet: h.me, tokenBalance: h.wallet, balanceReadAt: () => h.readAt }) }));
-vi.mock("@/components/lean/app/shared", async (o) => ({ ...(await o<object>()), usePositions: () => ({ markets: { items: [] }, rows: [] }), walletUnread: () => false }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => ({ addons: { ctx: h.ctx } }), useLeanAccount: () => ({ wallet: h.me, tokenBalance: h.wallet, balanceReadAt: () => h.readAt, refresh: async () => h.refresh() }) }));
+vi.mock("@/components/lean/app/shared", async (o) => ({ ...(await o<object>()), usePositions: () => { useSyncExternalStore((f) => { h.draws.add(f); return () => void h.draws.delete(f); }, () => h.drawn, () => 0); return { markets: { items: [] }, rows: [] }; }, walletUnread: () => false }));
 vi.mock("@/components/lean/addons/ClosedSeats", () => ({ useLeft: () => ({ data: { left: [], unread: 0 } }) }));
 vi.mock("@/components/lean/addons/CreatorEarnings", () => ({ useEarnings: () => ({ data: new Map() }) }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
@@ -35,7 +36,7 @@ const reads = async (wallet: bigint, stakes: unknown[], /** when the wallet was 
 const later = (ms: number) => { vi.setSystemTime(Date.now() + ms); };
 /** opens the page with $50 in the wallet and that stake, and takes what can be taken */
 const take = async (s: unknown) => { h.stakes = [s]; v = render(page()); const b = await screen.findByTestId("buffer-take"); await waitFor(() => expect(total()).toContain("$250.00")); fireEvent.click(b); await waitFor(() => expect(h.pressed).toBe(1)); await act(async () => { await new Promise((r) => setTimeout(r, 40)); }); };
-const WORDS = "At least. A withdrawal of $200.00 is under way: that money is not in this sum.";
+const WORDS = "At least. A withdrawal of $200.00 may be missing here.";
 const module = key(), purse = (amount: bigint) => { const b = Buffer.alloc(AccountLayout.span); AccountLayout.encode({ mint: key(), owner: key(), amount, delegateOption: 0, delegate: PublicKey.default, state: 1, isNativeOption: 0, isNative: 0n, delegatedAmount: 0n, closeAuthorityOption: 0, closeAuthority: PublicKey.default }, b); return { owner: key(), data: b }; };
 const receipt = (shares: bigint) => { const b = Buffer.alloc(MODULE_INS_RECEIPT_SIZE); b.writeUInt32LE(MAGIC.INS_RECEIPT, 0); b.writeBigUInt64LE(shares, 8); return { owner: module, data: b }; };
 /** one answer for the wallet's account and one receipt */
@@ -45,7 +46,7 @@ const now = async (chain: [bigint, bigint] | null, wallet: bigint, stakes: unkno
 /** what is under way for this row's wallet */ const mine = () => leavingNow().filter((t) => t.owner === (h.me as PublicKey).toBase58());
 const MAYBE = async () => { throw new Error("The network has not shown it yet. It may still land."); };
 let putAway = () => {};
-beforeEach(() => { putAway = keepTimers(); vi.useFakeTimers({ toFake: ["Date"] }); cache = new Map(); tick = 0; const U0 = key(); Object.assign(h, { pressed: 0, quiet: false, wallet: 50n * U, readAt: Date.now(), me: U0, answer: async () => ({ signature: "s" }), chain: { wallet: 50n * U, shares: all }, asked: 0, ctx: { conn, dep: { risk: { program: key() } }, lean: { deployment: { programs: { percolator: key(), insuranceModule: module }, dex: key(), quoteMint: key() } } } }); });
+beforeEach(() => { putAway = keepTimers(); vi.useFakeTimers({ toFake: ["Date"] }); cache = new Map(); tick = 0; const U0 = key(); Object.assign(h, { pressed: 0, quiet: false, wallet: 50n * U, readAt: Date.now(), me: U0, answer: async () => ({ signature: "s" }), chain: { wallet: 50n * U, shares: all }, asked: 0, scans: 0, scan: async () => {}, refresh: () => {}, ctx: { conn, dep: { risk: { program: key() } }, lean: { deployment: { programs: { percolator: key(), insuranceModule: module }, dex: key(), quoteMint: key() } } } }); });
 afterEach(() => { putAway(); cleanup(); vi.useRealTimers(); });
 
 describe("a stake of $200 withdrawn into a wallet with $50", () => {
@@ -123,5 +124,59 @@ describe("the one read", () => {
       }
     }
     expect(whole).toBeGreaterThan(500); expect(short).toBeGreaterThan(100);
+  });
+});
+
+describe("the page's own timers, from the press on", () => {
+  /** the page as it stands, not drawn anew by hand: only its timers, its reads and the price of an open position move it. The press lands at once; the wallet's own read comes every 20 s and when it is asked for */
+  const run = async (ms: number) => { for (let t = 0; t < ms; t += 250) await act(async () => { await vi.advanceTimersByTimeAsync(250); }); };
+  const Page = () => { useSyncExternalStore((f) => { h.draws.add(f); return () => void h.draws.delete(f); }, () => h.readAt, () => 0); return <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}><Top /><BufferPanel ctx={h.ctx as never} wallet={h.me as never} market={market} balance={h.wallet} /></SWRConfig>; };
+  const own = () => { if (h.chain) Object.assign(h, { wallet: h.chain.wallet, readAt: Date.now() }); h.draws.forEach((f) => f()); };
+  /** the price of an open position moves every `ms` (0: there is none) */
+  const open = async (ms: number, chain: { wallet: bigint; shares: bigint } | null = { wallet: 250n * U, shares: 0n }, /** the wallet's own read comes by itself */ itself = true) => {
+    putAway(); putAway = () => {}; vi.useRealTimers(); vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    h.refresh = own; h.readAt = Date.now(); h.stakes = [stake()]; v = render(<Page />); await run(250); expect(total()).toContain("$250.00"); if (itself) setInterval(own, 20_000); if (ms) setInterval(() => { h.drawn++; h.draws.forEach((f) => f()); }, ms);
+    if (!chain) h.chain = null; fireEvent.click(screen.getByTestId("buffer-take")); await act(async () => { await vi.advanceTimersByTimeAsync(1); }); h.chain = chain; if (!chain || !chain.shares) h.stakes = [];
+  };
+  const moves = (wallet: bigint) => { h.chain = { wallet: wallet * U, shares: 0n }; };
+  it.each([0, 300, 1_000, 3_000])("the price moves every %i ms: the wallet shows the money within 3 s, and the one read keeps its pace", async (ms) => {
+    await open(ms); await run(3_000); expect(text("portfolio-wallet")).toContain("$250.00"); expect(total()).toContain("$250.00"); expect(part()).toBeNull(); const was = h.asked; await run(10_000); expect(h.asked - was).toBeGreaterThanOrEqual(4); expect(h.asked - was).toBeLessThanOrEqual(6);
+  });
+  it.each([0, 1_000])("the price moves every %i ms: 30 s, and 300 s, after the withdrawal the wallet pays 200 dollars somewhere else: it is out of the sum when the wallet is read", async (ms) => {
+    await open(ms); await run(30_000); moves(50n); own(); await run(3_000); expect(total()).toContain("$50.00"); await run(267_000); moves(70n); own(); await run(250); expect(total()).toContain("$70.00"); expect(part()).toBeNull();
+  });
+  it.each([0, 1_000])("the price moves every %i ms: the first answer is refused once: the words are gone with the next", async (ms) => {
+    await open(ms, null); await run(1_000); expect(part()).toBe(WORDS); h.chain = { wallet: 250n * U, shares: 0n }; await run(3_000); expect(part()).toBeNull(); expect(total()).toContain("$250.00");
+  });
+  it("the only stake is gone: the two reads are asked for once more by themselves, and after 30 s the withdrawal is over and nothing more is asked", async () => {
+    await open(1_000); await run(30_000); expect(mine()).toEqual([]); const was = [h.asked, h.scans]; await run(50_000); expect([h.asked, h.scans]).toEqual(was); expect(h.scans).toBeLessThanOrEqual(5);
+  });
+  it("a press that never lands: over after 170 s, with one more look at the stakes and not one every few seconds beside their own 10 s", async () => {
+    h.answer = MAYBE; await open(1_000, { wallet: 50n * U, shares: all }); await run(20_000); const was = h.scans; await run(150_000); expect(mine()).toEqual([]); expect(h.scans - was).toBeLessThanOrEqual(17); expect(total()).toContain("$250.00"); expect(part()).toBeNull();
+  });
+  it("the one read is refused from 8 s on while the wallet is read and pays: its last answer does not stand for longer than 15 s", async () => {
+    await open(0); await run(8_000); const good = h.chain; h.chain = null; Object.assign(h, { wallet: 50n * U, readAt: Date.now() }); h.refresh = () => {}; await run(16_000); expect(good).not.toBeNull(); expect(total()).toContain("$50.00"); expect(part()).toBe(WORDS);
+  });
+  it("the one read hangs: it is given up after some seconds and asked again", async () => {
+    const good = (h.ctx as { conn: object }).conn; (h.ctx as { conn: object }).conn = { getMultipleAccountsInfo: () => { h.asked++; return new Promise(() => {}); } }; await open(0); await run(4_000); expect(h.asked).toBe(1); (h.ctx as { conn: object }).conn = good; await run(7_000); expect(part()).toBeNull(); expect(total()).toContain("$250.00");
+  });
+  it("a press that never lands, and a wallet that nobody else reads: it is asked for when nothing can land any more, and the withdrawal is over", async () => {
+    h.answer = MAYBE; await open(1_000, { wallet: 50n * U, shares: all }, false); await run(150_000); expect(mine()).toHaveLength(1); await run(20_000); expect(mine()).toEqual([]); expect(total()).toContain("$250.00");
+  });
+  it("the stakes are refused for a quarter of an hour: the sum is right, and they are asked for more and more seldom", async () => {
+    await open(1_000); await run(5_000); h.scan = async () => { throw new Error("429"); }; const was = h.scans; await run(300_000); const mid = h.scans; expect(total()).toContain("$250.00"); await run(600_000); expect(mid - was).toBeLessThanOrEqual(30); expect(h.scans - mid).toBeLessThanOrEqual(30); expect(total()).toContain("$250.00"); expect(part()).toBeNull();
+  });
+  it("a read of the stakes that takes 13 s is waited for, and with it the withdrawal is over", async () => {
+    await open(1_000); await run(5_000); h.scan = () => new Promise((ok) => setTimeout(ok, 13_000)); const was = h.scans; await run(60_000); expect(mine()).toEqual([]); expect(h.scans - was).toBe(1); expect(total()).toContain("$250.00");
+  });
+  it("a read of the wallet that fails when it is asked for ends nothing: the one read goes on", async () => {
+    await open(0, undefined, false); h.refresh = () => { throw new Error("429"); }; await run(40_000); const was = h.asked; await run(10_000); expect(h.asked - was).toBeGreaterThanOrEqual(4); expect(total()).toContain("$250.00");
+  });
+  it("a hidden page asks nothing, and a page that is shown again asks at once", async () => {
+    await open(0); await run(5_000); const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden"); await run(1_000); const was = h.asked; await run(6_000); expect(h.asked).toBe(was);
+    state.mockReturnValue("visible"); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); expect(h.asked).toBe(was + 1); await run(10_000); expect(h.asked - was).toBeLessThanOrEqual(6); state.mockRestore();
+  });
+  it("a page that is left while the one read is out asks no more", async () => {
+    await open(0); await run(1_000); let free = () => {}; (h.ctx as { conn: object }).conn = { getMultipleAccountsInfo: () => { h.asked++; return new Promise((_, no) => { free = () => no(new Error("gone")); }); } }; await run(2_500); const was = h.asked; v.unmount(); free(); await run(20_000); expect(h.asked).toBe(was);
   });
 });
