@@ -10,27 +10,31 @@ export const KINDS = ["bug", "idea", "other"] as const;
 export type FeedbackKind = (typeof KINDS)[number];
 export interface Feedback { message: string; page: string; wallet: string; kind: FeedbackKind }
 
-const hits = new Map<string, number[]>();
+const HOUR = 3_600_000, hits = new Map<string, number[]>();
 export function resetFeedbackLimits(): void { hits.clear(); all.length = 0; }
 const all: number[] = [];
 /** 5 per address per hour, 300 per hour overall (per instance; a webhook has its own limit behind this) */
 export function feedbackLimitOk(caller: string | null, now = Date.now(), perCaller = 5, overall = 300): boolean {
-  while (all.length && now - all[0]! >= 3_600_000) all.shift();
+  while (all.length && now - all[0]! >= HOUR) all.shift();
   if (all.length >= overall) return false;
   if (caller) {
-    const l = (hits.get(caller) ?? []).filter((t) => now - t < 3_600_000);
+    const l = (hits.get(caller) ?? []).filter((t) => now - t < HOUR);
     if (l.length >= perCaller) { hits.set(caller, l); return false; }
     l.push(now); hits.set(caller, l);
-    if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < 3_600_000)) hits.delete(k);
+    if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < HOUR)) hits.delete(k);
   }
   all.push(now); return true;
 }
+/** the message counted at `at` did not arrive: its place is free again a minute after that, not an hour, so that "try again" can be done. A webhook that is away still gets no more tries a minute than an hour allows */
+export function feedbackNotSent(caller: string | null, at: number): void {
+  for (const l of [all, ...(caller ? [hits.get(caller) ?? []] : [])]) { const i = l.lastIndexOf(at); if (i >= 0) { l.splice(i, 1, at - HOUR + 60_000); l.sort((x, y) => x - y); } }
+}
 
-/** plain text: no control characters, no mention syntax, bounded; null when it is not usable */
+/** plain text: no control characters, no mention syntax, no link that shows another address than its own ([text](url)), bounded; null when it is not usable */
 export function cleanFeedback(raw: unknown): Feedback | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
-  const text = (v: unknown, max: number): string => (typeof v === "string" ? v : "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").replace(/@/g, "@\u200b").replace(/\s+$/g, "").slice(0, max);
+  const text = (v: unknown, max: number): string => (typeof v === "string" ? v : "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").replace(/@/g, "@\u200b").replace(/\](?=\s*\()/g, "]\u200b").replace(/\s+$/g, "").slice(0, max);
   const message = text(r.message, MAX_MESSAGE).trim();
   if (message.length < MIN_MESSAGE) return null;
   const page = text(r.page, 200).replace(/\s+/g, " ");

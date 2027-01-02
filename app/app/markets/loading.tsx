@@ -1,6 +1,9 @@
+import { EarlyMarketsPage } from "@/components/lean/app/markets/EarlyRows";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 export default function MarketsLoading() {
+  if (isLeanEngine()) return <EarlyMarketsPage />;
   return (
     <div className="min-h-[calc(100dvh-48px)] relative">
       {/* Grid background */}

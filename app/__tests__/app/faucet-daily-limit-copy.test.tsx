@@ -20,7 +20,7 @@ vi.mock("@/hooks/usePrivySafe", () => ({ usePrivyAvailable: () => false, usePriv
 vi.mock("@/components/playground/SimUsdcBalance", () => ({ SimUsdcBalance: () => null }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => null }));
 
-import FaucetPage from "@/app/faucet/page";
+import FaucetPage from "@/app/faucet/RustPage";
 
 const DAY = 24 * 60 * 60 * 1000;
 const base = { funded: true, usdc_amount: 10_000, usdc_sig: "usdcsig111" };

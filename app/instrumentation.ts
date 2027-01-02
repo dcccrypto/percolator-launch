@@ -23,6 +23,11 @@ export async function onRequestError(
   request: { path: string; method: string; headers: Record<string, string | string[] | undefined> },
   context: { routerKind: string; routePath: string; routeType: string; renderSource?: string; revalidateReason?: string; renderType?: string },
 ): Promise<void> {
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.LEAN_ERROR_FALLBACK === "1") {
+    const { noteServer } = await import("./lib/obs/report/server");
+    const visit = request.headers["x-visit"];
+    noteServer({ route: context.routePath || request.path, status: 500, msg: `threw: ${(err as Error)?.message ?? err}`, visit: typeof visit === "string" ? visit : null });
+  }
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.SENTRY_DSN) {
     const { captureRequestError } = await import("./lib/obs/sentry-server");
     captureRequestError(err, request as never, context as never);

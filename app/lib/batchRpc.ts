@@ -78,6 +78,25 @@ const WINDOW_ONLY_DEDUPE_METHODS = new Set([
 /** Retries for a non-429 transport failure (5xx / network). 429 keeps `maxRetries`. */
 const DEFAULT_MAX_SERVER_ERROR_RETRIES = 2;
 
+/** The window while somebody waits for a press: long enough for reads made in one go, too short to be felt. A press reads one thing after the other, and each would stand the whole window for company that does not come */
+export const HURRY_WINDOW_MS = 10;
+/** a press that never ends must not keep the page's idle reads apart */
+const HURRY_MOST_MS = 60_000;
+const hurried = new Set<number>();
+let hurries = 0;
+/** presses that have not had their one try through a cooldown yet */
+const untried = new Set<number>();
+/** after a refusal for rate the whole window stands for this long, also while somebody waits: more requests only bring more refusals */
+export const REFUSED_CALM_MS = 10_000;
+/** a cooldown with no more than this left is not tried through: the answer would hardly be in before it ends */
+const TRY_LEAST_MS = 500;
+/** from now on until the returned function is called (a minute at most) queued reads leave after HURRY_WINDOW_MS (not while the node refuses for rate), and a read may go through a cooldown once */
+export function hurry(): () => void {
+  const id = ++hurries; hurried.add(id); untried.add(id);
+  const end = () => { clearTimeout(t); hurried.delete(id); untried.delete(id); }, t = setTimeout(end, HURRY_MOST_MS);
+  return end;
+}
+
 /** Pending request waiting to be batched */
 interface PendingRequest {
   id: number;
@@ -110,6 +129,25 @@ export interface BatchRpcConfig {
 }
 
 /**
+ * Parse a Retry-After header (RFC 9110: delta-seconds or HTTP-date) into ms, clamped to
+ * `maxMs` (#3915). Returns null for missing / empty / unparseable / negative values so the
+ * caller falls back to its own backoff (never NaN, which setTimeout treats as 0).
+ */
+export function parseRetryAfterMs(header: string | null, maxMs: number): number | null {
+  const v = header?.trim();
+  if (!v) return null;
+  let ms: number;
+  if (/^\d+$/.test(v)) ms = Number(v) * 1000;
+  else {
+    const at = Date.parse(v);
+    if (Number.isNaN(at)) return null;
+    ms = at - Date.now();
+  }
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return Math.min(ms, maxMs);
+}
+
+/**
  * Create a batching RPC manager.
  * Returns a `fetchMiddleware` compatible with @solana/web3.js Connection options.
  */
@@ -134,6 +172,10 @@ export function createBatchRpc(config: BatchRpcConfig) {
   let backoffUntil = 0;
   /** Consecutive fully-failed batches. Drives the exponential, capped inter-batch cooldown. */
   let consecutiveFailures = 0;
+  let refusedAt = -Infinity;
+  let tryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** tries through a cooldown that got no good answer: each was one request of the next refused chunk, which makes one less */
+  let tried = 0;
 
   /**
    * Cooldown after a batch has failed for good. Doubles per consecutive failed batch from
@@ -153,11 +195,11 @@ export function createBatchRpc(config: BatchRpcConfig) {
     return `${method}:${JSON.stringify(params)}`;
   }
 
-  /** Outcome of sending one chunk: ok, transport failure (counts toward backoff), or rejected by shape (does not). */
-  type ChunkOutcome = "ok" | "transport-failure" | "rejected";
+  /** Outcome of sending one chunk: ok, transport failure (counts toward backoff), rejected by shape (does not), or `again` (a single try that is not settled: its callers still wait). */
+  type ChunkOutcome = "ok" | "transport-failure" | "rejected" | "again";
 
-  /** Send ONE chunk (<= maxBatchSize entries) and settle every caller in it. Never throws. */
-  async function sendChunk(batch: PendingRequest[]): Promise<ChunkOutcome> {
+  /** Send ONE chunk (<= maxBatchSize entries) and settle every caller in it. Never throws. `once`: one request with this long to answer; without a good answer nobody is settled */
+  async function sendChunk(batch: PendingRequest[], once?: number): Promise<ChunkOutcome> {
     const payload = batch.map((p) => ({
       jsonrpc: "2.0",
       id: p.id,
@@ -167,10 +209,17 @@ export function createBatchRpc(config: BatchRpcConfig) {
 
     let attempt = 0;
     let currentBackoff = initialBackoffMs;
+    const step = (ms: number | null = null): number => { const wait = ms ?? currentBackoff; currentBackoff = Math.min(currentBackoff * 2, maxBackoffMs); return wait; };
+    /** the wait before the next request; where a try through the cooldown was one of this chunk's requests already, its wait is stood too, without asking: before the last request, so that no earlier one leaves later than the node asked for */
+    const pause = async (ms: number | null, most: number) => {
+      let wait = step(ms);
+      if (tried > 0 && attempt < most && attempt + tried >= most) { tried--; attempt++; wait += step(ms); }
+      await new Promise((r) => setTimeout(r, wait + Math.random() * 0.3 * wait));
+    };
 
     while (attempt <= maxRetries) {
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeout = controller ? setTimeout(() => controller.abort(), requestTimeoutMs) : null;
+      const timeout = controller ? setTimeout(() => controller.abort(), once ?? requestTimeoutMs) : null;
       try {
         const response = await fetch(endpoint, {
           method: "POST",
@@ -180,6 +229,8 @@ export function createBatchRpc(config: BatchRpcConfig) {
         });
 
         if (response.status === 429) {
+          refusedAt = Date.now();
+          if (once !== undefined) return "again";
           attempt++;
           if (attempt > maxRetries) {
             // Give up — return error to all callers
@@ -194,10 +245,7 @@ export function createBatchRpc(config: BatchRpcConfig) {
             return "transport-failure";
           }
           const retryAfter = response.headers.get("Retry-After");
-          const retryMs = retryAfter ? parseInt(retryAfter, 10) * 1000 : currentBackoff;
-          const jitter = Math.random() * 0.3 * retryMs;
-          await new Promise((r) => setTimeout(r, retryMs + jitter));
-          currentBackoff = Math.min(currentBackoff * 2, maxBackoffMs);
+          await pause(parseRetryAfterMs(retryAfter, maxBackoffMs), maxRetries);
           continue;
         }
 
@@ -262,6 +310,7 @@ export function createBatchRpc(config: BatchRpcConfig) {
         }
         return "ok";
       } catch (error) {
+        if (once !== undefined) return "again";
         attempt++;
         if (attempt > maxServerErrorRetries) {
           for (const p of batch) {
@@ -269,9 +318,7 @@ export function createBatchRpc(config: BatchRpcConfig) {
           }
           return "transport-failure";
         }
-        const jitter = Math.random() * 0.3 * currentBackoff;
-        await new Promise((r) => setTimeout(r, currentBackoff + jitter));
-        currentBackoff = Math.min(currentBackoff * 2, maxBackoffMs);
+        await pause(null, maxServerErrorRetries);
       } finally {
         if (timeout) clearTimeout(timeout);
       }
@@ -296,22 +343,48 @@ export function createBatchRpc(config: BatchRpcConfig) {
     // Grab the whole queue, then split it so no request exceeds the /api/rpc cap
     // (the queue can legitimately outgrow it while cooling down after an outage).
     const all = queue.splice(0);
-    for (const p of all) {
-      if (WINDOW_ONLY_DEDUPE_METHODS.has(p.method)) dedupeCache.delete(dedupeKey(p.method, p.params));
-    }
+    leaving(all);
     const chunks: PendingRequest[][] = [];
     for (let i = 0; i < all.length; i += chunkSize) chunks.push(all.slice(i, i + chunkSize));
 
     // Chunks are independent: one failing must not affect the others.
-    const outcomes = await Promise.all(chunks.map(sendChunk));
+    const outcomes = await Promise.all(chunks.map((c) => sendChunk(c)));
 
     if (outcomes.includes("ok")) {
       backoffUntil = 0;
       consecutiveFailures = 0;
+      tried = 0;
     } else if (outcomes.includes("transport-failure")) {
       noteBatchFailure();
     }
     // All "rejected" (request-shape 4xx): neither an outage nor a recovery; backoff unchanged.
+  }
+
+  /** these go on the wire now: a later caller of a window-only method must not join them */
+  function leaving(batch: PendingRequest[]) {
+    for (const p of batch) if (WINDOW_ONLY_DEDUPE_METHODS.has(p.method)) dedupeCache.delete(dedupeKey(p.method, p.params));
+  }
+
+  /** A press does not stand out the cooldown after a refusal: what waits goes through it once, gathered like any press's reads */
+  function tryForPress() {
+    if (!tryTimer && untried.size && queue.length && backoffUntil - Date.now() > TRY_LEAST_MS) tryTimer = setTimeout(tryThrough, HURRY_WINDOW_MS);
+  }
+
+  /** one request. A good answer ends the cooldown; anything else leaves the reads where they were, to go when it ends */
+  async function tryThrough() {
+    const left = backoffUntil - Date.now();
+    if (!untried.size || !queue.length || left <= 0) { tryTimer = null; return; }
+    untried.clear(); // one request serves every press that waits
+    const some = queue.splice(-chunkSize); // the newest: the press's reads are among them
+    leaving(some);
+    const outcome = await sendChunk(some, left - HURRY_WINDOW_MS); // back before the cooldown ends, so nothing is later than it would have been
+    tryTimer = null;
+    if (outcome === "again") { tried++; queue.push(...some); }
+    else if (outcome === "ok") { backoffUntil = 0; consecutiveFailures = 0; tried = 0; }
+    else return;
+    if (flushTimer) clearTimeout(flushTimer); // armed for the end of the cooldown as it was
+    flushTimer = null;
+    void flush();
   }
 
   /**
@@ -329,7 +402,8 @@ export function createBatchRpc(config: BatchRpcConfig) {
 
   function scheduleFlush() {
     if (flushTimer) return;
-    flushTimer = setTimeout(flush, batchWindowMs);
+    const refused = consecutiveFailures > 0 || Date.now() - refusedAt < REFUSED_CALM_MS;
+    flushTimer = setTimeout(flush, hurried.size && !refused ? Math.min(HURRY_WINDOW_MS, batchWindowMs) : batchWindowMs);
   }
 
   /**
@@ -342,7 +416,7 @@ export function createBatchRpc(config: BatchRpcConfig) {
 
     if (canDedupe) {
       const existing = dedupeCache.get(key);
-      if (existing) return existing;
+      if (existing) { tryForPress(); return existing; }
     }
 
     const id = nextId++;
@@ -380,6 +454,7 @@ export function createBatchRpc(config: BatchRpcConfig) {
     } else {
       scheduleFlush();
     }
+    tryForPress();
 
     return promise;
   }

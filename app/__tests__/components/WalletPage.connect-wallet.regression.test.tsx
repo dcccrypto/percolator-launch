@@ -118,7 +118,7 @@ vi.mock("@/components/ui/InfoBanner", () => ({
   InfoBanner: ({ children }: any) => <div>{children}</div>,
 }));
 
-import WalletPage from "@/app/wallet/page";
+import WalletPage from "@/app/wallet/RustPage";
 import { PrivyStateProvider } from "../helpers/privyBridge";
 
 describe("Wallet Command connect-wallet regression", () => {

@@ -29,6 +29,7 @@
  * the user to navigate to the devnet faucet page.
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 import { getClientIp } from "@/lib/get-client-ip";
 import { checkFundRateLimit } from "@/lib/fund-ip-rate-limit";
@@ -49,13 +50,14 @@ import {
   getAccount,
   MINT_SIZE,
   TOKEN_PROGRAM_ID,
-  getMinimumBalanceForRentExemptMint,
 } from "@solana/spl-token";
 import { getConfig } from "@/lib/config";
 import { getServerConnection, ServerSignatureTimeoutError } from "@/lib/server-rpc";
 import { getDevnetMintSigner } from "@/lib/devnet-signer";
 import type { getServiceClient as _GetServiceClient } from "@/lib/supabase";
 import * as Sentry from "@sentry/nextjs";
+import { dexFetch } from "@/lib/feeds/dex-quota";
+import { rentFor } from "@/lib/rent-read";
 
 type SupabaseClient = ReturnType<typeof _GetServiceClient>;
 
@@ -231,7 +233,7 @@ async function releaseClaim(
 /** Fetch token price from DexScreener for the mainnet CA */
 async function fetchTokenPriceUsd(mainnetCa: string): Promise<{ priceUsd: number } | null> {
   try {
-    const resp = await fetch(
+    const resp = await dexFetch(
       `https://api.dexscreener.com/latest/dex/tokens/${mainnetCa}`,
       { signal: AbortSignal.timeout(8000) },
     );
@@ -411,7 +413,7 @@ async function resolveServerOwnedDevnetMint(
   const mintKeypair = Keypair.generate();
   let lamports: number;
   try {
-    lamports = await getMinimumBalanceForRentExemptMint(connection);
+    lamports = await rentFor(connection, MINT_SIZE);
   } catch (e) {
     Sentry.captureException(e, {
       tags: { endpoint: "/api/devnet-airdrop", step: "resolveServerOwnedDevnetMint.getMinimumBalance" },
@@ -493,6 +495,8 @@ async function resolveServerOwnedDevnetMint(
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   try {
     if (NETWORK !== "devnet") {
       return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });

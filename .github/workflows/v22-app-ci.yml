@@ -5,24 +5,30 @@ name: v2.2 App CI
 
 on:
   pull_request:
-    branches: [feat/v22-app]
+    branches: [feat/v22-app, longtail/ux-1226]
   push:
-    branches: [feat/v22-app]
+    branches: [feat/v22-app, longtail/ux-1226]
 
 permissions:
   contents: read
 
 # PR runs: a newer push to the same PR supersedes the older run. Push runs on feat/v22-app are keyed on the SHA and never
-# cancelled, so every merge SHA (the one the preview deploys) keeps its own result (review r3 Low).
+# cancelled, so every merge SHA (the one the preview deploys) keeps its own result (review r3 Low). longtail/ux-1226 deploys nothing
+# and takes many small merges: there a newer push supersedes the older run too.
 concurrency:
-  group: v22-app-ci-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: v22-app-ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/feat/v22-app' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/longtail/ux-1226' }}
 
 jobs:
-  app-tests:
-    name: v2.2 App Tests (blocking)
+  # The suite in five parts side by side (13 to 20 minutes in one). vitest gives every file to exactly one part; "v2.2 App Tests (blocking)" below is green only if all are.
+  app-tests-part:
+    name: v2.2 App Tests ${{ matrix.part }}/5
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -42,19 +48,29 @@ jobs:
         run: |
           set -o pipefail
           echo "commit ${GITHUB_SHA} (event ${GITHUB_EVENT_NAME}; PR head ${PR_HEAD_SHA:-n/a})"
-          cd app && pnpm test 2>&1 | tee /tmp/app-tests.log
+          cd app && pnpm exec vitest run --shard=${{ matrix.part }}/5 2>&1 | tee /tmp/app-tests.log
       - name: Summarise results
         if: always()
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           {
-            echo "### v2.2 app test suite at \`${GITHUB_SHA}\` (PR head \`${PR_HEAD_SHA:-n/a}\`)"
+            echo "### v2.2 app test suite, part ${{ matrix.part }}/5, at \`${GITHUB_SHA}\` (PR head \`${PR_HEAD_SHA:-n/a}\`)"
             sed 's/\x1b\[[0-9;]*m//g' /tmp/app-tests.log 2>/dev/null | grep -E '^[[:space:]]*(Test Files|Tests)[[:space:]]' | sed 's/^/    /' || echo "    no result line"
             echo
             echo "Failing tests:"
             sed 's/\x1b\[[0-9;]*m//g' /tmp/app-tests.log 2>/dev/null | grep -E '^ FAIL ' | sort -u | sed 's/^/    /' || true
           } >> "$GITHUB_STEP_SUMMARY"
+
+  app-tests:
+    name: v2.2 App Tests (blocking)
+    needs: app-tests-part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.app-tests-part.result }}" = success
 
   type-check:
     name: v2.2 App Type Check
@@ -74,3 +90,5 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Type check
         run: pnpm --filter app exec tsc --noEmit
+      - name: One design system (no second button, no raw colours)
+        run: node app/scripts/check-kit.mjs

@@ -13,9 +13,9 @@ const run = async <T,>(p: Promise<T>, ms = 60_000): Promise<T> => { await vi.adv
 beforeEach(async () => { vi.useFakeTimers(); vi.resetModules(); ({ GET } = await import("@/app/api/lean/snapshot/route")); });
 afterEach(() => { vi.useRealTimers(); });
 
-it("three pages asked at once from an RPC that does not answer: each request ends within 8 s with 503, never cached", async () => {
+it("both pages asked at once from an RPC that does not answer: each request ends within 8 s with 503, never cached", async () => {
   s.build = () => new Promise(() => {});
-  const all = await run(Promise.all([ask(), ask("create"), ask("earn")]));
+  const all = await run(Promise.all([ask(), ask("create")]));
   for (const r of all) { expect(r).toMatchObject({ status: 503, cache: "no-store" }); expect(r.ms).toBeLessThanOrEqual(8_000); }
 });
 it("a failed build is not started over within the request", async () => {
@@ -49,15 +49,15 @@ it("a file with holes never replaces a complete one that is still fresh enough, 
 it("the wait for a busy RPC counts from the request, also for a build that had to queue", async () => {
   const t0 = Date.now(), deadlines: number[] = [];
   s.build = async (a) => { deadlines.push(a.deadline - t0); await new Promise((r) => setTimeout(r, 2_000)); return { v: 1, at: Date.now(), entries: {} }; };
-  await run(Promise.all([ask(), ask("create"), ask("earn")]));
-  expect(deadlines).toEqual([5_000, 5_000, 5_000]);
+  await run(Promise.all([ask(), ask("create")]));
+  expect(deadlines).toEqual([5_000, 5_000]);
 });
 it("a complete file lends its answers to the next page's build for 10 s; one with holes never does", async () => {
   const bases: (number | null)[] = [];
   const build = (partial: boolean) => async (a: { base: { at: number } | null }) => { bases.push(a.base?.at ?? null); return { v: 1, at: a.base?.at ?? Date.now(), entries: {}, ...(partial ? { partial: true } : {}) }; };
   s.build = build(true); await run(ask(), 1);
   s.build = build(false); const first = await run(ask("create"), 1);
-  await run(ask("earn"), 1);
+  await vi.advanceTimersByTimeAsync(3_000); await run(ask(), 1); // the list's own answer with holes is 3 s old: built again, on the complete file
   await vi.advanceTimersByTimeAsync(10_000); await run(ask(), 1);
   expect(bases).toEqual([null, null, first.at, null]);
 });

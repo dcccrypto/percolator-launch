@@ -8,6 +8,8 @@ import { KEEPER_DEX_TYPES, type KeeperDexType } from "@/lib/dex-type";
 import { BoundedTtlCache } from "@/lib/bounded-ttl-cache";
 import { fetchJupiterUsdPrice } from "@/lib/jupiter-price";
 import { belowLiquidityFloorReason } from "@/lib/pool-liquidity";
+import { dexFetch } from "@/lib/feeds/dex-quota";
+import { getClientIp } from "@/lib/get-client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -107,12 +109,13 @@ async function fetchJupiterPrice(
 async function fetchDexScreenerInfo(
   ca: string,
   onFail: () => void = () => {},
+  who?: string,
 ): Promise<{ price: number; symbol: string | null; candidates: string[]; priceByPair: Record<string, number> } | null> {
   try {
-    const resp = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${ca}`, {
+    const resp = await dexFetch(`https://api.dexscreener.com/latest/dex/tokens/${ca}`, {
       signal: AbortSignal.timeout(6000),
       headers: { "User-Agent": "percolator/1.0" },
-    });
+    }, fetch, "other", who);
     if (!resp.ok) { onFail(); return null; }
     const json = await resp.json();
     const pairs = json.pairs as Array<{
@@ -160,12 +163,12 @@ async function fetchDexScreenerInfo(
   }
 }
 
-function fetchOracleSources(ca: string) {
+function fetchOracleSources(ca: string, who: string) {
   // ux-1209 (council r3 #2) + RC8.5: the third element says whether ANY price source request itself failed.
   let sourceFailed = false;
   return Promise.all([
     fetchJupiterPrice(ca, () => { sourceFailed = true; }),
-    fetchDexScreenerInfo(ca, () => { sourceFailed = true; }),
+    fetchDexScreenerInfo(ca, () => { sourceFailed = true; }, who),
   ] as const).then(([jup, dex]) => [jup, dex, sourceFailed] as const);
 }
 
@@ -174,7 +177,7 @@ function fetchOracleSources(ca: string) {
 // ---------------------------------------------------------------------------
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ ca: string }> },
 ): Promise<NextResponse> {
   const { ca } = await params;
@@ -250,7 +253,7 @@ export async function GET(
       );
     }
 
-    sourceLookup = fetchOracleSources(ca).finally(() => {
+    sourceLookup = fetchOracleSources(ca, getClientIp(req)).finally(() => {
       inFlight.delete(ca);
     });
 

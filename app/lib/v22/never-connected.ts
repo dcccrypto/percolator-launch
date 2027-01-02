@@ -20,9 +20,7 @@ import { PublicKey } from "@solana/web3.js";
 import { staleResolveStatusV22, type StaleResolveStatusV22 } from "./stale-resolve";
 import { parseWrapperConfigV17 } from "./sdk/slab";
 import { readLaunchFootprint } from "@/lib/unfinished-launch";
-
-/** Seconds per slot used for countdown copy (matches lib/v22/stale-resolve.ts). */
-const SLOT_SECONDS = 0.4;
+import { slotMs } from "@/lib/engine/slot-time";
 
 /**
  * FALLBACK only (when the transaction at `last_good_oracle_slot` cannot be read): a launch is several transactions, so
@@ -135,9 +133,9 @@ export function neverConnectedView(i: NeverConnectedInput): NeverConnectedView |
   return { phase: "waiting", evidence, staleSlots, slotsRemaining: status.slotsRemaining, status };
 }
 
-/** "under a minute", "about 12 minutes", "about 1 hour 5 minutes" (rounded up: never promises sooner than it is). */
+/** "under a minute", "about 12 minutes", "about 1 hour 5 minutes" (rounded up at this network's slot time). */
 export function formatSlotsAsTime(slots: bigint): string {
-  const seconds = Math.ceil(Number(slots) * SLOT_SECONDS);
+  const seconds = Math.ceil((Number(slots) * slotMs()) / 1000);
   if (seconds < 60) return "under a minute";
   const totalMinutes = Math.ceil(seconds / 60);
   if (totalMinutes < 60) return `about ${totalMinutes} ${totalMinutes === 1 ? "minute" : "minutes"}`;

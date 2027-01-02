@@ -1,9 +1,19 @@
 import type { Metadata } from "next";
 import { Suspense, type ReactNode } from "react";
-import { SITE_NAME, SITE_URL, TWITTER_HANDLE } from "@/lib/seo";
+import { SITE_NAME, SITE_URL, TEST_MONEY, TWITTER_HANDLE, pageMetadata } from "@/lib/seo";
+import { marketTitleName } from "@/lib/engine/market-title";
 import { fetchMarketMeta, formatUsd } from "@/lib/market-meta";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { marketSchema, breadcrumbSchema } from "@/lib/structured-data";
+import { isLeanEngine } from "@/lib/engine/config";
+
+/** the Lean app names a market by its token's ticker alone */
+const perp = () => (isLeanEngine() ? "" : "-PERP");
+/** what a shared link to a market says there: its token, and in the title itself (a card on X shows little else) that no real money is asked for */
+async function leanMetadata(slab: string): Promise<Metadata> {
+  const name = await marketTitleName(slab), of = TEST_MONEY ? " (devnet, test money)" : "";
+  return pageMetadata({ title: `${name ? `${name} market` : "A market for a Solana token"}${of}`, description: `Trade ${name ?? "it"} long or short with leverage on Percolator.${TEST_MONEY}`, path: `/trade/${slab}` });
+}
 
 export async function generateMetadata({
   params,
@@ -11,6 +21,7 @@ export async function generateMetadata({
   params: Promise<{ slab: string }>;
 }): Promise<Metadata> {
   const { slab } = await params;
+  if (isLeanEngine()) return leanMetadata(slab);
   const market = await fetchMarketMeta(slab);
 
   // Canonical always points to the resolved address form (slug + address render
@@ -20,10 +31,10 @@ export async function generateMetadata({
   const url = `${SITE_URL}${path}`;
 
   const sym = market?.symbol || "";
-  const title = sym ? `${sym}-PERP Perpetual Futures` : "Perpetual Futures Market";
+  const title = sym ? `${sym}${perp()} Perpetual Futures` : "Perpetual Futures Market";
   const priceStr = market?.price ? ` Mark price ${formatUsd(market.price)}.` : "";
   const description = sym
-    ? `Trade ${sym} perpetual futures on Percolator — on-chain, permissionless, and self-custodial.${priceStr} Live funding, deep liquidity, no signup, on Solana.`
+    ? `Trade ${sym} perpetual futures on Percolator — on-chain, permissionless, and self-custodial.${priceStr} Live funding, no signup, on Solana.`
     : "Trade on-chain perpetual futures on Percolator — permissionless and self-custodial, on Solana.";
   const ogTitle = `${title} | ${SITE_NAME}`;
 
@@ -70,7 +81,7 @@ async function TradeJsonLd({ slab }: { slab: string }) {
         marketSchema({ symbol: sym, path }),
         breadcrumbSchema([
           { name: "Markets", path: "/markets" },
-          { name: sym ? `${sym}-PERP` : "Market", path },
+          { name: sym ? `${sym}${perp()}` : "Market", path },
         ]),
       ]}
     />

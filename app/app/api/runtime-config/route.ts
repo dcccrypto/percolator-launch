@@ -5,12 +5,12 @@
  * connects to; no new NEXT_PUBLIC_WS_URL build. The URL is the public display-price feed the browser connects to
  * anyway (it used to be inlined in the JS bundle); nothing secret is served.
  */
-import { resolveServerPriceWsUrl, runtimeConfigScript } from "@/lib/price-ws-url";
+import { resolveServerLiveWsUrl, resolveServerPriceWsUrl, runtimeConfigScript } from "@/lib/price-ws-url";
 
 export const dynamic = "force-dynamic";
 
 export function GET(): Response {
-  return new Response(runtimeConfigScript(resolveServerPriceWsUrl(process.env)), {
+  return new Response(runtimeConfigScript(resolveServerPriceWsUrl(process.env), resolveServerLiveWsUrl(process.env)), {
     status: 200,
     headers: {
       "Content-Type": "application/javascript; charset=utf-8",

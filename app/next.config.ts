@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { stripPublicRpcKeys } from "./lib/public-env-guard";
+import { tvAheadFiles } from "./lib/tv/files";
 
 // S3-C10: never inline an RPC API key into the browser bundle (see lib/public-env-guard.ts).
 // Runs before the config object below is read, i.e. before any NEXT_PUBLIC_* is inlined.
@@ -77,15 +78,11 @@ const TV_FRAME_CSP = [
 // version omits them from the NextConfig type — hence the `as NextConfig` cast below.
 /** Lean engine build (NEXT_PUBLIC_PERCOLATOR_ENGINE=lean): only then is the browser Buffer polyfill routed to the `buffer` package (BigInt accessors). A default (rust) build keeps Next's own polyfill, exactly as before. */
 const LEAN_BUILD = process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase() === "lean";
-// a typo here would ship the wrong liquidation copy, so it fails the build (lib/engine/core-rules.ts reads the same value)
-const CORE_RULES = process.env.NEXT_PUBLIC_LEAN_CORE_RULES?.trim();
-if (CORE_RULES && CORE_RULES !== "leg-v1" && CORE_RULES !== "portfolio-v1") throw new Error(`NEXT_PUBLIC_LEAN_CORE_RULES must be "leg-v1" or "portfolio-v1", not "${CORE_RULES}"`);
-const EARN_RULES = process.env.NEXT_PUBLIC_LEAN_EARN_RULES?.trim();
-if (EARN_RULES && EARN_RULES !== "leg-v1" && EARN_RULES !== "portfolio-v1") throw new Error(`NEXT_PUBLIC_LEAN_EARN_RULES must be "leg-v1" or "portfolio-v1", not "${EARN_RULES}"`);
 
 const nextConfig = {
   env: {
     NEXT_PUBLIC_TV_LIBRARY_VERSION: tvLibraryVersion(),
+    NEXT_PUBLIC_TV_AHEAD: tvLibraryVersion() ? tvAheadFiles(path.join(process.cwd(), "public", "charting_library", "bundles")) : "",
     // v2.2 preview build tag (components/v22/BuildTag.tsx): public commit + deployment ids only, no secrets.
     NEXT_PUBLIC_BUILD_SHA: (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 9),
     // Sentry release = full commit SHA (Vercel, else local git). Public, no secret.
@@ -154,6 +151,8 @@ const nextConfig = {
         headers: [
           // Clickjacking protection — SAMEORIGIN allows Privy embedded wallet iframes
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          // An address that is given to a few people only (a test build): no search engine may list it
+          ...(process.env.LEAN_UNLISTED === "1" ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : []),
           // MIME sniffing protection
           { key: "X-Content-Type-Options", value: "nosniff" },
           // Referrer control
@@ -181,6 +180,14 @@ const nextConfig = {
         source: "/charting_library/bundles/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
+      // The first data of three pages, asked for as soon as the answer's headers are in: the <head> script that takes it runs only after the style sheets (lib/engine/snapshot.ts).
+      // A header and not a <link> in the page: the router fetches pages ahead from other pages, and a <link> there would be acted on; a header is only on a page that is opened.
+      ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/stake", "/api/lean/snapshot?funds=1"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab", "/api/lean/snapshot?bars=:slab"]].map(([source, ...files]) => ({
+        source: source!,
+        // and only on an answer to opening the page: the browser acts on this header for a page fetched ahead too
+        has: [{ type: "header" as const, key: "sec-fetch-dest", value: "document" }],
+        headers: [{ key: "Link", value: files.map((file) => `<${file}>; rel=preload; as=fetch; crossorigin=anonymous`).join(", ") }],
+      })) : []),
       // Unhashed public/ assets (art, icons, audio, PnL card art): next start / Vercel serve them
       // with max-age=0, so every page view revalidated each one (a 304 round trip apiece). An hour
       // of browser cache plus a day of stale-while-revalidate; a replaced file shows within the hour.
@@ -202,6 +209,9 @@ const nextConfig = {
       // Guarded on the built output by scripts/check-bundle-e2e-wallet.mjs.
       ...(process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1" ? {} : { "@/lib/e2e/test-wallet": "./lib/e2e/test-wallet-off.ts" }),
       buffer: "buffer",
+      // With no browser DSN at build time Sentry is never started (lib/obs/scrub.ts buildSentryOptions), and its library was still in every page's first code. The browser then gets
+      // empty stand-ins; set NEXT_PUBLIC_SENTRY_DSN and the build takes the library again. The server is not touched.
+      ...(LEAN_BUILD && !process.env.NEXT_PUBLIC_SENTRY_DSN?.trim() ? { "@sentry/nextjs": { browser: "./lib/obs/sentry-off.ts" } } : {}),
       // Next's own browser Buffer polyfill (next/dist/compiled/buffer) has no BigInt accessors, and a free `Buffer` in client code is bound
       // to it, not to the `buffer` alias above. The vendored companion clients in @percolator/lean call Buffer.readBigUInt64LE /
       // writeBigUInt64LE (217 calls), so the polyfill is routed to the `buffer` package (>= 6, all BigInt methods).
@@ -221,6 +231,7 @@ const nextConfig = {
       },
       // Pages people type or link that this app answers elsewhere (were a 404): not permanent, so they can move later.
       { source: "/docs", destination: "/developers", permanent: false },
+      { source: "/launch", destination: "/create", permanent: false },
       { source: "/risk", destination: "/earn/risk", permanent: false },
       { source: "/liquidations", destination: "/analytics", permanent: false },
     ];

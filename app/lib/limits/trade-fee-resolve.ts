@@ -18,6 +18,7 @@ import { decodeGrowthRecord } from "@/lib/v21/growth-market";
 import { utilFeeMaxEffectiveBps } from "@/lib/v22/sdk/records/growth-v19";
 import { BusyFeeUnreadableError, withTimeout } from "@/lib/v22/busy-fee-unreadable";
 import { computeTradeFeeBpsToSignV22, type TradeFeeInputsV22, type TradeFeeToSignV22 } from "@/lib/v22/sdk/v22-trade-fee";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 
 /** The SDK's `TradeFeeInputsV22`, read with the app decoders. null = the market bytes are not decodable. */
 export function readTradeFeeInputsApp(marketData: Uint8Array, assetIndex: number, matcherCtxData: Uint8Array | null): TradeFeeInputsV22 | null {
@@ -132,7 +133,7 @@ export async function sendWithUtilFeeRetry<T>(send: (raised: boolean) => Promise
   try {
     return await send(false);
   } catch (e) {
-    if (!isUtilFeeNotCovered(e)) throw e;
+    if (!isUtilFeeNotCovered(e) || isRefusedAfterSigning(e)) throw e;
     try {
       return await send(true);
     } catch (e2) {

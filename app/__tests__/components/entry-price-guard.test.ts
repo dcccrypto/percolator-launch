@@ -83,11 +83,13 @@ describe("the entry-price surface list is discovered, not hand-maintained", () =
         "components/trade/PositionsDock.tsx",
         "components/trade/PositionPanel.tsx",
         "components/trade/OtherMarketPositions.tsx",
-        "app/trader/[wallet]/page.tsx",
+        "app/trader/[wallet]/RustPage.tsx",
       ]),
     );
     // Pinned exactly: adding a surface must fail here and get a reviewed edit.
     // 10: + components/trade/perp/PerpChart.tsx (exempt above), + the public trader profile (#3479).
+    // 9: the old Lean positions table is gone. The one that stands (components/lean/app/terminal/Positions.tsx) heads its cell "Entry → now" and draws a dash for an entry that is not proven (engine/lean-trader-view.test.tsx).
+    // 9 again: who holds against a creator's pool (creator/PoolResult.tsx) is not shown any more.
     expect(names.length).toBe(9); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
   });
 

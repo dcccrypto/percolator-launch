@@ -1,0 +1,114 @@
+{
+ "note": "mainnet accounts read 2026-12-26 (gzip, base64); absent tick arrays are left out. Numbers: lanes/pm-cost-0126/data/onchain_judged_pools.json",
+ "solUsd": 59.81105910762827,
+ "tokens": {
+  "CASHCAT": {
+   "mint": "CashcatZMRn4Jv8sPQZUSsbTLi2PcPe1ssqbHcnaJqSS",
+   "price": 0.04747963542370958,
+   "decimals": 8,
+   "pool": "DZrueVHfoyA7265rfeVKxja4zzoaBGuSf8Yq78GuDiQv",
+   "dex": "rl",
+   "quote": "USDC",
+   "liquidityUsd": 25259.6,
+   "quoteAmount": 21450.16027,
+   "tokenAmount": 79673.76815832,
+   "poolPriceUsd": 0.04781,
+   "accounts": {
+    "CashcatZMRn4Jv8sPQZUSsbTLi2PcPe1ssqbHcnaJqSS": {
+     "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "z": "H4sIAAAAAAACE2NkYGAotCpg4JNrbpj3Q9Si7WvpnfzbcZ9e9Wz72vlj8/8QxvZZE6fHXZM+w8jAwchABAAAl0w6ElIAAAA="
+    },
+    "DZrueVHfoyA7265rfeVKxja4zzoaBGuSf8Yq78GuDiQv": {
+     "owner": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+     "z": "H4sIAAAAAAACE/v+9vHX64fvuf1vPbJ5rk3oPO5ZCnOS0hzUd214Nr9YzN350I2kB21zu9QWRlenLTr76uZD2+7J/hyT2lcvlzA6ZOAnHeXSsYd1u9r9/DVyPAcTGW49cDTak3rgqgBfatV/HdeVn7dtWBq25Mi8T9LHflV93nd7rZVt6ues1SdLDDfufnLo0rcHT2qWMTG76scmut1+ZXv3Raom69OwmN9Oa6emdW6+mhB6aPuZdWfm1HhFFVSkvfptKuU4bdo6nf9LfD5G+u6bNd3k7oET3a+ufyy8JDBxjqOo45seNol/Pmb/DlT1J/xUWG3sz7BAzG3phhdzOC5c52CrYNC6qKvcwsgABx+3FhstYp3JCuMHX/33nwEL4NHbbtOq8QNDXGxZAANVABMjw4ACQpHLMFjAqEOxAg26+SskXQiFn8rCMAqGAQAAyt1zSAgGAAA="
+    }
+   }
+  },
+  "nOPAL": {
+   "mint": "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq",
+   "price": 1.1276628905517179,
+   "decimals": 6,
+   "pool": "AnHkatNjVsMpNx6TFATR8HMcnV1KjmHPVhzizZgDotPR",
+   "dex": "wp",
+   "quote": "USDC",
+   "liquidityUsd": 50102.12,
+   "quoteAmount": 26148.44919,
+   "tokenAmount": 21240.702937,
+   "poolPriceUsd": 1.12,
+   "accounts": {
+    "GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq": {
+     "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "z": "H4sIAAAAAAACE2NkYGAQOfbi0KWj8WsqSnqLOaPF56wKdnvXdnPhe/+O7WtqalrVwosdIwQkGBjYGBmJUA0ANTSTOFIAAAA="
+    },
+    "AnHkatNjVsMpNx6TFATR8HMcnV1KjmHPVhzizZgDotPR": {
+     "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+     "z": "H4sIAAAAAAACE7OfepHnYUMyp/ATxx+WwqcyNiT7b1D9+2pFu/kLR4GLqnGm1cbld9/JnP3DyMDIkMIgwvpQYcue6RwMcPA9+1nS4n1cH2F879///y9YxwJm7z7FBKaP/ar6vO/2Wivb1M9Zq0+WGG7c/eTQpW8PntQsY2J21Y9NXLLfLbTdhn/CgcTs5KUS757V3XjdVZ94bPXKSsmck2Xqln3iD9XO8CDsfJi6W0LaoF+9e3fun3NXvU9PjH+q9/pxyc591h9Psf6pVtCVyXzMvfzm7vO71HsuWlYWTxPbdtNxYhvDRa/E9w7pOT0LYtaGPETyg42NfjYDFcAuvf36TLOUN3a5h1R/P3TzjfbsJKN3hx9nuF9P/NXZbJPGMArwAgCqckiOjQIAAA=="
+    },
+    "3q14EamVK1QPqffrvuKUUXGZX7BbhHy3GbRsmRvZqWv7": {
+     "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+     "z": "H4sIAAAAAAACExO88a3v4fFbFjd+/f8/Mdip8oOK2N+DTkxRf17o5KZ8dM19rzBdb46R8v2Q5A8CDFAAZ1ABMD5U2LJnOgdCAJ3/1USV9x4Sf8HPIzk7WBmoCQBNbDzIBAEAAA=="
+    },
+    "BBmniPg4KD7BAEgZLmigRFosVDikTfm8DCWT3LjPvJEm": {
+     "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+     "z": "H4sIAAAAAAACExO88a3v4fFbFga///+fGOxU+UFF7O9BJ6aoPy90clM+uua+V5iuN8dI+X5I8gcBBjhgZKAFYJS/7+2c8f0/HDxU2LJnOgcDrQEA3AIa4QQBAAA="
+    },
+    "4VB9CY9TPxksM86wzSuE2qZdM7p1scMfA5TpAmED34ji": {
+     "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+     "z": "H4sIAAAAAAACExO88a3v4fFbFh2///+fGOxU+UFF7O9BJ6aoPy90clM+uua+V5iuN8dI+X5I8gcBBjoBAB7H1V+UAAAA"
+    }
+   }
+  },
+  "PENGU": {
+   "mint": "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv",
+   "price": 0.0032989004951015566,
+   "decimals": 6,
+   "pool": "FAqh648xeeaTqL7du49sztp9nfj5PjRQrfvaMccyd9cz",
+   "dex": "wp",
+   "quote": "SOL",
+   "liquidityUsd": 1825993.51,
+   "quoteAmount": 8312.151709661,
+   "tokenAmount": 401712754.830083,
+   "poolPriceUsd": 0.003307,
+   "accounts": {
+    "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv": {
+     "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "z": "H4sIAAAAAAACE2NgYGB4u/zjdz5bzSqW7TUVF5b9nr3sGffcvFky9aW/KlVYmjq5+ucUMn6eJMDIxshAhGoAgfwNbVIAAAA="
+    },
+    "FAqh648xeeaTqL7du49sztp9nfj5PjRQrfvaMccyd9cz": {
+     "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+     "z": "H4sIAAAAAAACE7OfepHnYUMyp/ATxx+WwqcyNiT7b1D9+2pFu/kLR4GLqnGm1cbld9/JnP3nwODAsINbhFV5tvuVhW4McKDSxv1g4rxMJxYo36KQgWHGZyU2EDspxdoeRLPN7gj/t7qx5XdGfbKbxAHTW0cs70i9tg6dseADSJrxn8qFN1O29CWkZaZuZTFfsUtYboohlw7TJrud+1hzFQJn7F6wYa+F2SFJmJ2yPefb1zC673oe9nqald43FZ9pE8Nm9R3oZ1BY9Lp/79aFbBMaQ0KP3StJ5CizND786CtPLRNLvcH84mk+HMzeJl7TbafsNuV/MJuVEWqecIp+NgMVwC69/fpMs5Q3drmHVH8/dPON9uwko3eHH2e4X0/81dlsk8YwCvACABqwXayNAgAA"
+    },
+    "8vPSYzRfUjHoV7CkPKWCNYZnLCc314HgGYU2dQs7a5fD": {
+     "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+     "z": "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"
+    },
+    "5g9Mrko2AsYkvhrSA4eUgV8D3QKzE5hrT5jzTn5K127S": {
+     "owner": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+     "z": "H4sIAAAAAAACE3NN3Lsvj91pN0MeAwNjueXjppP/EaDzmEytGQMCzIn8tn9K1yxJGH/usn/zC1fuZ2JkGCKAsXRzQtw/JB92+8xfiOz64rsWc0pnzYP7cNrkfpv3sRzM5PqQcflXqQYOJIHDE/uecyPxb673ie/kWQi30FOIp+WsgQnz0AnSx5kPE5FC9L/sNLl5yAoyFl6YuyZrCdyH6UtFX9c0F5EfpDJf2wVUVyAsfMJV8f5WOEIBe4j2af2snXALA5sD0o2E37KQbeFLI++rV14iLBRnSXO+IIFQIK5p8epBy0q4hRyJfKuN154n34dW6h3NyALo/HMrDGfeyO8Wh/H3lG+922/Lco3sOOT+NUEaOQ6/suY/QVYwWftgcQDHOrgPbx+edEhytTLL0EmlLfquz5B9WHNhlySyAjVL/Rk/722GizEf+L7zd9AE8hONoJbWy9NIRc37q1fFTJBMK2b2nKnqvw1uYUAai2l0/b6hE6T0j8PcDy8mb0GKw8n84jneSAoClLz3fT7PDOcfSePSaxR3I99CJfUFH5ATzb0b8fwo2eJbcvcCLQS/XSH44adk8mOQ0VH800dkC/e/4OVDVnCi/4dhaRgDE4z/2DRm4tkIPp2hE4eVfpmmDUg+bN847VQ9kgI97WVlEf0IfteyHV5fZnCRb+HtF7XV3kgWqoo3tWyhpQ87edlQBND5XF6/K8UmL4anko5QMxFfpkcqQycOG1KWF69FKtoaZkf0BNGw3GL8UvEwpvUvwkKedrnFVUw0tPD2TJ9DyPlQNW2zLbKCO09/PvPxngH38zdVPq/Ti1yHThzSP9GYz5aRlkWKw5Mpj588omUcPtF4Ohk5DmWuS+UMryBlZxUo+43kw5+/3ney0NJCA54Ti+ZKIwQeGTN6LkDiP7WaNZnVTxmeLV5bf+O6rCkrPZr8cQapTog4igA6P/bA9wbHSFZ4kDbu+XhAz3SjBNkW7n7x7h1ytnAVFxREVnBbJFX9UOkfOH9aAk/C1KvfxMm2UJhpzvc/SBa+/ZvMwTwa85QkGntmk0jkUYyDf04vQ65/b38MfcT79AaiR/yWK+h5DpPoaNCNgmGcLR69e3AHuWiTE5RXHg2WUYA30ZR/+omcZv6jd9fuWTzNjbw8Dc7fu1g04ai5Df9o0OEM0td22ruQg1T04BVXZAV9/Wfanzxqh/OPtYnvDplxh3c06EbBKKBiM/FU4zPk8cuDpnWSo+XW0IrDK6tfoFRP6P1Dl2Obyque+8L53nVf74uaenCMBt0oGAWjYBSMglEwCkYyuNTxzO38yVfJBsuP7DUssD030Uha79KMVXsLNL/Li9r5swMAGyq5UAQnAAA="
+    }
+   }
+  },
+  "buddy": {
+   "mint": "9HHrikqNLYvfXzxtNV8pvPLrWbDGG4mZkVpaKBcvgLyu",
+   "price": 0.00008129929168256136,
+   "decimals": 6,
+   "pool": "36VnT7AR1GfUgUYz4EBgqkzLrZpVduziCx3wVNkaNjYw",
+   "dex": "ps",
+   "quote": "SOL",
+   "liquidityUsd": 25933.85,
+   "quoteAmount": 215.355287517,
+   "tokenAmount": 157722961.025662,
+   "poolPriceUsd": 0.00008269,
+   "accounts": {
+    "9HHrikqNLYvfXzxtNV8pvPLrWbDGG4mZkVpaKBcvgLyu": {
+     "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "z": "H4sIAAAAAAACE2NgYGBgO3rwXHKvavqllIwNcTsDLy7qPZMnZNK09VipyPSCZ9qf1ky3Fo3tZWZgY2QgAgAAaax4NFIAAAA="
+    },
+    "36VnT7AR1GfUgUYz4EBgqkzLrZpVduziCx3wVNkaNjYw": {
+     "owner": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+     "z": "H4sIAAAAAAACE/s4K5dFcGPunn8MDL18pklbXk3pWMSwNcB29cT39lr+jAsZnJinufb+/yB93LGa82Zgiv3Fy9MNl+T8uDP148ayGXdKbjKdXHTk1iy3RWERbLM7wv+tbmz5nVGf7CZxwPTWEcs7Uq+tQ2cs+MAABIxrmC+6ee+dG3zeIGruh1zZHyzumWVr317N5tFbcdcn7Lu01pNT1qyZU+cH6MmyxXzUu2gRkGhuwiq+J3n9ede/WlN6U+W/BXQ/0/ZI2+w7V+jITw9RhlMXxAyZG05NYFie8k2OZ01eduQFZgaGhIeX7fNzq1LPv1WZvGxZSc+6F+cP7M1b4cW3eu6mJCV2WwayAQCOO7HNLQEAAA=="
+    }
+   }
+  }
+ }
+}

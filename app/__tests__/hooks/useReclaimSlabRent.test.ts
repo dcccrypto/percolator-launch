@@ -408,6 +408,24 @@ describe("useReclaimSlabRent", () => {
     expect(result.current.txSig).toBe("test-tx-sig");
   });
 
+  it("a rate limit, then 'Blockhash not found' from a node that lags: the wallet is not opened again by itself", async () => {
+    mockConnection = makeMockConnection();
+    mockConnection.sendRawTransaction = vi.fn()
+      .mockRejectedValueOnce(new Error("429 Too Many Requests: rate limited"))
+      .mockRejectedValueOnce(new Error("Blockhash not found"))
+      .mockResolvedValue("second-tx");
+    mockConnection.getSignatureStatuses = vi.fn().mockResolvedValue({ value: [null] });
+    vi.mocked(useConnectionCompat).mockReturnValue({ connection: mockConnection } as ReturnType<typeof useConnectionCompat>);
+
+    const { result } = renderHook(() => useReclaimSlabRent());
+    await act(async () => { await result.current.reclaim(slabKeypair); });
+
+    expect(mockWallet.signTransaction).toHaveBeenCalledTimes(1);
+    expect(mockConnection.sendRawTransaction).toHaveBeenCalledTimes(2); // the same bytes, once more
+    expect(result.current.status).toBe("error");
+    expect(result.current.txSig).toBeNull();
+  });
+
   it("logs the SendTransactionError logs carried on the wrapped error's cause", async () => {
     const sendErr = new SendTransactionError({ action: "send", signature: "s", transactionMessage: "boom", logs: ["Program log: x"] });
     mockConnection = makeMockConnection();

@@ -1,5 +1,6 @@
 import { isLeanEngine } from "./engine/config";
-import { errorText } from "@/lib/error-text";
+import { SOL_FLOOR_LAMPORTS } from "./sol-floor";
+import { errorText, markRefusedAfterSigning } from "@/lib/error-text";
 import { Connection, PublicKey as PublicKeyCtor, Transaction, TransactionInstruction, ComputeBudgetProgram, SendTransactionError, SystemProgram, TransactionExpiredBlockheightExceededError, VersionedTransaction } from "@solana/web3.js";
 import { assertDevnetConnection } from "@/lib/v22/devnet-guard";
 import { noteBlockhash } from "@/lib/v22/sign-guard";
@@ -7,27 +8,21 @@ import { MAX_TX_COMPUTE_UNITS, signedComputeUnitLimit, type CuSizing } from "@/l
 import bs58 from "bs58";
 import type { PublicKey, Signer } from "@solana/web3.js";
 import { getNetwork } from "@/lib/config";
-import { connectionSelfHealDeps, describeRepair, isSelfHealEnabled, planSelfHeal } from "@/lib/self-heal";
 import { finalTxWireSize, PACKET_DATA_SIZE } from "@/lib/limits/resolved-topup";
-import {
-  connectionVaultLpRepairDeps,
-  isVaultLpSelfHealEnabled,
-  planVaultLpRepair,
-  type VaultLpRepairResult,
-} from "@/lib/limits/vault-lp-repair";
-import {
-  connectionSeniorDrawRepairDeps,
-  planSeniorDrawRepair,
-  type SeniorDrawRepairResult,
-} from "@/lib/limits/senior-draw-repair";
+// The self-heal, repair and v2.2 tail modules (and the SDK under them) are loaded by sendTx only in the branch that uses them, before anything is signed.
+import type { VaultLpRepairResult } from "@/lib/limits/vault-lp-repair";
+import type { SeniorDrawRepairResult } from "@/lib/limits/senior-draw-repair";
 import type { AccountMeta } from "@solana/web3.js";
+import { isRateLimitText } from "@/lib/rate-limit-text";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
-import { withMarketTailsV22 } from "@/lib/v22/market-tails";
+import { ANSWER_MS, within } from "@/lib/engine/within";
 import type { SelfHealResult } from "@/lib/self-heal";
 import { readU64LE } from "@/lib/u64le";
-import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
+import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-errors";
+import { noteTxFailure } from "@/lib/obs/report/press";
+import { isFreshAge } from "@/lib/cache-age";
 
 /**
  * PERC-8388: Lighthouse v2 program ID — Blowfish/Phantom wallet middleware injects
@@ -56,7 +51,7 @@ export interface SendTxParams {
   instructions: TransactionInstruction[];
   computeUnits?: number;
   signers?: Signer[];
-  /** Max retries on blockhash expiry (default 2) */
+  /** Max retries on blockhash expiry (default 2). 0 also means one send only: no re-send after a rate limit. */
   maxRetries?: number;
   /** Optional callback for confirmation progress (elapsed time in ms) */
   onProgress?: (elapsedMs: number) => void;
@@ -144,7 +139,7 @@ export class SimulationRefusal extends Error {
   readonly failingInstructionTag: number | null;
   constructor(err: unknown, logs: readonly string[] = [], instructions: readonly TransactionInstruction[] = []) {
     const failing = logs.filter((l) => l.includes("Error") || l.includes("failed") || l.includes("Program log:")).slice(-3).join("\n");
-    super(`Transaction simulation failed: ${JSON.stringify(err)}` + (failing ? `\n${failing}` : ""));
+    super(`Transaction simulation failed: ${safeStringify(err)}` + (failing ? `\n${failing}` : ""));
     this.name = "SimulationRefusal";
     this.err = err;
     this.logs = [...logs];
@@ -179,6 +174,8 @@ export interface GateSimulation {
   logs: string[];
   /** The simulation RPC itself failed: no verdict (never a refusal). */
   rpcFailed: boolean;
+  /** The slot the node ran it at, when it says one. */
+  slot?: number;
   /** The exact list simulated (compute-budget prefix included), for refusal attribution. */
   simulated: TransactionInstruction[];
 }
@@ -213,6 +210,7 @@ export async function simulateForGate(
       err: sim.value.err ?? null,
       logs: sim.value.logs ?? [],
       rpcFailed: false,
+      slot: sim.context?.slot,
       simulated,
     };
   } catch {
@@ -418,13 +416,27 @@ function buildSendErrorMessage(sendErr: unknown): string {
   return sendMsg;
 }
 
+/** JSON.stringify that survives BigInt fields in RPC/sim errors (#3924). */
+function safeStringify(v: unknown): string {
+  try {
+    return JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x));
+  } catch {
+    return String(v);
+  }
+}
+
+/** Monotonic ms immune to wall-clock steps (#3924); falls back to Date.now when unavailable. */
+function monotonicNow(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+
 /**
  * Get dynamic priority fee based on recent network conditions.
  * Cached for PRIORITY_FEE_CACHE_MS; falls back to hardcoded value if the RPC
  * call fails.
  */
 export async function getPriorityFee(connection: Connection): Promise<number> {
-  if (cachedPriorityFee && Date.now() - cachedPriorityFee.ts < PRIORITY_FEE_CACHE_MS) {
+  if (cachedPriorityFee && isFreshAge(cachedPriorityFee.ts, PRIORITY_FEE_CACHE_MS)) {
     return cachedPriorityFee.fee;
   }
   // Clamp at the boundary so no caller (legacy price or v1 total) ever sees more than the ceiling.
@@ -534,7 +546,7 @@ export async function getFreshBlockhash(connection: Connection, forceFresh = fal
   // v2.2 QA NB-2: never a blockhash from a non-devnet connection, and never a reused one (always fetched now).
   await assertDevnetConnection(connection);
   if (isDevnetV22Enabled()) forceFresh = true;
-  if (!forceFresh && cachedBlockhash && Date.now() - cachedBlockhash.ts < BLOCKHASH_FRESH_MS) {
+  if (!forceFresh && cachedBlockhash && isFreshAge(cachedBlockhash.ts, BLOCKHASH_FRESH_MS)) {
     return cachedBlockhash.blockhash;
   }
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
@@ -570,9 +582,12 @@ export async function freshenIfDuplicateOfLanded(
     const k = messageKey(tx);
     if (!k || !landedMessages.has(k)) return;
     const { blockhash } = await connection.getLatestBlockhash("confirmed");
-    if (blockhash !== tx.recentBlockhash) { tx.recentBlockhash = blockhash; noteBlockhash(blockhash, "replay guard", connection, Date.now()); return; }
+    // the newer one may be that of an equal press as well: asked again before it goes to the wallet
+    if (blockhash !== tx.recentBlockhash) { tx.recentBlockhash = blockhash; noteBlockhash(blockhash, "replay guard", connection, Date.now()); continue; }
     await sleep(250);
   }
+  // with the same bytes the network would answer for the earlier one, and this press would read as done
+  const k = messageKey(tx); if (k && landedMessages.has(k)) throw markNotBroadcast(new Error("The network has not moved on since your last press, so nothing was sent. Press again in a moment."));
 }
 
 /** NB-2 (round f): a blockhash fetched more than this long before the wallet opens is replaced right before the request. */
@@ -585,7 +600,7 @@ export const HANDOFF_BLOCKHASH_MAX_AGE_MS = 5_000;
 export async function refreshBlockhashBeforeHandoff(connection: Connection, tx: { recentBlockhash?: string }, now: number = Date.now()): Promise<boolean> {
   if (!isDevnetV22Enabled()) return false;
   const c = cachedBlockhash;
-  if (c && tx.recentBlockhash === c.blockhash && now - c.ts <= HANDOFF_BLOCKHASH_MAX_AGE_MS) return false;
+  if (c && tx.recentBlockhash === c.blockhash && now - c.ts >= 0 && now - c.ts <= HANDOFF_BLOCKHASH_MAX_AGE_MS) return false;
   tx.recentBlockhash = await getFreshBlockhash(connection, true, "sendTx hand-off refresh");
   return true;
 }
@@ -646,6 +661,42 @@ export function estimateFees(
 }
 
 /**
+ * The payer's SOL as the node states it, asked in this one place: only a warning before sending rests on it. Asked now, looked at when the caller calls what comes back:
+ * an answer that is in by then counts, and one that is not is waited for until ANSWER_MS after the question and no longer.
+ * `since`: from a state that is no older than this slot. It is also another question than the one without it: the app's RPC proxy repeats the answer to the same question for a second.
+ */
+function askPayerBalance(connection: Connection, payer: PublicKey, since?: number): () => Promise<number> {
+  const said = (async () => connection.getBalance(payer, since === undefined ? undefined : { commitment: "confirmed", minContextSlot: since }))();
+  const inTime = within(said, ANSWER_MS);
+  inTime.catch(() => {});
+  return () => Promise.race([said, inTime]); // the order matters: of two that are settled already, the first wins
+}
+
+/** how long a node that has not reached the slot yet is given before it is asked the second and last time */
+const NEXT_SLOT_MS = 400;
+/** the second question, the retry included, has one ANSWER_MS */
+const askPayerBalanceSince = (connection: Connection, payer: PublicKey, since: number): Promise<number> => {
+  const ask = () => askPayerBalance(connection, payer, since)();
+  return within(ask().catch(async (e: unknown) => {
+    if (!/minimum context slot/i.test(String(e))) throw e;
+    await new Promise((r) => setTimeout(r, NEXT_SLOT_MS));
+    return ask();
+  }), ANSWER_MS);
+};
+
+/** what a test run says when the payer is short of SOL: for the fee, for a transfer or for the rent of a new account */
+const SHORT_OF_SOL = /insufficient lamports|AccountNotFound|InsufficientFundsFor(?:Fee|Rent)/;
+
+/** a balance that was asked for beside the test run, and what holds for asking once more */
+type EarlyBalance = {
+  asked: () => Promise<number>;
+  /** the slot of the test run: a second answer is no older than that (0 where the node named none) */
+  since: number;
+  /** ask once more also when the first question got no answer */
+  retryUnread?: boolean;
+};
+
+/**
  * Check that the user has enough SOL to cover transaction fees — and, for
  * flows that create an on-chain account (BUG 17), the rent-exemption lamports
  * that account's CreateAccount instruction will move out of the payer.
@@ -656,9 +707,10 @@ async function checkSufficientBalance(
   payer: PublicKey,
   feeEstimate: FeeEstimate,
   accountCreationLamports: number = 0,
-): Promise<void> {
+  /** the payer's balance where it was asked for already. SOL can arrive while the test run is out: before it is called too little, it is asked once more */
+  early?: EarlyBalance,
+): Promise<number | undefined> {
   try {
-    const balance = await connection.getBalance(payer);
     // Add 10% buffer for potential fee fluctuations, plus the exact rent this
     // tx will pay to create an account (0 for a plain trade — never over-charge
     // it), plus MIN_SOL_BALANCE_LAMPORTS as extra headroom on ONLY the
@@ -668,6 +720,15 @@ async function checkSufficientBalance(
       Math.ceil(feeEstimate.total * 1.1) +
       accountCreationLamports +
       (accountCreationLamports > 0 ? MIN_SOL_BALANCE_LAMPORTS : 0);
+
+    let balance: number;
+    if (!early) balance = await askPayerBalance(connection, payer)();
+    else {
+      const first = await early.asked().catch((e: unknown) => { if (!early.retryUnread) throw e; return undefined; });
+      balance = first !== undefined && !(first < requiredWithBuffer)
+        ? first
+        : await askPayerBalanceSince(connection, payer, early.since).catch((e: unknown) => { if (first === undefined) throw e; return first; });
+    }
 
     if (balance < requiredWithBuffer) {
       const balanceSol = (balance / 1e9).toFixed(6);
@@ -683,6 +744,7 @@ async function checkSufficientBalance(
         `Please add at least ${((requiredWithBuffer - balance) / 1e9).toFixed(6)} SOL to your wallet.`
       );
     }
+    return balance;
   } catch (e) {
     // Rethrow our own insufficient balance error
     if (e instanceof Error && e.message.includes("Insufficient SOL")) throw e;
@@ -712,13 +774,22 @@ export const POST_DEADLINE_READ_MS = 4_000;
  *   devnet airdrop) passes one: sendTx and broadcastSignedTx never do, since their tx is already
  *   broadcast and a cancelled poll cannot stop it.
  */
+/** the slots of the last transactions that a status read here called confirmed: who needs the slot next does not ask the same node the same thing again */
+const landedSlots = new Map<string, number>();
+const noteLandedSlot = (signature: string, slot: unknown): void => {
+  if (typeof slot !== "number" || !Number.isSafeInteger(slot) || slot <= 0) return;
+  landedSlots.set(signature, slot);
+  if (landedSlots.size > 20) landedSlots.delete(landedSlots.keys().next().value as string);
+};
+export const landedSlot = (signature: string): number | undefined => landedSlots.get(signature);
+
 export async function pollConfirmation(
   connection: Connection,
   signature: string,
   onProgress?: (elapsedMs: number) => void,
   abortSignal?: AbortSignal,
 ): Promise<void> {
-  const start = Date.now();
+  const start = monotonicNow();
   let pollCount = 0;
 
   // perf-1208 click-to-send: the WebSocket push (signatureSubscribe, "confirmed") races the status poll
@@ -748,7 +819,7 @@ export async function pollConfirmation(
     subId = null; // no WS on this connection: poll only
   }
   try {
-  while (Date.now() - start < CONFIRMATION_POLL.maxMs) {
+  while (monotonicNow() - start < CONFIRMATION_POLL.maxMs) {
     // Council r2 (LOW) + owner product call (8 Dec 22:03 London): a push of EITHER kind, success or on-chain
     // error, is only a hint from a possibly different WS provider. It wakes the loop; the outcome (success or
     // "Transaction failed") is decided only by this connection's getSignatureStatuses, the read RPC the
@@ -760,7 +831,7 @@ export async function pollConfirmation(
     
     pollCount++;
     let statusUnknown = true; // false once this connection answered with a status for the signature
-    const elapsed = Date.now() - start;
+    const elapsed = monotonicNow() - start;
     
     // Report progress
     if (onProgress) {
@@ -776,12 +847,14 @@ export async function pollConfirmation(
       if (status) {
         statusUnknown = false;
         if (status.err) {
-          throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+          const failed = new Error(`Transaction failed: ${safeStringify(status.err)}`);
+          throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; // THE RULE (notTaken): keeps its reason, but no loop repeats it
         }
         if (
           status.confirmationStatus === "confirmed" ||
           status.confirmationStatus === "finalized"
         ) {
+          noteLandedSlot(signature, status.slot);
           return; // Success!
         }
       }
@@ -797,7 +870,7 @@ export async function pollConfirmation(
     // while confirmation is imminent, then back off — worst case this adds a
     // handful of extra getSignatureStatuses calls (cheap, unbatched) in the
     // first seconds; the common case exits after 2-3 fast polls.
-    const elapsedNow = Date.now() - start;
+    const elapsedNow = monotonicNow() - start;
     const interval =
       elapsedNow < 5_000 ? 350 :
       elapsedNow < 15_000 ? 1_000 :
@@ -830,7 +903,10 @@ export async function pollConfirmation(
           new Promise<never>((_, rej) => { readTimer = setTimeout(() => rej(new Error("post-deadline status read timed out")), POST_DEADLINE_READ_MS); }),
         ]).finally(() => clearTimeout(readTimer))
       ).value[0];
-      if (status?.err) throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+      if (status?.err) {
+        const failed = new Error(`Transaction failed: ${safeStringify(status.err)}`);
+        throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; // THE RULE (notTaken), as above
+      }
       if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return;
     } catch (e) {
       if (e instanceof Error && e.message.startsWith("Transaction failed:")) throw e;
@@ -860,7 +936,7 @@ export async function pollConfirmation(
  */
 
 /** Flat safety buffer stacked on top of exact fees/rent (BUG 17). */
-const MIN_SOL_BALANCE_LAMPORTS = 10_000_000; // 0.01 SOL safety buffer
+const MIN_SOL_BALANCE_LAMPORTS = SOL_FLOOR_LAMPORTS;
 
 /**
  * BUG 17: Sum the lamports moved by any SystemProgram CreateAccount instructions
@@ -906,7 +982,12 @@ export function isTxCancelledError(err: unknown): boolean {
   return err instanceof TxCancelledError;
 }
 
-export async function sendTx({
+/** every failure of a send is recorded with its stage, program error and signature (lib/obs/report/press.ts), and thrown on unchanged */
+export async function sendTx(params: SendTxParams): Promise<string> {
+  try { return await sendTxRun(params); } catch (e) { noteTxFailure(e); throw e; }
+}
+
+async function sendTxRun({
   connection,
   wallet,
   instructions: instructionsIn,
@@ -951,8 +1032,14 @@ export async function sendTx({
   // Devnet v2.2 (flag-gated, no-op and no RPC otherwise): append the bond-tranche / insurance-units account the wrapper
   // requires on tags 78 / 97 / 102 / 103 and 9 / 56 / 57 / 41 / 101 once the market has them (lib/v22/market-tails.ts).
   const instructions = isDevnetV22Enabled()
-    ? await withMarketTailsV22(connection, new PublicKeyCtor(resolveDevnetProgramIds().wrapper), instructionsIn)
+    ? await (await import("@/lib/v22/market-tails")).withMarketTailsV22(connection, new PublicKeyCtor(resolveDevnetProgramIds().wrapper), instructionsIn)
     : instructionsIn;
+  // Loaded here, before the first attempt: a chunk that fails to load fails the send with nothing signed, never between two attempts.
+  const selfHealLib = selfHeal ? await import("@/lib/self-heal") : null;
+  const repairLibs =
+    vaultLpRepair && !skipPreflight
+      ? await Promise.all([import("@/lib/limits/vault-lp-repair"), import("@/lib/limits/senior-draw-repair")])
+      : null;
   void checkClockDrift(connection).catch(() => {});
   const driftWarning = getClockDriftWarning();
   if (driftWarning) {
@@ -966,6 +1053,9 @@ export async function sendTx({
   // by the R2-S7 landed check; kept apart from `lastSignature` ("was sent atomically by the wallet"),
   // which gates the PERC-8388 no-rebuild SAFETY branch below.
   let preSendSignature: string | undefined;
+  /** the transaction of this attempt. Every way out of here that says "it landed" goes through `landed`: the next press must then not sign the very same bytes again */
+  let built: Transaction | undefined;
+  const landed = (signature: string): string => { if (built) rememberLanded(built); return signature; };
 
   // P0b self-heal. Planned from the ORIGINAL instructions on EVERY attempt:
   // a repair that someone else (the keeper) landed meanwhile makes its engine
@@ -973,10 +1063,10 @@ export async function sendTx({
   // each retry (security review 2026-09-29, LOW). Attempt 0's plan starts
   // before the first blockhash fetch so the market read overlaps it.
   const feePayer = wallet.publicKey;
-  const selfHealOn = !!selfHeal && isSelfHealEnabled() && !skipPreflight;
+  const selfHealOn = !!selfHealLib && selfHealLib.isSelfHealEnabled() && !skipPreflight;
   const planHeal = (): Promise<SelfHealResult | null> =>
-    selfHeal && selfHealOn
-      ? planSelfHeal(
+    selfHeal && selfHealLib && selfHealOn
+      ? selfHealLib.planSelfHeal(
           {
             programId: selfHeal.programId,
             market: selfHeal.market,
@@ -984,7 +1074,7 @@ export async function sendTx({
             computeUnits,
             catchUp: selfHeal.catchUp ? { cranker: feePayer, portfolio: selfHeal.catchUp.portfolio, oracleTail: selfHeal.catchUp.oracleTail } : undefined,
           },
-          connectionSelfHealDeps(connection, selfHeal.market, feePayer),
+          selfHealLib.connectionSelfHealDeps(connection, selfHeal.market, feePayer),
         )
       : Promise.resolve(null);
   let selfHealPromise: Promise<SelfHealResult | null> = planHeal();
@@ -1003,6 +1093,7 @@ export async function sendTx({
       // a prewarmTxLanding call; retries force a fresh blockhash since a
       // stale one is a plausible cause of the failure being retried).
       const blockhashPromise = getFreshBlockhash(connection, attempt > 0, `sendTx attempt ${attempt + 1}${signers.length ? ` (+${signers.length} keypair signer)` : ""}`);
+      blockhashPromise.catch(() => {}); // awaited below; where the press ends before that, its failure is nobody's
       if (selfHealOn) {
         if (attempt > 0) selfHealPromise = planHeal();
         const heal = await selfHealPromise;
@@ -1018,11 +1109,12 @@ export async function sendTx({
           if (fits && heal.outcome === "repaired") {
             healedInstructions = heal.instructions;
             healedComputeUnits = heal.computeUnits;
-            console.info(`[self-heal] prepended ${heal.repairs.map(describeRepair).join(", ")}`);
+            console.info(`[self-heal] prepended ${heal.repairs.map(selfHealLib!.describeRepair).join(", ")}`);
           }
         }
       }
-      if (vaultLpRepair && !skipPreflight && isVaultLpSelfHealEnabled()) {
+      if (vaultLpRepair && !skipPreflight && repairLibs && repairLibs[0].isVaultLpSelfHealEnabled()) {
+        const [{ planVaultLpRepair, connectionVaultLpRepairDeps }, { planSeniorDrawRepair, connectionSeniorDrawRepairDeps }] = repairLibs;
         // Planned from the (P0b-healed) list on EVERY attempt, like P0b: a crank someone
         // else landed meanwhile makes the valuation current and the repair is dropped.
         if (!selfHealOn) {
@@ -1068,9 +1160,14 @@ export async function sendTx({
 
       // SH-1: the CU-sizing simulation IS the pre-sign verdict when it runs — a refusal
       // here never opens the wallet, and a green one is not simulated a second time.
+      // The fee is asked for beside the simulation, not after it: neither needs the other, and the wallet opens a read earlier. It never rejects (getPriorityFee falls back)
+      const feeAhead = attempt === 0 && computeUnitsFromSim ? getPriorityFee(connection) : null;
+      // The balance likewise: what it is compared with needs the simulation's units, reading it does not. Its failure is looked at where it is used
+      let balanceAhead = attempt === 0 && computeUnitsFromSim ? askPayerBalance(connection, feePayer) : undefined;
+      let testedAt = 0;
       let gateGreen = false;
       if (computeUnitsFromSim) {
-        const g = await simulateForGate(connection, feePayer, healedInstructions);
+        let g = await simulateForGate(connection, feePayer, healedInstructions);
         if (g.err && !skipPreflight) {
           // A wallet short of the rent for an account this tx creates (a first trade's portfolio)
           // fails here, before the balance check below runs. Name the shortfall ("add at least X
@@ -1078,17 +1175,28 @@ export async function sendTx({
           const rentLamports = getAccountCreationLamports(instructions);
           if (rentLamports > 0) {
             const fees = estimateFees(signedComputeUnitLimit(g.consumed, computeUnitsFromSim), PRIORITY_FEE_FALLBACK, 1 + signers.length);
-            await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports);
+            const noSol = SHORT_OF_SOL.test(`${safeStringify(g.err)} ${g.logs.join(" ")}`);
+            const seen = await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports, balanceAhead && { asked: balanceAhead, since: g.slot ?? 0, retryUnread: noSol });
+            if (seen !== undefined) {
+              balanceAhead = () => Promise.resolve(seen);
+              // Enough SOL, and the test run was refused for the lack of it: it arrived while that run was out. One more run; where the node gives that one no answer
+              // (an error, or none within ANSWER_MS), the first stands
+              if (noSol) {
+                const again = await within(simulateForGate(connection, feePayer, healedInstructions), ANSWER_MS).catch(() => null);
+                if (again && !again.rpcFailed) g = again;
+              }
+            }
           }
-          throw new SimulationRefusal(g.err, g.logs, g.simulated);
+          if (g.err) throw new SimulationRefusal(g.err, g.logs, g.simulated);
         }
+        testedAt = g.slot ?? 0;
         gateGreen = !g.err && !g.rpcFailed;
         healedComputeUnits = signedComputeUnitLimit(g.consumed, computeUnitsFromSim);
         onComputeUnits?.({ limit: healedComputeUnits, consumed: g.consumed });
       }
 
       // Get dynamic priority fee on first attempt (cached 45s)
-      const priorityFee = attempt === 0 ? await getPriorityFee(connection) : priorityFeeFallback();
+      const priorityFee = attempt === 0 ? await (feeAhead ?? getPriorityFee(connection)) : priorityFeeFallback();
 
       // Pre-flight fee estimation and balance check (first attempt only).
       // Started here, awaited just before signing — it runs CONCURRENTLY with
@@ -1102,7 +1210,8 @@ export async function sendTx({
         // init/first-deposit's InitPortfolio) — a plain trade's instructions
         // contain no CreateAccount ix, so this is 0 and behavior is unchanged.
         const accountCreationLamports = getAccountCreationLamports(instructions);
-        balanceCheckPromise = checkSufficientBalance(connection, wallet.publicKey, fees, accountCreationLamports);
+        balanceCheckPromise = checkSufficientBalance(connection, wallet.publicKey, fees, accountCreationLamports, balanceAhead && { asked: balanceAhead, since: testedAt }).then(() => {});
+        balanceCheckPromise.catch(() => {}); // its "add X SOL" is thrown where it is awaited, before the wallet opens
       }
 
       // PERC-8388: Strip any Lighthouse assertion instructions that may have been
@@ -1113,7 +1222,7 @@ export async function sendTx({
         (ix) => ix.programId.toBase58() !== LIGHTHOUSE_PROGRAM_ID
       );
 
-      const tx = new Transaction();
+      const tx = (built = new Transaction());
       // v17 wrapper installs a custom 128KB heap allocator and aborts ("Access
       // violation in heap section") on its first heap allocation unless the tx
       // requests the full heap frame. Must be the FIRST instruction. (issue #176)
@@ -1225,7 +1334,8 @@ export async function sendTx({
           // failures in a generic "Unexpected error" whose real detail lives
           // in nested cause/logs — rethrowing sendErr verbatim discarded it.
           // The original error rides along as `cause` for debugging.
-          throw new Error(sendMsg, { cause: sendErr });
+          const err = new Error(sendMsg, { cause: sendErr });
+          throw isRateLimitText(sendMsg) ? markRefusedAfterSigning(err) : err; // the user approved it: only they open the wallet again
         }
       } else if (wallet.signTransaction) {
         // Fallback: signTransaction + sendRawTransaction (legacy path)
@@ -1266,10 +1376,7 @@ export async function sendTx({
         try {
           broadcast = "attempted";
           sentBlockhash = signed.recentBlockhash ?? undefined;
-          lastSignature = await connection.sendRawTransaction(wire, {
-            skipPreflight: skipPreflight ?? false,
-            maxRetries: 5,
-          });
+          lastSignature = await sendSignedBytes(connection, wire, { skipPreflight: skipPreflight ?? false, once: maxRetries === 0, abortSignal });
         } catch (sendErr) {
           // The RPC's preflight refused an expired / unknown blockhash: it never forwards such a tx, so a re-sign is safe.
           if (!skipPreflight && isBlockhashExpiredError(sendErr)) broadcast = "rejected-preflight";
@@ -1346,7 +1453,7 @@ export async function sendTx({
               (prevStatus.confirmationStatus === "confirmed" ||
                 prevStatus.confirmationStatus === "finalized")
             ) {
-              return landedCheckSig; // Already landed — no retry needed
+              return landed(landedCheckSig); // Already landed — no retry needed
             }
           } catch {
             // RPC error checking status: decided below (a definite pre-broadcast rejection may still be retried)
@@ -1359,16 +1466,16 @@ export async function sendTx({
         if (broadcast === "attempted") {
           const sig = preSendSignature ?? lastSignature;
           const outcome = sig && sentBlockhash ? await awaitAmbiguousOutcome(connection, sig, sentBlockhash) : "unknown";
-          if (outcome === "landed" && sig) return sig;
+          if (outcome === "landed" && sig) return landed(sig);
           // Not proven gone: confirm it like any sent tx. Thrown straight away, the blockhash text read "nothing was
           // sent" and was retried as transient, and a fast "unknown" (one failed status read) reached the 30 s
           // watchers while the tx could still land. pollConfirmation lands it, reports its on-chain failure, or
           // times out "may still land" with its signature.
           if (outcome !== "not-landed" && sig) {
             await pollConfirmation(connection, sig, onProgress);
-            return sig;
+            return landed(sig);
           }
-          if (outcome !== "not-landed") throw lastError; // no signature to confirm
+          throw markRefusedAfterSigning(lastError); // it was unclear, so a new signature is the user's decision (notTaken), also when it is gone
         }
 
         // The landed / ambiguous-outcome checks above also run on the last attempt; only a re-sign needs one left.
@@ -1387,7 +1494,7 @@ export async function sendTx({
             });
             const s = retryStatus.value[0];
             if (s && !s.err && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
-              return lastSignature;
+              return landed(lastSignature);
             }
           } catch { /* fall through to throw */ }
           throw lastError;
@@ -1428,6 +1535,67 @@ export function sendMayHaveBroadcast(err: unknown): boolean {
   if (isBlockhashExpiredError(err)) return false; // sendTx's #3570 branch owns the skipPreflight case
   if (err instanceof SendTransactionError) return !NODE_REFUSAL.test(msg);
   return !/^4(?!08)\d\d\b/.test(msg); // web3.js's non-2xx text is "<status> <statusText>: <body>"
+}
+
+/** signatures of transactions that were sent again, or whose sending ended unclear: see THE RULE at notTaken */
+const resentOrUnclear = new Set<string>();
+
+/** Waits before the same signed bytes are sent again after a rate limit: 12 s in all, longer than the proxy's own 10 s window and well inside the blockhash's life. */
+const RATE_LIMIT_RESEND_MS = [1_000, 2_000, 4_000, 5_000];
+/** no re-send starts later than this after the first send, however slowly the refusals come */
+const RATE_LIMIT_RESEND_WITHIN_MS = 15_000;
+/**
+ * THE RULE (council send-429 r1-r3): once signed bytes went out again, or it is unclear what became of them, the app never opens the wallet again
+ * by itself. The user presses again. It is kept here, at the exit of every send, and not in the retry loops: each loop repeats only errors it
+ * recognises by code or text (stale price, expired blockhash, ...), so after a re-send every refusal leaves as this ONE error, whose text and causes
+ * carry none of those. Unclear outcomes leave as "may still land" (pollConfirmation), which no loop repeats either. One that was taken after all and
+ * then FAILED on chain keeps its reason for the user and carries the mark every loop looks for first (isRefusedAfterSigning).
+ * __tests__/lib/wallet-rule.test.ts runs every sender against every answer and fails when a new one appears that is not in its table.
+ */
+export function notTaken(refusal: unknown): Error {
+  const err = markRefusedAfterSigning(new Error("429 Too Many Requests: the network did not take this transaction"));
+  Object.defineProperty(err, "refusal", { value: refusal, enumerable: false }); // for logs only; not `cause`, which the loops' code readers walk
+  return err;
+}
+
+/**
+ * Sends signed bytes; an HTTP 429 (refused before it was forwarded, see sendMayHaveBroadcast) sends the SAME bytes again, so
+ * a busy RPC does not cost the user a second signature. One signature lands at most once.
+ * One send only for a flow that promises that (`once`: sendTx with maxRetries 0, as the liquidity withdrawal and the market
+ * creation of a sequential launch do), and without preflight (wallets that add Lighthouse checks): there an expired
+ * transaction would be taken in and read as "may still land". Stop pressed during a wait ends it: nothing was sent.
+ * Throws the first answer as it is; after a rate limit only `notTaken`, or the error of a send that may have gone out (the caller confirms it).
+ */
+export async function sendSignedBytes(
+  connection: Connection, wire: Uint8Array,
+  o: { skipPreflight: boolean; once?: boolean; abortSignal?: AbortSignal },
+): Promise<string> {
+  const start = monotonicNow();
+  for (let i = 0; ; i++) {
+    try {
+      const sent = await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
+      if (i > 0) resentOrUnclear.add(sent);
+      return sent;
+    } catch (e) {
+      const limited = !(e instanceof SendTransactionError) && /^429\b/.test(errorText(e).trim());
+      if (!limited) {
+        const signature = bs58.encode(wire.subarray(1, 65)); // the fee payer's, first in the wire
+        if (i > 0 || sendMayHaveBroadcast(e)) resentOrUnclear.add(signature);
+        if (i === 0 || sendMayHaveBroadcast(e)) throw e;
+        // Refused after a re-send. "Blockhash not found" is no proof that it expired: a node that lags does not know a new blockhash either.
+        const seen = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true }).then((r) => r.value[0], () => null);
+        if (seen) return signature; // a node has it after all: the caller confirms it, or reports its failure on chain
+        throw notTaken(e);
+      }
+      const wait = o.once || o.skipPreflight || o.abortSignal?.aborted ? undefined : RATE_LIMIT_RESEND_MS[i];
+      if (wait === undefined || monotonicNow() - start + wait > RATE_LIMIT_RESEND_WITHIN_MS) throw notTaken(e);
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, wait);
+        o.abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
+      });
+      if (o.abortSignal?.aborted) throw notTaken(e);
+    }
+  }
 }
 
 const NOT_BROADCAST = Symbol.for("percolator.notBroadcast");
@@ -1490,9 +1658,9 @@ export async function awaitAmbiguousOutcome(
   blockhash: string,
 ): Promise<"landed" | "failed" | "not-landed" | "unknown"> {
   const status = async () => (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0] ?? null;
-  const start = Date.now();
+  const start = monotonicNow();
   try {
-    while (Date.now() - start <= AMBIGUOUS_OUTCOME_WAIT.maxMs) {
+    while (monotonicNow() - start <= AMBIGUOUS_OUTCOME_WAIT.maxMs) {
       const st = await status();
       if (st?.err) return "failed";
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return "landed";
@@ -1722,10 +1890,7 @@ export async function broadcastSignedTx(
   let signature: string;
   const wire = signedTx.serialize(); // a serialize error never left the browser
   try {
-    signature = await connection.sendRawTransaction(wire, {
-      skipPreflight: opts.skipPreflight ?? false,
-      maxRetries: 5,
-    });
+    signature = await sendSignedBytes(connection, wire, { skipPreflight: opts.skipPreflight ?? false });
   } catch (sendErr) {
     // Same semantics as sendTx's legacy send path: a send that may be on the wire is confirmed (the poll below
     // attaches the signature to any failure); a definite refusal throws the filtered extracted message, original

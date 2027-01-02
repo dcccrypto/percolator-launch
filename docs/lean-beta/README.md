@@ -1,21 +1,38 @@
-# Lean beta documentation
+# Percolator on devnet: start in 5 minutes
 
-User-facing guides for the Percolator Lean beta (devnet). Written 21 Dec 2026 against percolator-lean `beta/rc-option-b` at `00cc9e17` and this repo's `feat/v22-app` at `65785b458`.
+Percolator lets you trade a token with leverage, long or short, or launch a market for a token yourself. Everything here runs on Solana devnet with test money. Nothing here is advice. Test USDC has no value, and test markets can be reset at any time. This is beta software that nobody outside the project has audited.
 
-| Page | For | What it covers |
-|---|---|---|
-| [trader-guide.md](trader-guide.md) | Traders | Open and close, fees and spread, leverage, funding, liquidation, wind-down, with worked numbers |
-| [lp-guide.md](lp-guide.md) | Liquidity providers | Market liquidity and the option-B lock, BufferTranche, Earn vault, Stake, why LongTailVault is not offered |
-| [creator-guide.md](creator-guide.md) | Market creators | Launching, enabling trading, fees, price relay, what you can and cannot do |
-| [risk-disclosures.md](risk-disclosures.md) | Everyone | Every known limit, one line each, with a link to the spec |
-| [in-app-copy.md](in-app-copy.md) | App owner | Short strings for panels, tooltips and refusals that match these pages |
+## 1. Get a wallet and put it on devnet
 
-Statements about money, protection or payouts were checked against a spec or source file by an independent review (see the PR). Where a source could not settle a point, the page says so or the point is left out; the risk page labels what is PROVEN, TESTED or ASSUMED.
+No wallet yet? Install Phantom, Solflare or Backpack: on a computer as a browser extension, on a phone as an app. **On a phone, open this site inside the wallet's own browser:** press **Connect wallet**, then **Open in Phantom** or **Open in Solflare**.
 
-## Status of option B
+Then switch the wallet to devnet:
 
-"Option B" is the RiskController rule that locks all LP principal while any position is open (percolator-lean PR #31, branch `beta/rc-option-b`). It is the design chosen for the beta, but the PR is a draft and not merged, and devnet still runs the earlier RiskController build (v8c). Two details are still open decisions: whether wind-down should release the lock for plain LPs (it does in the PR; LongTailVault keeps its lock there), and the new rule `2 × trade fee ≤ spread`, which is a product change for every creator. Statements marked **(option B)** apply only once that build is deployed.
+- **Phantom:** Settings, Developer Settings, Testnet Mode, Solana Devnet.
+- **Solflare:** Settings, Network, Devnet.
+- **Backpack:** Settings, Preferences, Solana, RPC Connection, Devnet.
 
-## Not covered here
+## 2. Get test funds
 
-Mainnet operations, keeper and indexer running costs, and anything in a repo other than the two named above.
+Open **More**, then **Get test money** (`/faucet`), connect your wallet and press **Get free test money**. SOL, for network fees, comes only when your wallet is low on it. More devnet SOL: [faucet.solana.com](https://faucet.solana.com).
+
+## 3. Make a trade
+
+1. Open **Trade** and pick a market.
+2. Choose **Long** (you gain when the price rises) or **Short** (you gain when it falls).
+3. Type an **Amount**. That is what leaves your wallet for this trade, fees included, plus a little SOL, most of which comes back. Money already waiting in that market is used first. Choose the leverage: more of it makes the position larger, and it is closed sooner when the price goes against you. The smallest order is $5, leverage included.
+4. Press the button. Your wallet asks you to confirm. The first approval also lets this browser send orders in this market. It can never take money out: only your wallet can. But whoever uses that browser can trade your money in that market, and lose it.
+5. To get out, press **Close**, then **Close all**. Your wallet asks once more, to send you the money. If you say no, the money waits in the market: press **Send to wallet**.
+
+## More
+
+The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot.
+
+- [Trading](trading.md)
+- [Launching a market](launching.md)
+- [Your vault (liquidity)](launching.md#your-vault-liquidity)
+- [Staking in the insurance fund](launching.md#staking-in-the-insurance-fund)
+- [Risks and limits](risks.md)
+- [Trouble shooting](troubleshooting.md)
+
+Tell us what broke at the bottom of the page `/try` (on the home page: **How to try it**).

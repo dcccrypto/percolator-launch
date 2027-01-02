@@ -216,7 +216,8 @@ export class WalletBusyError extends Error {
 /** A refusal faster than this, with the bare "Cancelled" text, was never shown to the person. */
 export const WALLET_BUSY_MAX_MS = 1_500;
 export function isWalletBusyRejection(err: unknown, elapsedMs: number): boolean {
-  if (!(elapsedMs < WALLET_BUSY_MAX_MS)) return false;
+  // NaN or negative (wall clock stepped back while popup was open) is never "refused instantly" (#3911).
+  if (!(elapsedMs >= 0 && elapsedMs < WALLET_BUSY_MAX_MS)) return false;
   return errorLayers(err).some((o) => o.code === 4001 && typeof o.message === "string" && o.message.trim() === "Cancelled");
 }
 
@@ -251,8 +252,10 @@ export const WALLET_EXPIRY_MIN_MS = 45_000;
 export const BLOCKHASH_EXPIRY_MS = 45_000;
 async function expiredWhileOpen<T>(p: GuardSignParams<T>, first: SignLogEntry, openedAt: number, now: () => number, timeoutMs: number): Promise<"open-time" | "blockhash-age" | "rpc-invalid" | null> {
   const t = now();
-  if (t - openedAt >= WALLET_EXPIRY_MIN_MS) return "open-time";
-  if (first.blockhashAgeMs !== null && first.blockhashAgeMs + (t - openedAt) >= BLOCKHASH_EXPIRY_MS) return "blockhash-age";
+  // A backwards wall-clock step makes t - openedAt negative; clamp at 0 so blockhash age is not shrunk (#3911).
+  const open = Math.max(0, t - openedAt);
+  if (open >= WALLET_EXPIRY_MIN_MS) return "open-time";
+  if (first.blockhashAgeMs !== null && first.blockhashAgeMs + open >= BLOCKHASH_EXPIRY_MS) return "blockhash-age";
   if (!first.blockhash) return null;
   const valid = await within(
     Promise.resolve().then(() => p.connection.isBlockhashValid(first.blockhash, { commitment: "confirmed" })).then((r) => r.value),
@@ -388,7 +391,7 @@ export async function guardSign<T>(p: GuardSignParams<T>): Promise<T> {
       via: p.txs.length > 1 ? `${p.via}[${i + 1}/${p.txs.length}]` : p.via,
       path: origin?.path ?? "UNTAGGED (blockhash not fetched through a tagged path)",
       blockhash,
-      blockhashAgeMs: origin ? now() - origin.ts : null,
+      blockhashAgeMs: origin ? Math.max(0, now() - origin.ts) : null,
       fetchCommitment: origin?.commitment ?? null,
       lastValidBlockHeight: origin?.lastValidBlockHeight ?? null,
       validAtHandoff: null,

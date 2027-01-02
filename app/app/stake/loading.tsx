@@ -1,3 +1,5 @@
+import { StakeFramePage } from "@/components/lean/app/StakeFrame";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 /**
@@ -6,6 +8,7 @@ import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
  * feedback and the real page swaps in without a layout jump.
  */
 export default function StakeLoading() {
+  if (isLeanEngine()) return <StakeFramePage />;
   return (
     <div className="min-h-[calc(100dvh-48px)]">
       <div className="mx-auto max-w-[1100px] px-6 py-10">

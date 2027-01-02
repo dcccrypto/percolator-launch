@@ -31,6 +31,6 @@ describe("createEngineAdapter ordering", () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "devnet"); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "devnet");
     const wrongRpc = { getGenesisHash: async () => LEAN_GENESIS["mainnet-beta"] } as unknown as Connection;
     await expect(createEngineAdapter(wrongRpc, { network: "mainnet-beta" })).rejects.toThrow(/manifest is for mainnet-beta/);
-    await expect(createEngineAdapter(wrongRpc, { network: "devnet" })).rejects.toThrow(/RPC is not devnet/);
+    await expect(createEngineAdapter(wrongRpc, { network: "devnet", coreRules: "rewrite-v1" })).rejects.toThrow(/RPC is not devnet/);
   });
 });

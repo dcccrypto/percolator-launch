@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { type Network, getConfig } from "@/lib/config";
 import { MAX_LEVERAGE_X } from "@/lib/market-params";
+import { isLeanEngine } from "@/lib/engine/config";
 
 // Routes where the marketing marquee is suppressed: the trading "workstation"
 // pages, where a scrolling slogan strip reads as unserious and eats vertical
@@ -59,10 +60,13 @@ function TickerContent({ items, colorClass, dotClass }: { items: string[]; color
 }
 
 export function TickerBanner() {
-  const [network, setNetwork] = useState<Network>("mainnet");
+  // the build's own network from the first (server) render, so a devnet page never paints the mainnet strip; the effect adds a local override
+  const [network, setNetwork] = useState<Network>(process.env.NEXT_PUBLIC_DEFAULT_NETWORK?.trim() === "devnet" ? "devnet" : "mainnet");
   useEffect(() => { setNetwork(getConfig().network); }, []);
 
   const pathname = usePathname();
+  // No moving strip on the Lean build (owner, 26 Dec)
+  if (isLeanEngine()) return null;
   if (pathname && WORKSTATION_ROUTES.some((r) => pathname === r || pathname.startsWith(r + "/"))) {
     return null;
   }
@@ -71,7 +75,7 @@ export function TickerBanner() {
   const items = isMainnet ? MAINNET_ITEMS : DEVNET_ITEMS;
   const borderClass = isMainnet ? "border-[var(--accent)]/15" : "border-[var(--warning)]/15";
   const bgClass = isMainnet ? "bg-[var(--accent)]/[0.03]" : "bg-[var(--warning)]/[0.03]";
-  const colorClass = isMainnet ? "text-[var(--accent)]/70" : "text-[var(--warning)]/70";
+  const colorClass = isMainnet ? "text-[var(--accent)]/70" : "text-[var(--warning)]";
   const dotClass = isMainnet ? "text-[var(--accent)]/20" : "text-[var(--warning)]/20";
 
   return (

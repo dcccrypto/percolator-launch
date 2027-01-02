@@ -1,7 +1,8 @@
 // @vitest-environment node
 // Faucet limits that hold across serverless instances (no shared memory): memo-tagged grants on chain + the wallet's own balance.
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { Keypair, PublicKey, type Connection, type Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, type Connection, type Transaction } from "@solana/web3.js";
+import { seedAddress } from "@/lib/feeds/pushfeed";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 import { claim, callerTag, durableVerdict, memoFor, grantOfMemo, readHistory, resetFaucetLimiter, resetGlobalCap, resetIpCap, MEMO_PROGRAM_ID, type SigInfo } from "@/app/api/lean/faucet/core";
@@ -16,6 +17,8 @@ function tokenData(owner: Keypair["publicKey"], amount: bigint): Buffer { const 
 
 interface World { sigs?: SigInfo[] | "throw"; held?: Map<string, bigint> }
 const conn = (w: World = {}) => ({
+  // the tickets cannot be read here (fb-5-faucet-servers has them): what is tested below has to hold without them
+  getMultipleAccountsInfo: async (ks: unknown[]) => ks.map(() => null), getMinimumBalanceForRentExemption: async () => 890_880,
   getGenesisHash: async () => DEVNET_GENESIS_HASH,
   getAccountInfo: async (a: Keypair["publicKey"]) => {
     for (const [owner, amt] of w.held ?? []) { const o = new PublicKey(owner); if (a.equals(getAssociatedTokenAddressSync(mint, o))) return { data: tokenData(o, amt), owner: TOKEN_PROGRAM_ID, lamports: 1, executable: false }; }
@@ -31,7 +34,7 @@ const grant = (tag: string | null, ageMs: number, extra: Partial<SigInfo> = {}):
 const MIN = 60_000, HOUR = 3_600_000;
 
 describe("durable faucet limits", () => {
-  beforeEach(() => { resetFaucetLimiter(); resetGlobalCap(); resetIpCap(); delete process.env.LEAN_FAUCET_MAX_PER_HOUR; delete process.env.LEAN_FAUCET_MAX_PER_IP_24H; });
+  beforeEach(() => { process.env.LEAN_FAUCET_MINT = mint.toBase58(); resetFaucetLimiter(); resetGlobalCap(); resetIpCap(); delete process.env.LEAN_FAUCET_MAX_PER_HOUR; delete process.env.LEAN_FAUCET_MAX_PER_IP_24H; });
 
   it("the memo tag is salted by the faucet key and never contains the address", () => {
     const t = callerTag("203.0.113.7", key);
@@ -117,6 +120,15 @@ describe("durable faucet limits", () => {
     for (let i = 0; i < 8; i++) res.push(await claim(c, key, wal(), mint.toBase58(), m.send, NOW + i, { durable: true, ip: "198.51.100.77" }));
     expect(res.filter((r) => r.ok).length).toBe(5);
     expect(m.send).toHaveBeenCalledTimes(5);
+    expect(res[7]).toMatchObject({ error: expect.stringContaining("You can claim again in about 24 h,") }); // the first of the five ages out a day after it
+  });
+
+  it("an address whose tickets of the day are all taken is told the hours to the next day, which starts at 00:00 UTC", async () => {
+    const tag = callerTag("198.51.100.88", key), mine = new Set(Array.from({ length: 5 }, (_, i) => seedAddress(key.publicKey, `fc:${tag}:${Math.floor(NOW / (24 * HOUR))}:${i}`).toBase58()));
+    const c = { ...(conn() as object), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => (mine.has(k.toBase58()) ? { data: Buffer.alloc(1), owner: SystemProgram.programId, lamports: 1_000_000, executable: false } : null)) } as unknown as Connection;
+    const m = capture(), r = await claim(c, key, wal(), mint.toBase58(), m.send, NOW, { durable: true, ip: "198.51.100.88" });
+    expect(r).toMatchObject({ ok: false, status: 429, error: expect.stringContaining("You can claim again in about 16 h at the earliest,") });
+    expect(m.send).not.toHaveBeenCalled();
   });
 
   it("a wallet that already holds half a grant or more is not granted again, on any instance; below half it can claim", async () => {
@@ -130,6 +142,17 @@ describe("durable faucet limits", () => {
       expect(m.send).not.toHaveBeenCalled();
       resetFaucetLimiter(); // a fresh instance, same chain
       expect(await claim(conn({ held: new Map([[w, 400_000_000n]]) }), key, w, mint.toBase58(), m.send, NOW + 1, { durable: true, ip: null })).toMatchObject({ ok: true });
+    } finally { delete process.env.LEAN_FAUCET_USDC_UNITS; }
+  });
+
+  it("the answer to a wallet that holds enough also says that there is one claim a day: spending does not open a second one", async () => {
+    const w = Keypair.generate().publicKey.toBase58(), m = capture();
+    process.env.LEAN_FAUCET_USDC_UNITS = "1000";
+    try {
+      expect(await claim(conn(), key, w, mint.toBase58(), m.send, NOW, { durable: true, ip: null })).toMatchObject({ ok: true });
+      resetFaucetLimiter(); // another instance: it knows this day's claim only by the chain
+      const r = await claim(conn({ held: new Map([[w, 1_000_000_000n]]) }), key, w, mint.toBase58(), m.send, NOW + 1, { durable: true, ip: null });
+      expect(r).toMatchObject({ ok: false, status: 429, error: expect.stringContaining("one claim a day for each wallet") });
     } finally { delete process.env.LEAN_FAUCET_USDC_UNITS; }
   });
 
@@ -188,6 +211,11 @@ describe("durable faucet limits", () => {
     const small = { getSignaturesForAddress: async () => page(30, 3 * HOUR, "ccccccccccc") } as unknown as Connection;
     expect(await readHistory(small, key, NOW)).toHaveLength(30);
     expect(await readHistory({ getSignaturesForAddress: async () => { throw new Error("x"); } } as unknown as Connection, key, NOW)).toBeNull();
+  });
+  it("history: thousands of cheap transactions to the faucet's address do not hide the last hour's grants from its limits", async () => {
+    const flood = (ageMs: number) => { let n = 0; return { getSignaturesForAddress: async () => Array.from({ length: 1000 }, () => ({ err: null, memo: null, blockTime: Math.floor((NOW - ageMs) / 1000), signature: `x${n++}` })) } as unknown as Connection; };
+    expect(await readHistory(flood(1_000), key, NOW)).toBe("flooded"); expect(await readHistory(flood(59 * MIN), key, NOW)).toBe("flooded");
+    expect(await readHistory(flood(2 * HOUR), key, NOW)).toHaveLength(3_000); // the last hour was seen
   });
 
   it("a claim refused as busy does not use up the caller's daily grants", async () => {

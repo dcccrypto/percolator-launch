@@ -9,8 +9,9 @@ export function BetaGateBanner() {
   return (
     <div
       data-testid="beta-reduce-only-banner"
+      data-obs="off"
       role="alert"
-      className="w-full border-b border-[var(--warning)]/30 bg-[var(--warning)]/10 px-4 py-2 text-center text-[11px] font-medium text-[var(--warning)]"
+      className="w-full border-b border-[var(--warning)]/30 bg-[var(--warning)]/10 shrink-0 px-3 py-1 text-center text-[12px] font-medium text-[var(--warning)]"
     >
       {BETA_GATE_COPY.reduceOnlyBanner}
     </div>

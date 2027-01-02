@@ -18,7 +18,7 @@ const relay = (o: object = {}) => ({ mode: 1, version: 3, fundCarry: 0n, carrySi
 const ready = tradingStateOf({ cfg: { rxLong: Keypair.generate().publicKey, rxShort: Keypair.generate().publicKey, lpAuth: me }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } });
 const mk = (r: RelayCfg, smoothed: boolean, asset: string | null = "SOL"): MarketItem => ({
   address: addr, label: "M", markPrice: 100n * U, funding: fundingView(r, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits,
-  riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me, trading: ready, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, asset, smoothed,
+  riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me, trading: ready, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, asset, smoothed, priceSource: asset ? `the ${asset} pool` : undefined,
 });
 const state: { item: MarketItem } = { item: mk(relay(), false) };
 
@@ -27,12 +27,12 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanMarkets: () => ({ items: [state.item], busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
-  useLeanAccount: () => ({ actions: { busy: null }, wallet: null, quoteDecimals: 6, vault: null, account: null }),
+  useLeanAccount: () => ({ wallet: null, quoteDecimals: 6 }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
   const real = await orig<typeof import("@/components/lean/app/shared")>();
   const Stub = (id: string) => () => <div data-testid={id} />;
-  return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
+  return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions") };
 });
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 afterEach(cleanup);
@@ -43,6 +43,7 @@ describe("price source and smoothing lines", () => {
     expect(s).toContain("within 5% of the current mark");
     expect(s).toContain("moves 50% of the way");
     expect(s).toContain("lag a fast move");
+    expect(s).toContain("so a short spike moves it only part of the way."); expect(s).not.toContain("cannot liquidate");
     expect(smoothingLine(mk(relay({ ewmaAlphaBps: 2550n, ewmaMaxDevBps: 125n }), true))).toContain("within 1.25% of the current mark");
     const noClamp = smoothingLine(mk(relay({ ewmaAlphaBps: 5000n, ewmaMaxDevBps: 0n }), true))!;
     expect(noClamp).not.toContain("held to within");
@@ -51,10 +52,9 @@ describe("price source and smoothing lines", () => {
     expect(smoothingLine(mk(relay({ ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n }), false))).toBeNull();
     expect(smoothingLine(mk(relay(), false))).toBeNull();
   });
-  it("priceSourceLine needs a feed symbol and a relay", () => {
-    expect(priceSourceLine(mk(relay(), false, "BTC"))).toBe("Price source: the BTC feed from Pyth, relayed on chain.");
+  it("priceSourceLine says what the list read found, and nothing where it found nothing", () => {
+    expect(priceSourceLine({ priceSource: "the token's own pool, read by the price servers" })).toBe("Price source: the token's own pool, read by the price servers.");
     expect(priceSourceLine(mk(relay(), false, null))).toBeNull();
-    expect(priceSourceLine({ asset: "BTC", funding: { kind: "none", rule: "" } })).toBeNull();
   });
 });
 
@@ -62,13 +62,18 @@ describe("/trade Market info", () => {
   it("a smoothed market shows the source and the smoothing numbers", () => {
     state.item = mk(relay({ ewmaAlphaBps: 5000n, ewmaMaxDevBps: 500n }), true);
     render(<LeanTrade market={addr.toBase58()} />);
-    expect(screen.getByTestId("lean-price-source").textContent).toContain("SOL feed from Pyth");
+    expect(screen.getByTestId("lean-price-source").textContent).toContain("Price source: the SOL pool.");
     expect(screen.getByTestId("lean-smoothing").textContent).toContain("moves 50% of the way");
   });
   it("a major (not smoothed) shows the source and no smoothing line", () => {
     state.item = mk(relay(), false, "BTC");
     render(<LeanTrade market={addr.toBase58()} />);
-    expect(screen.getByTestId("lean-price-source").textContent).toContain("BTC feed from Pyth");
+    expect(screen.getByTestId("lean-price-source").textContent).toContain("Price source: the BTC pool.");
     expect(screen.queryByTestId("lean-smoothing")).toBeNull();
+  });
+  it("a token's market says what the look at its pool finds and what not; one that is held or was let in by name has a sentence of its own, a market without a token none", () => {
+    const line = (o: Partial<MarketItem>) => { state.item = { ...mk(relay(), false), ...o }; render(<LeanTrade market={addr.toBase58()} />); const t = screen.queryByTestId("lean-pool-look")?.textContent ?? null; cleanup(); return t; }, tokenPrice = {} as NonNullable<MarketItem["tokenPrice"]>;
+    expect(line({ tokenPrice })).toMatch(/no single owner, and no three together.*several wallets is not found.*push the price\.$/);
+    expect(line({ tokenPrice, held: true })).toBeNull(); expect(line({ tokenPrice, oneOwner: true })).toBeNull(); expect(line({})).toBeNull();
   });
 });

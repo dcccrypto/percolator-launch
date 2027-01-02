@@ -4,20 +4,30 @@
  */
 import type { PublicKey } from "@solana/web3.js";
 import type { MarketItem } from "../views/read";
+import { userLabel, type FeedInfo } from "@/lib/feeds/client";
+import { tickerOf } from "../../per-token";
 
 const KEEP_MS = 5 * 60_000;
 let fresh: { at: number; item: MarketItem }[] = [];
 let snapshot: readonly MarketItem[] = [];
 const listeners = new Set<() => void>();
 
-export interface Launched { market: PublicKey; record: PublicKey; creator: PublicKey; label: string; asset: string | null; initPrice: bigint; margins: { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint } }
+export interface Launched { market: PublicKey; record: PublicKey; creator: PublicKey; label: string; asset: string | null; price: bigint; margins: { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint }; /** its token, as the price feed names it: name, picture and chart are there before the first read */ feed?: FeedInfo | null }
 
-export function noteLaunched(a: Launched, now = Date.now()): void {
-  const item: MarketItem = {
-    address: a.market, label: a.label, asset: a.asset, markPrice: a.initPrice, margins: a.margins, creator: a.creator, record: a.record,
-    funding: { kind: "none", rule: "" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: null, position: null, nowSlot: 0n,
-    trading: { stage: "no-risk", lpEquity: 0n, rx: { long: 0n, short: 0n }, lpAuth: null },
+/** a market of which only this is known: the same page is drawn around it, with dashes where nothing was read yet */
+export function openingItem(address: PublicKey, of: Partial<MarketItem> & { label: string }): MarketItem {
+  return {
+    address, asset: null, markPrice: 0n, funding: { kind: "none", rule: "" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: null, position: null, nowSlot: 0n,
+    unitExp: null, trading: { stage: "no-risk", lpEquity: 0n, lpAuth: null }, opening: true, ...of,
   };
+}
+export function noteLaunched(a: Launched, now = Date.now()): void {
+  // the same name as the first read gives it (views/read.ts), or the chart would start again under another one
+  const f = a.feed, name = f ? userLabel(tickerOf(f.displaySymbol, f.unitExp), f.mint, f.flags) : null;
+  const item = openingItem(a.market, {
+    label: name ?? a.label, asset: name ?? a.asset, markPrice: a.price, margins: a.margins, creator: a.creator, record: a.record,
+    ...(f ? { unitExp: f.unitExp, displaySymbol: f.displaySymbol, mint: f.mint, tier: f.tier, flags: f.flags } : {}),
+  });
   fresh = [...fresh.filter((x) => now - x.at < KEEP_MS && !x.item.address.equals(a.market)), { at: now, item }];
   snapshot = fresh.map((x) => x.item);
   listeners.forEach((f) => f());
@@ -38,4 +48,9 @@ export function missingLaunched(items: readonly MarketItem[], mine: readonly Mar
 export function withOwnNew(items: readonly MarketItem[], tab: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null): MarketItem[] {
   const own = wallet ? items.filter((i) => mine.some((x) => !!x.creator?.equals(wallet) && x.address.equals(i.address))) : [];
   return [...own, ...tab.filter((i) => !own.includes(i))];
+}
+
+/** a market this wallet launched a moment ago is not listed yet, or has no price or limits to trade on yet */
+export function notReady(items: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null): boolean {
+  return !!wallet && mine.some((x) => { if (!x.creator?.equals(wallet)) return false; const i = items.find((y) => y.address.equals(x.address)); return !i || !i.markPrice || !i.limits; });
 }

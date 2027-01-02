@@ -95,7 +95,7 @@ export function InsuranceFundDisplay({
             />
             <CoverageItem
               icon="🔄"
-              label="Socialized Loss Buffer"
+              label="Covers Shared Losses"
               description="Stops a market's losses from spreading to other depositors"
             />
             <CoverageItem

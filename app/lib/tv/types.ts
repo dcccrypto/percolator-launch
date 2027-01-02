@@ -78,6 +78,9 @@ export interface TvDatafeedConfiguration {
   supports_time?: boolean;
 }
 
+/** One sign on a bar: a fill of the trader. Time in seconds. */
+export interface TvMark { id: string; time: number; color: { border: string; background: string }; text: string; label: string; labelFontColor: string; minSize: number }
+
 /** The JS Datafeed API object handed to the widget constructor. */
 export interface TvDatafeed {
   onReady(cb: (config: TvDatafeedConfiguration) => void): void;
@@ -107,6 +110,8 @@ export interface TvDatafeed {
     onResetCacheNeeded: () => void,
   ): void;
   unsubscribeBars(listenerGuid: string): void;
+  /** Asked only when supports_marks is said. */
+  getMarks?(symbolInfo: TvSymbolInfo, from: number, to: number, onResult: (marks: TvMark[]) => void, resolution: TvResolution): void;
 }
 
 /** A point on the chart: time in SECONDS since epoch, plus price. */
@@ -143,6 +148,11 @@ export interface TvChartApi {
   setResolution(resolution: TvResolution): Promise<boolean>;
   setChartType(type: number): Promise<void>;
   resetData(): void;
+  /** Asks getMarks again. Optional so older fakes keep compiling. */
+  refreshMarks?(): void;
+  clearMarks?(): void;
+  /** Opens a dialog of the library by its name ("insertIndicator"). */
+  executeActionById?(id: string): void;
   createShape(point: TvShapePoint, options: TvCreateShapeOptions): Promise<TvEntityId>;
   createMultipointShape(points: TvShapePoint[], options: TvCreateShapeOptions): Promise<TvEntityId>;
   createStudy(
@@ -156,6 +166,9 @@ export interface TvChartApi {
   removeEntity(id: TvEntityId): void;
   getAllShapes(): { id: TvEntityId; name: string }[];
   getAllStudies(): { id: TvEntityId; name: string }[];
+  onDataLoaded?(): { subscribe(obj: object | null, cb: () => void): void; unsubscribe(obj: object | null, cb: () => void): void };
+  dataReady?(cb?: () => void): Promise<boolean> | boolean;
+  getStudyById?(id: TvEntityId): { applyOverrides(o: Record<string, string | number | boolean>): void };
   applyOverrides(overrides: Record<string, string | number | boolean>): void;
   /** Panes (the first holds the candles); optional so older fakes keep compiling. */
   getPanes?(): Array<{ getMainSourcePriceScale(): { getVisiblePriceRange(): { from: number; to: number } | null } | null }>;

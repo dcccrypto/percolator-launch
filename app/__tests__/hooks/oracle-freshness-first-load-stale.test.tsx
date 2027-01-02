@@ -21,6 +21,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({
 }));
 
 import { useOracleFreshness } from "@/hooks/useOracleFreshness";
+import { __slotSecondsForTest } from "@/lib/engine/slot-time";
 import { isOracleStaleBlocking } from "@/lib/oracle-stale-gate";
 import {
   isKeeperFeedDead,
@@ -127,6 +128,16 @@ describe("GH#2583: v17 oracle freshness derives age from push slot", () => {
     });
 
     expect(result.current.elapsedSecs).toBeLessThan(4_200);
+  });
+
+  it("the age of the last push is counted at the slot time the chain tells", async () => {
+    __slotSecondsForTest(0.22);
+    const { result } = renderHook(() => useOracleFreshness());
+    await waitFor(() => {
+      expect(result.current.elapsedSecs).toBeGreaterThan(1_900);
+    });
+    expect(result.current.elapsedSecs).toBeLessThan(2_100); // 9,000 slots at 0.22 s
+    __slotSecondsForTest();
   });
 
   it("NEGATIVE CONTROL: My Markets classifies the same feed as dead", () => {

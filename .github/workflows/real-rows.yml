@@ -1,0 +1,99 @@
+# Five files of rows on a stake and its ways out, a payout, the opening stake's lock and the close of what is left after a market's closing date (listed in app/scripts/real-rows/real-rows.json), against the programs devnet runs. The other workflows skip them: they have no program files.
+# The files under `next` in that list run a second time, on the program files of the next update.
+# The other rows on the real programs (buffer part and gain, ending a market, audit-wave) are NOT in this job.
+# Not on every push. Before a site update that touches stakes, payouts or locks: add the label `real-rows` to its pull request (after a new commit: take it off and add it again).
+# Only a run that SUCCEEDED on the head commit counts. Any other label leaves a skipped job here, which says nothing.
+# No secrets and a read-only token: the programs come from the public devnet RPC, by the hashes in app/scripts/real-rows/real-rows.json. GitHub's own runners only.
+name: Real program rows
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch: # the button is there once this file is on the default branch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-rows-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name || 'by-hand' }}
+  cancel-in-progress: true
+
+jobs:
+  real-rows:
+    name: Real program rows
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'real-rows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ROWS_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout the head commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.ROWS_HEAD }}
+          path: site
+          persist-credentials: false
+      - name: The commit of the SDK's test world
+        id: list
+        run: echo "sdk=$(node -p "require('./site/app/scripts/real-rows/real-rows.json').sdk")" >> "$GITHUB_OUTPUT"
+      - name: Checkout the SDK's test world
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: dcccrypto/percolator-sdk
+          ref: ${{ steps.list.outputs.sdk }}
+          path: sdk
+          persist-credentials: false
+      - name: Setup pnpm
+        run: npm install -g pnpm@9
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install the app
+        working-directory: site
+        run: pnpm install --frozen-lockfile
+      - name: Install the SDK
+        working-directory: sdk/lean
+        run: pnpm install --frozen-lockfile
+      - name: The program files of devnet, by their hashes
+        id: elf
+        run: node site/app/scripts/real-rows/fetch.mjs "$GITHUB_WORKSPACE/elf" "$GITHUB_WORKSPACE/elf-next"
+      - name: Run the rows
+        id: rows
+        working-directory: site/app
+        env:
+          LEAN_SDK: ${{ github.workspace }}/sdk/lean
+          LEAN_ELF_DIR: ${{ github.workspace }}/elf
+          LEAN_ADDON_ELF_DIR: ${{ github.workspace }}/elf
+          LEAN_ORDERS_ELF_DIR: ${{ github.workspace }}/elf
+          LEAN_LOCK_ELF: ${{ github.workspace }}/elf/opening_stake.so
+          ROWS_ON: devnet
+        # --retry=0: the config retries three times in CI, and a row that passes on the third try has not passed
+        run: |
+          files=$(node -p "Object.keys(require('./scripts/real-rows/real-rows.json').files).join(' ')")
+          pnpm exec vitest run $files --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/rows.json"
+      - name: Every row ran and passed
+        if: always()
+        env:
+          ROWS_RAN: ${{ steps.rows.outcome }}
+        run: node site/app/scripts/real-rows/check.mjs "$RUNNER_TEMP/rows.json"
+      - name: Run the rows of the next update on its program files
+        id: next
+        if: always() && steps.elf.outcome == 'success'
+        working-directory: site/app
+        env:
+          LEAN_SDK: ${{ github.workspace }}/sdk/lean
+          LEAN_ELF_DIR: ${{ github.workspace }}/elf-next
+          LEAN_ADDON_ELF_DIR: ${{ github.workspace }}/elf-next
+          LEAN_ORDERS_ELF_DIR: ${{ github.workspace }}/elf-next
+          LEAN_LOCK_ELF: ${{ github.workspace }}/elf-next/opening_stake.so
+          ROWS_ON: next # closing.it.test.ts looks whether it was given that file
+        run: |
+          files=$(node -p "Object.keys(require('./scripts/real-rows/real-rows.json').next?.files ?? {}).join(' ')")
+          if [ -z "$files" ]; then echo "no next programs in the list"; exit 0; fi
+          pnpm exec vitest run $files --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/next.json"
+      - name: Every row ran and passed on the next programs too
+        if: always()
+        env:
+          ROWS_RAN: ${{ steps.next.outcome }}
+        run: node site/app/scripts/real-rows/check.mjs "$RUNNER_TEMP/next.json" next

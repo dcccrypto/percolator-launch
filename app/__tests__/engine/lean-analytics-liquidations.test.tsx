@@ -21,6 +21,7 @@ import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 describe("/analytics overview", () => {
   it("lists liquidations across all markets", () => {
     const { getAllByTestId } = render(<LeanAnalytics />);
-    expect(getAllByTestId("lean-liquidations-row").length).toBe(1);
+    const rows = getAllByTestId("lean-liquidations-row"); expect(rows.length).toBe(1);
+    expect(rows[0]!.querySelector(`a[href="/trade/${liq.slab_address}"]`)).toBeTruthy(); // of which market, and the way there
   });
 });

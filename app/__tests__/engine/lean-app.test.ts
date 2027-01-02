@@ -8,14 +8,14 @@ import { leanMarketsResponse } from "@/lib/engine/lean-markets-api";
 const A = new PublicKey("8d6EF81hf4kUx8YrhcEzippjza1FC8rzhw2jZBA8jL8e"), B = new PublicKey("74ou7eNpgQKVnsZn4a1yJNUbeV2Wf8QMxYUpU5DHqNLz"), C = new PublicKey("Hhc999RxsLKQnbraeUvtjKsDwgy8TPQ7jyXKU4Q8qPK3");
 
 describe("marketName", () => {
-  it("one market on an asset: the plain perp name", () => {
+  it("one market on an asset: the plain ticker", () => {
     const all = [{ asset: "BTC" }, { asset: "ETH" }];
-    expect(marketName({ address: C, label: "Market Hhc9…PK3", asset: "ETH" }, all)).toBe("ETH-PERP");
+    expect(marketName({ address: C, label: "Market Hhc9…PK3", asset: "ETH" }, all)).toBe("ETH");
   });
-  it("several markets on one asset: the perp name plus a short address, so two rows never read the same", () => {
+  it("several markets on one asset: the ticker plus a short address, so two rows never read the same", () => {
     const all = [{ asset: "BTC" }, { asset: "BTC" }];
-    expect(marketName({ address: A, label: "x", asset: "BTC" }, all)).toBe("BTC-PERP · 8d6E");
-    expect(marketName({ address: B, label: "x", asset: "BTC" }, all)).toBe("BTC-PERP · 74ou");
+    expect(marketName({ address: A, label: "x", asset: "BTC" }, all)).toBe("BTC · 8d6E");
+    expect(marketName({ address: B, label: "x", asset: "BTC" }, all)).toBe("BTC · 74ou");
   });
   it("unknown feed: the reader's label", () => {
     expect(marketName({ address: A, label: "Market 8d6E…jL8e", asset: null }, [])).toBe("Market 8d6E…jL8e");

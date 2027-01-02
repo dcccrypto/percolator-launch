@@ -3,17 +3,16 @@
 import { expect, it, vi } from "vitest";
 import { Connection, PublicKey } from "@solana/web3.js";
 
+const made = vi.hoisted(() => ({ conn: null as object | null }));
 const PROG = new PublicKey("11111111111111111111111111111111");
 vi.mock("@/lib/engine/loader", () => ({ createEngineAdapter: async () => ({ info: async () => {}, getVault: async () => null }) }));
-vi.mock("@/lib/engine/addons/loader", () => ({ createAddonsContext: async (conn: Connection) => ({ ctx: { conn, dep: {} } }) }));
+vi.mock("@/lib/engine/addons/loader", () => ({ createAddonsContext: async (conn: Connection) => ({ ctx: { conn, dep: { launcher: {} } } }) }));
 vi.mock("@/lib/engine/addons/views/read", async () => {
   const { rentFor } = await vi.importActual<typeof import("@/lib/engine/rent")>("@/lib/engine/rent");
-  const { sharedRead } = await vi.importActual<typeof import("@/lib/engine/poll")>("@/lib/engine/poll");
-  return { listIncomplete: () => false, readMarketItems: async (ctx: { conn: Connection }) => { await rentFor(ctx.conn, 272); return sharedRead("gpa:test", 60_000, () => ctx.conn.getProgramAccounts(PROG)); } };
+  const { sharedRead, readsOf } = await vi.importActual<typeof import("@/lib/engine/poll")>("@/lib/engine/poll");
+  return { listIncomplete: () => false, readMarketItems: async (ctx: { conn: Connection }) => { await rentFor(ctx.conn, 272); made.conn = ctx.conn; await sharedRead(`${readsOf(ctx.conn)}own`, 3_600_000, async () => 1); return sharedRead("gpa:test", 60_000, () => ctx.conn.getProgramAccounts(PROG)); } };
 });
-vi.mock("@/lib/engine/addons/earn/tranche", () => ({ readTranches: async () => [] }));
-vi.mock("@/lib/engine/addons/earn/stake", () => ({ stakeMarkets: () => [] }));
-vi.mock("@/lib/engine/addons/btranche/tranche", () => ({ readCards: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG) }));
+vi.mock("@/lib/engine/addons/token-launch", () => ({ tokenLaunchEnv: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG) }));
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { mergeAccountReads, retryRefusedReads } from "@/lib/engine/snapshot-fetch";
 
@@ -21,6 +20,14 @@ it("the second file built within a minute holds the program scans and the rent s
   const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getMinimumBalanceForRentExemption" ? 2_032_000 : [] }), { headers: { "content-type": "application/json" } }); }) as typeof fetch;
   const build = () => buildSnapshot({ connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }), manifest: {} });
   for (const snap of [await build(), await build()]) for (const m of ["getProgramAccounts:", "getMinimumBalanceForRentExemption:"]) expect(Object.keys(snap.entries).some((k) => k.startsWith(m)), m).toBe(true);
+});
+
+it("what a file read for itself is let go when the file is built, also when it fails: a server that builds one every 3 s must not keep them all (aw13, note 4)", async () => {
+  const { readsOf, sharedRead } = await import("@/lib/engine/poll"), kept = async () => { let asked = false; await sharedRead(`${readsOf(made.conn!)}own`, 3_600_000, async () => { asked = true; return 1; }); return !asked; };
+  const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }), { headers: { "content-type": "application/json" } }); }) as unknown as typeof fetch;
+  await buildSnapshot({ connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }), manifest: {} }); expect(await kept()).toBe(false);
+  const no = (async (_u: unknown, i?: RequestInit) => (String(i?.body).includes("getProgramAccounts") ? new Response("{}", { status: 500 }) : rpc(_u as never, i))) as unknown as typeof fetch;
+  await buildSnapshot({ deadline: 0, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(no) as never, disableRetryOnRateLimit: true }), manifest: {} }).catch(() => null); expect(await kept()).toBe(false);
 });
 
 it("a read the RPC refuses for a moment is asked again: the file is built with one call more, not started over", async () => {
@@ -89,7 +96,7 @@ it("reads with other settings are not mixed, more than 100 go out in parts, and 
 });
 
 it("a file that lost one of the page's own reads says so; without the market list there is no file", async () => {
-  const build = (refused: string) => buildSnapshot({ page: "earn", deadline: 0, manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { disableRetryOnRateLimit: true, fetch: wrap((async (_u: unknown, i?: RequestInit) => {
+  const build = (refused: string) => buildSnapshot({ page: "create", deadline: 0, manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { disableRetryOnRateLimit: true, fetch: wrap((async (_u: unknown, i?: RequestInit) => {
     const q = JSON.parse(String(i?.body)) as { id: string; method: string };
     if (q.method === refused) return new Response("{}", { status: 429 });
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getAccountInfo" ? { context: { slot: 1 }, value: null } : [] }), { headers: { "content-type": "application/json" } });
@@ -105,12 +112,37 @@ it("what a file made a moment ago holds is not asked again, and the new file is 
   const connect = (wrap: (f: typeof fetch) => typeof fetch) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never });
   const base = await buildSnapshot({ connect, manifest: {}, now: () => 1_000 });
   asked.length = 0;
-  const earn = await buildSnapshot({ connect, manifest: {}, page: "earn", base, now: () => 5_000 });
+  const more = await buildSnapshot({ connect, manifest: {}, page: "create", base, now: () => 5_000 });
   expect(asked).toEqual(["getAccountInfo"]);
-  expect(Object.keys(earn.entries)).toEqual(expect.arrayContaining(Object.keys(base.entries)));
-  expect([earn.at, earn.partial]).toEqual([1_000, undefined]);
+  expect(Object.keys(more.entries)).toEqual(expect.arrayContaining(Object.keys(base.entries)));
+  expect([more.at, more.partial]).toEqual([1_000, undefined]);
 });
 it("a read that throws (no answer at all) counts as lost too", async () => {
   const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; if (q.method === "getAccountInfo") throw new Error("socket closed"); return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }), { headers: { "content-type": "application/json" } }); }) as unknown as typeof fetch;
-  expect((await buildSnapshot({ page: "earn", manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }) })).partial).toBe(true);
+  expect((await buildSnapshot({ page: "create", manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }) })).partial).toBe(true);
+});
+
+it("a build starts the last file's reads together: one wait instead of one after the other, the same calls, and answers of now", async () => {
+  let n = 0;
+  const rpc = (asked: { m: string; at: number }[], bad?: string) => (async (_u: unknown, i?: RequestInit) => {
+    const q = JSON.parse(String(i?.body)) as { id: string; method: string };
+    asked.push({ m: q.method, at: Date.now() });
+    await new Promise((r) => setTimeout(r, 100));
+    if (q.method === bad && asked.filter((x) => x.m === bad).length === 1) return new Response("{}", { status: 500 });
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getMinimumBalanceForRentExemption" ? ++n : [] }), { headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const build = async (ahead: string[], bad?: string) => { const asked: { m: string; at: number }[] = []; const t0 = Date.now(), snap = await buildSnapshot({ connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc(asked, bad)) as never }), manifest: {}, ahead }); return { asked, snap, ms: Date.now() - t0 }; };
+  const slow = await build([]), keys = Object.keys(slow.snap.entries), quick = await build(keys);
+  expect(slow.asked.length).toBeGreaterThan(1);
+  expect(slow.ms).toBeGreaterThanOrEqual(100 * slow.asked.length - 20);
+  expect(quick.ms).toBeLessThan(190);
+  expect(quick.asked.map((x) => x.m).sort()).toEqual(slow.asked.map((x) => x.m).sort());
+  expect(Object.keys(quick.snap.entries).sort()).toEqual([...keys].sort());
+  const rent = keys.find((k) => k.startsWith("getMinimum"))!;
+  expect(quick.snap.entries[rent]).not.toEqual(slow.snap.entries[rent]); // read again, not copied
+  // a read that fails ahead is made in its turn, and nothing is missing
+  const hurt = await build([...keys, "getSlot:[]", "sendTransaction:[]"], "getProgramAccounts");
+  expect(hurt.snap.partial).toBeUndefined();
+  expect(Object.keys(hurt.snap.entries).sort()).toEqual([...keys].sort());
+  expect(hurt.asked.some((x) => x.m === "sendTransaction")).toBe(false);
 });

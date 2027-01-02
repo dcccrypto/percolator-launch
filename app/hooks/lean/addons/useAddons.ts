@@ -7,9 +7,9 @@ import { createAddonsContext, AddonsNotLoadedError } from "@/lib/engine/addons/l
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
 
-/** The add-on context (null while loading / when no add-on manifest is configured; `loaded` = the first answer, or a refusal, is in) + which add-ons this deployment has. */
-export function useAddons(adapter: EngineAdapter | null, connection: Connection, manifest?: unknown, retryMs = 5000, giveUpMs = 20_000): { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean } {
-  const [state, setState] = useState<{ ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean }>({ ctx: null, caps: null, error: null, loaded: false });
+/** The add-on context (null while loading / when no add-on manifest is configured; `loaded` = the first answer, or a refusal, is in; `retrying` = it said that it could not be read, and is still trying) + which add-ons this deployment has. */
+export function useAddons(adapter: EngineAdapter | null, connection: Connection, manifest?: unknown, retryMs = 5000, giveUpMs = 20_000): { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean; retrying?: boolean } {
+  const [state, setState] = useState<{ ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean; retrying?: boolean }>({ ctx: null, caps: null, error: null, loaded: false });
   useEffect(() => {
     let live = true;
     const t0 = Date.now();
@@ -23,7 +23,7 @@ export function useAddons(adapter: EngineAdapter | null, connection: Connection,
         if (e instanceof AddonsNotLoadedError) {
           // keep retrying, but after giveUpMs (4 retries at the default 5 s) say so instead of "loading" forever; a later success clears it
           const gaveUp = Date.now() - t0 >= giveUpMs;
-          setState({ ctx: null, caps: null, error: gaveUp ? e.message : null, loaded: gaveUp });
+          setState({ ctx: null, caps: null, error: gaveUp ? e.message : null, loaded: gaveUp, retrying: true });
           timer = setTimeout(load, retryMs); return;
         }
         setState({ ctx: null, caps: null, error: e instanceof Error ? e.message : String(e), loaded: true });

@@ -78,6 +78,14 @@ export function statsOf(rows: IndexCandle[], nowSec = Math.floor(Date.now() / 10
   return { last: last.close, change24h: (last.close / ref.close - 1) * 100, high24h: Math.max(...day.map((c) => c.high)), low24h: Math.min(...day.map((c) => c.low)) };
 }
 
+/** The day of a token from its own pool's bars (ascending, gaps where nobody traded: the last trade's price stands until the next). `units`: tokens per market unit; volume in USD. Null = the bars do not reach back 24 h */
+export function tokenDay(rows: readonly IndexCandle[], units: number, nowSec = Math.floor(Date.now() / 1000)): (IndexStats & { volume24h: number }) | null {
+  const from = (nowSec - 86_400) * 1000, ref = rows.findLast((c) => c.timestamp <= from), day = rows.filter((c) => c.timestamp > from);
+  if (!ref || !(ref.close > 0)) return null;
+  const last = day.at(-1)?.close ?? ref.close;
+  return { last: last * units, change24h: (last / ref.close - 1) * 100, high24h: Math.max(ref.close, ...day.map((c) => c.high)) * units, low24h: Math.min(ref.close, ...day.map((c) => c.low)) * units, volume24h: day.reduce((s, c) => s + c.volume, 0) };
+}
+
 /** how far the index may be from the market's mark and still be shown as this market's history */
 export const INDEX_MAX_GAP = 0.05;
 export const indexMatchesMark = (index: number | null | undefined, mark: number | null | undefined): boolean =>

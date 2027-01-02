@@ -53,11 +53,15 @@ export const CREATOR_STAKE_COPY = {
   issueEmpty: "Enter a creator stake.",
 } as const;
 
+import { slotMs } from "@/lib/engine/slot-time";
 import { NEVER_CONNECTED_COPY } from "@/lib/v22/never-connected";
 import { FORCE_CLOSE_DELAY_SLOTS_V22, PERMISSIONLESS_RESOLVE_STALE_SLOTS_V22 } from "@/lib/v22/launch-wire";
 
-/** Whole hours for a slot count at 400 ms per slot (the figure lib/v22/stale-resolve.ts uses). */
-const hoursText = (slots: bigint): string => `about ${Math.round((Number(slots) * 0.4) / 3600)} hours`;
+/** A slot count as time at this network's slot time: minutes under an hour and a half, else whole hours. */
+const durationText = (slots: bigint): string => {
+  const s = (Number(slots) * slotMs()) / 1000;
+  return s < 5400 ? `about ${Math.round(s / 60)} minutes` : `about ${Math.round(s / 3600)} hours`;
+};
 
 /**
  * Pre-flight "what you're committing / how this market ends" (council M12). Every line is derived from code or the lifecycle
@@ -76,7 +80,10 @@ export const CREATOR_END_COPY = {
   withdraw: "You can withdraw anything above your minimum, but only while the market is live, its price is current, it is not past the stale window and no trades are open, and part of recent earnings is held back. The minimum moves with Earn deposits.",
   rent: `${NEVER_CONNECTED_COPY.rentEarn} The stake pool and vault account rent is not returned by any instruction either. ${NEVER_CONNECTED_COPY.rentFreed}`,
   refund: `${NEVER_CONNECTED_COPY.rentMainnet} ${NEVER_CONNECTED_COPY.rentDevnet}`,
-  ends: `If the price feed stops for ${hoursText(PERMISSIONLESS_RESOLVE_STALE_SLOTS_V22)}, anyone can settle the market at its last good price. For ${hoursText(FORCE_CLOSE_DELAY_SLOTS_V22)} after that only each position's owner can close it; then anyone can settle a position to its owner.`,
+  // read at render: the slot time arrives after this module is loaded
+  get ends(): string {
+    return `If the price feed stops for ${durationText(PERMISSIONLESS_RESOLVE_STALE_SLOTS_V22)}, anyone can settle the market at its last good price. For ${durationText(FORCE_CLOSE_DELAY_SLOTS_V22)} after that only each position's owner can close it; then anyone can settle a position to its owner.`;
+  },
   admin: "The market's admin can also retire it early; the plan keeps that alongside the stale-feed backstop. On markets launched here the stake pool's admin is the creator wallet, so that power may be yours on chain. This app has no button for it.",
   positions: "Open positions are settled at that price and traders are paid first. Your creator stake and the liquidity you seeded come back after that, minus any losses; nothing is guaranteed.",
   insurance: "Your insurance seed comes back through the stake pool when the market is settled, up to what you put in; anything above that goes to stakers.",

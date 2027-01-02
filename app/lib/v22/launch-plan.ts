@@ -30,14 +30,13 @@ import {
   type RentBlockV22,
 } from "./sdk";
 import { V22_COPY, fmtTokens } from "./copy";
+import { slotMs } from "../engine/slot-time";
 
 /** The most a lot may cost: $10,000 per lot (the wrapper's documented window is $10 .. $10,000). */
 export const LOT_PRICE_CEILING_E6 = 10_000_000_000n;
 
 /** Holding fee default: `rent_max` 23 e9/slot (about 0.5% per day at a full side), kink 50% (design table example, wave B). */
 export const DEFAULT_RENT: Readonly<RentBlockV22> = Object.freeze({ rentMaxE9PerSlot: 23, rentKinkBps: 5_000 });
-/** Slots per day at 400 ms (216,000), for the "per day" line. */
-export const SLOTS_PER_DAY = 216_000;
 /** Bond defaults: 8% a year coupon cap, no utilisation bonus (must be 0), about one day of cooldown, 25% concentration cap. */
 export const DEFAULT_BOND: Readonly<InitBondTrancheArgs> = Object.freeze({ couponBps: 800, utilBonusBps: 0, cooldownSlots: 216_000, capBps: 2_500 });
 
@@ -121,7 +120,8 @@ const usd = (e6: bigint): string => `$${Number(e6) / 1e6 >= 1 ? fmtTokens(Number
 
 /** `0.5%` style rate for the holding-fee line: e9 per slot at a full side, per day. */
 export function holdingFeePctPerDay(r: Pick<RentBlockV22, "rentMaxE9PerSlot">): string {
-  const pct = (r.rentMaxE9PerSlot * SLOTS_PER_DAY) / 1e9 * 100;
+  const slotsPerDay = 86_400_000 / slotMs();
+  const pct = (r.rentMaxE9PerSlot * slotsPerDay) / 1e9 * 100;
   return `${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}%`;
 }
 

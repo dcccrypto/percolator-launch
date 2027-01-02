@@ -14,7 +14,6 @@ import {
 import {
   MINT_SIZE,
   TOKEN_PROGRAM_ID,
-  getMinimumBalanceForRentExemptMint,
   createInitializeMintInstruction,
   getAssociatedTokenAddress,
   createAssociatedTokenAccountInstruction,
@@ -33,6 +32,7 @@ import { getBatchRpc } from "@/lib/batchRpc";
 import { isValidBase58Pubkey } from "@/lib/createWizardUtils";
 import { shortRateLimitMessage } from "@/lib/faucet-429";
 import { noteBlockhash } from "@/lib/v22/sign-guard";
+import { rentFor } from "@/lib/rent-read";
 
 /**
  * Use the server-side RPC proxy to avoid exposing HELIUS_API_KEY in the client bundle.
@@ -313,7 +313,7 @@ const DevnetMintContent: FC = () => {
         throw new Error(`Invalid recipient address: ${recipient}`);
       }
       
-      const lamports = await getMinimumBalanceForRentExemptMint(connection);
+      const lamports = await rentFor(connection, MINT_SIZE);
 
       setCreateStatus("Building transaction...");
 

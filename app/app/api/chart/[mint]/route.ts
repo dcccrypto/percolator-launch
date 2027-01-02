@@ -34,14 +34,19 @@
  * the client's oracle-price fallback (useTokenChart / TradingChart) still
  * has something to draw instead of erroring out.
  *
- * Response: { candles: CandleData[], poolAddress: string | null, cached: boolean }
+ * Response: { candles: CandleData[], poolAddress: string | null, cached: boolean, at?: number }
+ * (`at`: when these candles were read from the source, unix ms; absent where there are none)
  */
 
 import { type NextRequest, NextResponse } from "next/server";
 import { PublicKey } from "@solana/web3.js";
+import { cacheAgeMs } from "@/lib/cache-age";
 import { registeredPoolForSlab } from "@/lib/registered-pool";
 import { boundedSet } from "@/lib/bounded-map";
 import { geckoFetch, getGeckoConfig } from "@/lib/gecko-fetch";
+import { joinFlight } from "@/lib/join-flight";
+import { candleReads as fetches, coldMints } from "@/lib/chart-allowance";
+import { getClientIp } from "@/lib/get-client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -93,6 +98,10 @@ const VALID_TIMEFRAMES = new Set(["minute", "hour", "day"]);
  *   the client's 60s poll), and keep the last good batch for 15min as a
  *   stale-if-error fallback so a 429 degrades to slightly-old candles
  *   instead of a blank chart.
+ * - requests that come while one is on its way get its answer: a crowd that
+ *   opens a new market is one lookup and one read, not one of each per visitor.
+ * - one caller may start at most a part of the quota with mints nobody has
+ *   asked about.
  * Per-instance only (serverless), but the CDN s-maxage covers cross-instance
  * reuse on the hosted deployment. */
 const POOL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -114,6 +123,8 @@ const HISTORICAL_CANDLE_TTL_MS = Infinity;
 const CACHE_MAX_ENTRIES = 10_000;
 const poolCache = new Map<string, { pool: string | null; at: number }>();
 const candleCache = new Map<string, { candles: CandleData[]; at: number }>();
+const poolFlights = new Map<string, Promise<string | null>>();
+const candleFlights = new Map<string, Promise<CandleData[]>>();
 
 /** [unixSeconds, open, high, low, close, volume] — GeckoTerminal's OHLCV row shape. */
 type GeckoOhlcvBar = [number, number, number, number, number, number];
@@ -148,13 +159,14 @@ function emptyResponse() {
  *
  * Returns null on any failure or when the token has no indexed pools.
  */
-async function resolveTopPool(mint: string): Promise<string | null> {
+async function resolveTopPool(mint: string, who: string): Promise<string | null> {
   const cached = poolCache.get(mint);
   if (cached) {
     const ttl = cached.pool ? POOL_CACHE_TTL_MS : POOL_MISS_TTL_MS;
-    if (Date.now() - cached.at < ttl) return cached.pool;
+    if (cacheAgeMs(cached.at) < ttl) return cached.pool;
   }
-  const pool = await resolveTopPoolUncached(mint);
+  if (!cached && !poolFlights.has(mint) && !coldMints.take(who)) return null;
+  const pool = await joinFlight(poolFlights, mint, () => resolveTopPoolUncached(mint));
   // A resolved pool is durable knowledge; a null may just be a 429 — the
   // short miss-TTL above keeps us from hammering GT while never pinning it.
   boundedSet(poolCache, mint, { pool: pool ?? cached?.pool ?? null, at: Date.now() }, CACHE_MAX_ENTRIES);
@@ -197,6 +209,7 @@ async function resolveTopPoolUncached(mint: string): Promise<string | null> {
  *  GeckoTerminal's `before_timestamp` — omitted entirely for a page-1 request. */
 async function fetchCandles(
   pool: string,
+  mint: string,
   timeframe: string,
   aggregate: string,
   limit: string,
@@ -205,7 +218,8 @@ async function fetchCandles(
   try {
     const url =
       `${getGeckoConfig().base}/pools/${encodeURIComponent(pool)}/ohlcv/${timeframe}` +
-      `?aggregate=${encodeURIComponent(aggregate)}&limit=${encodeURIComponent(limit)}` +
+      // `token`: without it GeckoTerminal answers with the pool's base token, which can be the other one
+      `?aggregate=${encodeURIComponent(aggregate)}&limit=${encodeURIComponent(limit)}&token=${encodeURIComponent(mint)}` +
       (before ? `&before_timestamp=${encodeURIComponent(before)}` : "");
     const res = await geckoFetch(url);
     if (!res || !res.ok) return [];
@@ -277,14 +291,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
         );
       }
     }
-    const pool = registered?.pool ?? (await resolveTopPool(canonicalMint));
+    const pool = registered?.pool ?? (await resolveTopPool(canonicalMint, getClientIp(req)));
     if (!pool) return emptyResponse();
 
     // `before` joins the key — otherwise page 2 would read (and pollute) page
     // 1's cache entry.
-    const cacheKey = `${pool}:${timeframe}:${aggregate}:${limit}:${before ?? "-"}`;
+    // the candles are of ONE side of the pool: its other token has prices of its own
+    const cacheKey = `${pool}:${canonicalMint}:${timeframe}:${aggregate}:${limit}:${before ?? "-"}`;
     const cached = candleCache.get(cacheKey);
-    const age = cached ? Date.now() - cached.at : Infinity;
+    const age = cached ? cacheAgeMs(cached.at) : Infinity;
     const ttl = before ? HISTORICAL_CANDLE_TTL_MS : CANDLE_CACHE_TTL_MS;
     const cacheHeaders = before ? HISTORICAL_CACHE_HEADERS : CACHE_HEADERS;
 
@@ -295,15 +310,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
     // free (see HISTORICAL_CACHE_HEADERS).
     if (cached && age < ttl) {
       return NextResponse.json(
-        { candles: cached.candles, poolAddress: pool, cached: true },
+        { candles: cached.candles, poolAddress: pool, cached: true, at: cached.at },
         { headers: cacheHeaders },
       );
     }
 
-    const candles = await fetchCandles(pool, timeframe, aggregate, limit, before);
+    if (!candleFlights.has(cacheKey) && !fetches.take(getClientIp(req))) return NextResponse.json({ candles: cached?.candles ?? [], poolAddress: pool, cached: !!cached, ...(cached ? { at: cached.at } : {}) }, { headers: { ...NO_STORE_HEADERS, "Retry-After": "60" } });
+    const candles = await joinFlight(candleFlights, cacheKey, () => fetchCandles(pool, canonicalMint, timeframe, aggregate, limit, before));
     if (candles.length > 0) {
       boundedSet(candleCache, cacheKey, { candles, at: Date.now() }, CACHE_MAX_ENTRIES);
-      return NextResponse.json({ candles, poolAddress: pool, cached: false }, { headers: cacheHeaders });
+      return NextResponse.json({ candles, poolAddress: pool, cached: false, at: Date.now() }, { headers: cacheHeaders });
     }
 
     // Empty fetch = usually a GT 429, not "this pool has no history" — for
@@ -314,7 +330,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
     // entry was evicted, where there's nothing to fall back to anyway.)
     if (cached && age < CANDLE_STALE_MAX_MS && cached.candles.length > 0) {
       return NextResponse.json(
-        { candles: cached.candles, poolAddress: pool, cached: true },
+        { candles: cached.candles, poolAddress: pool, cached: true, at: cached.at },
         { headers: NO_STORE_HEADERS },
       );
     }

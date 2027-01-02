@@ -38,6 +38,7 @@
  *   DEVNET_MINT_AUTHORITY_KEYPAIR — fallback if above not set
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 import {
   PublicKey,
@@ -66,6 +67,7 @@ import { canonicalVaultLpMatcher } from "@/lib/limits/p3-wizard";
 import { getClientIp } from "@/lib/get-client-ip";
 import { WELL_KNOWN } from "@percolatorct/sdk";
 import type { Connection } from "@solana/web3.js";
+import { rentFor } from "@/lib/rent-read";
 
 /**
  * Asset 0's co-sign inputs on a market whose only prior tx is the launch's M1
@@ -139,15 +141,9 @@ function buildCosignPair(a: {
  * Rent-exempt minimum per account size, read from the cluster once per instance (a protocol constant for a
  * given size; the batched launch caches it the same way, hooks/useCreateMarket.ts getCachedRentExemption).
  */
-const rentCache = new Map<number, bigint>();
 async function rentExemptFor(connection: Connection, pins: LaunchCreatePins): Promise<Map<number, bigint>> {
   const spaces = [...new Set(Object.values(pins).map((p) => p.space))];
-  await Promise.all(
-    spaces.map(async (n) => {
-      if (!rentCache.has(n)) rentCache.set(n, BigInt(await connection.getMinimumBalanceForRentExemption(n, "confirmed")));
-    }),
-  );
-  return new Map(spaces.map((n) => [n, rentCache.get(n)!]));
+  return new Map(await Promise.all(spaces.map(async (n): Promise<[number, bigint]> => [n, BigInt(await rentFor(connection, n))])));
 }
 
 /** base64 of a v1 message: <= 4096 bytes. */
@@ -159,6 +155,8 @@ const NETWORK = process.env.NEXT_PUBLIC_DEFAULT_NETWORK?.trim() ?? process.env.N
 
 /** GET /api/playground/keeper-cosign — return keeper pubkey so clients can inspect without a POST */
 export async function GET(_req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   if (NETWORK !== "devnet") {
     return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });
   }
@@ -174,6 +172,8 @@ export async function GET(_req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   if (NETWORK !== "devnet") {
     return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });
   }

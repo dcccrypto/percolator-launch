@@ -60,13 +60,13 @@ export const Footer: FC = () => {
               className="shrink-0"
             />
             <span
-              className="text-[13px] font-extrabold uppercase leading-none tracking-wide text-[var(--text)]"
+              className="text-[13px] whitespace-nowrap font-extrabold uppercase leading-none tracking-wide text-[var(--text)]"
               style={{ fontFamily: "var(--font-display)" }}
             >
               Percolator Trade
             </span>
-            <span className="text-[var(--text-muted)]">/</span>
-            <span className="text-[11px] text-[var(--text-secondary)]">perpetual futures engine</span>
+            <span className="text-[var(--text-muted)] max-lg:hidden">/</span>
+            <span className="whitespace-nowrap text-[11px] text-[var(--text-secondary)] max-lg:hidden">perpetual futures engine</span>
           </div>
 
           {/* Center - links */}

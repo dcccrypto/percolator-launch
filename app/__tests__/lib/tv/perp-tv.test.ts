@@ -166,6 +166,10 @@ describe("licence + Advanced-Charts-only guards", () => {
     expect(opts.disabled_features).not.toContain("adaptive_logo");
     expect(opts.enabled_features).toContain("adaptive_logo"); // compact mode keeps the (smaller) logo, it does not remove it
   });
+  it("on a phone the line of prices over the chart leaves the change of the bar out: with it the last price is cut", () => {
+    const of = (mode: "compact" | "terminal") => buildWidgetOptions({ container: {} as HTMLElement, datafeed: {} as never, slab: SLAB, interval: "15", themeName: "dark", dark: DARK_THEME, light: LIGHT_THEME, mode, saveLoad: {} as never, settings: {} as never, savedData: null, timezone: "Etc/UTC", debug: false }).overrides as Record<string, unknown>;
+    expect(of("compact")["paneProperties.legendProperties.showBarChange"]).toBe(false); expect(of("terminal")["paneProperties.legendProperties.showBarChange"]).toBeUndefined();
+  });
   it("the CoinGecko attribution is rendered by the panel wherever gecko bars are shown", () => {
     const panel = readFileSync(path.join(APP, "components/trade/tv/TvChartPanel.tsx"), "utf8");
     expect(panel).toMatch(/Powered by CoinGecko/);

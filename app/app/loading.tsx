@@ -1,6 +1,9 @@
+import { isLeanEngine } from "@/lib/engine/config";
+import { PageLoading } from "@/components/lean/app/PageLoading";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 export default function HomeLoading() {
+  if (isLeanEngine()) return <PageLoading />;
   return (
     <div className="relative">
       {/* Hero section skeleton */}

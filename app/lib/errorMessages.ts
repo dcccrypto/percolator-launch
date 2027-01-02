@@ -1,7 +1,7 @@
-import { errorText } from "@/lib/error-text";
+import { errorText, isRefusedAfterSigning } from "@/lib/error-text";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { P2_ERROR_COPY, TRADE_PRICES_MOVED_MESSAGE, NETWORK_BUSY_MESSAGE } from "@/lib/limits/copy";
-import { PORTFOLIO_LOOKUP_COPY } from "@/lib/owner-portfolio";
+import { PORTFOLIO_LOOKUP_COPY } from "@/lib/portfolio-lookup-error";
 import { MAINTENANCE_ERROR_PREFIX } from "@/lib/maintenance";
 /**
  * Percolator on-chain program error code to human-readable message mappings.
@@ -35,6 +35,8 @@ import { stakeProgramIdOrNull } from "@/lib/v22/program-ids";
 import { V21_ENGINE_LOCK_CODES } from "@/lib/v21/wrapper-errors";
 import { V22_CUSTOM9_GENERIC, V22_CUSTOM9_OFF_TICKET } from "@/lib/v22/trade-refusal-9-copy";
 import { WALLET_BUSY_COPY, WALLET_REQUEST_CLOSED_COPY } from "./wallet-request-copy";
+import { isRateLimitText } from "@/lib/rate-limit-text";
+export { isRateLimitText };
 const LIGHTHOUSE_PROGRAM_ID_STR = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
 
 const LIGHTHOUSE_USER_MESSAGE =
@@ -346,12 +348,6 @@ function extractCustomIndex(msg: string): number | null {
 // silently retrying a dead market 8x before finally telling the user. See
 // ERROR_CODE_MAP[19]/[21] and useEngineFreshness.ts for the corrected model.
 const TRANSIENT_CODES = new Set<number>([WRAPPER_ERR.EngineBStale, WRAPPER_ERR.OracleInvalid, WRAPPER_ERR.OracleStale]);
-
-/** HTTP 429 / provider rate-limit wording. A bare "429" is NOT enough (base58 signatures contain digit runs). */
-export function isRateLimitText(msg: string): boolean {
-  if (/confirmation timeout|may still land/i.test(msg)) return false;
-  return /too many requests|rate.?limits? exceeded|rate.?limited/i.test(msg) || (/\b429\b/.test(msg) && /rate.?limit/i.test(msg)) || /"code"\s*:\s*-32429\b/.test(msg);
-}
 
 export function isTransientError(msg: string): boolean {
   // A confirmation timeout must NEVER classify as transient: the tx may have
@@ -672,7 +668,7 @@ export async function withTransientRetry<T>(
     } catch (e) {
       lastError = e;
       const msg = errorText(e);
-      if (attempt < effectiveMaxRetries && isTransientError(msg)) {
+      if (attempt < effectiveMaxRetries && !isRefusedAfterSigning(e) && isTransientError(msg)) {
         const code = extractErrorCode(msg);
         const longWindow = code !== null ? LONG_WINDOW_RETRY[code] : undefined;
         if (longWindow) {

@@ -19,6 +19,7 @@ import { Keypair, PublicKey, SendTransactionError, SystemProgram, Transaction, t
 import bs58 from "bs58";
 import { confirmServerSignature, ServerSignatureExecutionError } from "@/lib/server-rpc";
 import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
+import { balanceAt } from "@/lib/engine/rent";
 
 export const SOL_FAUCET_ENV = "PLAYGROUND_SOL_FAUCET_KEYPAIR";
 /** Devnet's genesis hash (L-2): the server wallet never sends on any other cluster. */
@@ -112,21 +113,21 @@ export async function sendServerSol(p: { connection: Connection; signer: SolFauc
 }
 
 /** M-1: at most 3 server-SOL grants per IP per hour (on top of the shared fund limit). */
-const serverSolIpLimiter = createUpstashRateLimiter({ limit: 3, windowMs: 60 * 60 * 1000, prefix: "rl:server-sol" });
+const serverSolIpLimiter = createUpstashRateLimiter({ limit: 3, windowMs: 60 * 60 * 1000, prefix: "rl:server-sol", closedWhenAway: true });
 /**
  * S3-C6 (fix-all 2026-10-18): the hourly cap alone let one IP rotate fresh wallets for ~72 SOL/day,
  * so two IPs drained the 100 SOL/day budget. A per-IP DAILY cap bounds that to 5 SOL/day/IP (the
  * budget now needs 20+ IPs). Over it the caller falls back to the public airdrop, as before.
  */
 export const SERVER_SOL_IP_DAILY_LIMIT = 5;
-const serverSolIpDailyLimiter = createUpstashRateLimiter({ limit: SERVER_SOL_IP_DAILY_LIMIT, windowMs: DAY_MS, prefix: "rl:server-sol-ip-day" });
+const serverSolIpDailyLimiter = createUpstashRateLimiter({ limit: SERVER_SOL_IP_DAILY_LIMIT, windowMs: DAY_MS, prefix: "rl:server-sol-ip-day", closedWhenAway: true });
 /**
  * S3-C6: per-wallet daily attempt cap, independent of the database. The durable one-send-per-wallet
  * rule is still the UNIQUE(wallet, fund_type) row; this bounds attempts if that row is ever missing
  * (cleanup race, released reservation). 3 leaves room for retries after a send that never went out.
  */
 export const SERVER_SOL_WALLET_DAILY_ATTEMPTS = 3;
-const serverSolWalletLimiter = createUpstashRateLimiter({ limit: SERVER_SOL_WALLET_DAILY_ATTEMPTS, windowMs: DAY_MS, prefix: "rl:server-sol-wallet-day" });
+const serverSolWalletLimiter = createUpstashRateLimiter({ limit: SERVER_SOL_WALLET_DAILY_ATTEMPTS, windowMs: DAY_MS, prefix: "rl:server-sol-wallet-day", closedWhenAway: true });
 
 export type ServerSolGrant =
   | { status: "sent"; signature: string; lamports: number }
@@ -237,7 +238,7 @@ export async function grantServerSol(p: { connection: Connection; db: Db | null;
   // after the USDC has landed); the caller falls back to the public airdrop.
   let balance: number;
   try {
-    balance = await p.connection.getBalance(p.to, "confirmed");
+    balance = await balanceAt(p.connection, p.to, "confirmed");
   } catch {
     return { status: "skipped", reason: "failed" };
   }

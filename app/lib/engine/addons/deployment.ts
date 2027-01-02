@@ -1,7 +1,7 @@
 /**
  * Add-on deployment manifest: where OUR companion programs live next to Toly's Lean stack (public keys only).
- * The base Lean manifest (Core / Dex / markets / vault) stays `@percolator/lean`'s `LeanDeployment`; this adds the
- * companions of O-LEAN-MIGRATE (launcher, earn tranche, position custody, FeedRelay, RiskController). Every part is
+ * The base Lean manifest (Core / Dex / markets / maker) stays `@percolator/lean`'s `LeanDeployment`; this adds the
+ * companions (launcher, FeedRelay, RiskController). Every part is
  * optional: a missing part hides that flow, it never fakes it (see `AddonCapabilities`).
  *
  *   NEXT_PUBLIC_LEAN_ADDONS      inline JSON            NEXT_PUBLIC_LEAN_ADDONS_URL   same JSON over HTTP
@@ -10,6 +10,8 @@ import { PublicKey } from "@solana/web3.js";
 import { leanDeploymentInline, leanDeploymentUrl } from "../config";
 import { assertManifestCluster, leanCluster, type LeanCluster } from "../cluster";
 import { assertAddonPin } from "../pin";
+import { orderServersOf } from "../order-servers";
+import { orderServersFromEnv } from "@/lib/order-servers-csp";
 
 /** the manifest ~/leanmig/e2e/stack writes (stack-up.sh): one json for SDK, keeper, indexer and app */
 export const STACK_SCHEMA = "percolator-lean-stack/1";
@@ -18,39 +20,30 @@ export const STACK_SCHEMA = "percolator-lean-stack/1";
 export interface PythFeed { feedId: string; pda: PublicKey; bump: number; shard: number }
 
 export interface AddonDeployment {
-  /** Launcher program + its canonical LauncherCfg (the only cfg whose markets the app labels "Percolator launcher") and its FeedRegistry (v7+ cfg) */
-  launcher?: { program: PublicKey; cfg: PublicKey; feedRegistry?: PublicKey };
+  /** Launcher program + its canonical LauncherCfg and its FeedRegistry (v7+ cfg). Only markets of this cfg are "Percolator launcher" */
+  launcher?: { program: PublicKey; cfg: PublicKey; /** configs that markets were launched under before (reads.ts ourCfgs says which of them are of this dex) */ older?: PublicKey[]; feedRegistry?: PublicKey };
   /** FeedRelay program (oracle class 1: price + premium funding) */
   feedRelay?: PublicKey;
   /** the FeedRelay root PDA ["frrt"] (v2+ relays register their sources in it; InitRelay / Crank take it) */
   relayRoot?: PublicKey;
-  /** BetaGate: set when the launcher cfg pins a gate (then every launchMarket needs a permit); absent = no gate */
-  betaGate?: { program?: PublicKey; cfg: PublicKey };
   /** Pyth push program + the sponsored feeds a creator can pick (symbol -> feed) */
   pyth?: { pushProgram: PublicKey; receiver?: PublicKey; feeds: Record<string, PythFeed> };
-  /** Earn senior/junior tranches: one TrancheCfg per vault */
-  tranches?: { program: PublicKey; cfg: PublicKey; label?: string }[];
-  /** EarnTranche program: its tranches are discovered on chain (gPA over the 768 B cfgs), each checked against the InitPins singleton and this deployment's Core / PV / Dex */
-  earn?: { program: PublicKey };
-  /** PositionCustody program (its config PDA is derived: ["pccf"]) */
-  custody?: { program: PublicKey };
   /** RiskController program; cfgs are discovered per market (memcmp market) unless listed */
   risk?: { program: PublicKey; cfgs?: PublicKey[] };
-  /** BufferTranche program (stakers deposit into a market's buffer through it); its tranches are discovered on chain (gPA over the 480 B cfgs) and each is verified against this deployment. `pins` = the cluster pins singleton, when the manifest lists it (informational: the client derives it itself) */
-  bufferTranche?: { program: PublicKey; pins?: PublicKey };
-  /** LongTailVault program, when the stack deploys it. The Lean app has NO flow for it (its security review is not accepted): the manifest entry only makes the app say so. */
-  longTailVault?: { program: PublicKey };
+  /** PushFeed: prices of tokens without a Pyth feed. `set` = its pusher set, `registrar` = who may halt such a market's relay (never its creator). Absent = only the deployment's own markets */
+  pushFeed?: { program: PublicKey; set: PublicKey; registrar?: PublicKey };
+  /** OpeningStake: holds a creator's opening stake until the market is resolved, or 7 days after a public notice (launcher/lock.ts). Launches use it only once the chain shows the known build of it (views/programs-now.ts). `fromSlot`: a token's market launched in this slot or later is listed only with such a stake in it;
+   *  absent = nothing is taken off a list. No program = launches make a plain deposit, as before */
+  openingStake?: { program: PublicKey; fromSlot?: bigint };
+  /** the three price servers that fill signed orders against the pools (lib/engine/addons/seat); absent = orders go through the wallet */
+  orderServers?: string[];
 }
 
 export interface AddonCapabilities {
   createMarket: boolean; // launcher
-  earnTranches: boolean; // senior / junior deposit + withdraw
-  stake: boolean; // buffer-pool stake (Toly InsuranceModule kind 1): needs the launcher (it pins the pool parameters)
-  custody: boolean; // position NFTs
   funding: boolean; // FeedRelay funding display
   leverageLimits: boolean; // RiskController display
-  bufferTranche: boolean; // BufferTranche staker panel
-  longTailVaultListed: boolean; // the manifest lists LongTailVault: the app shows "not available" (never a flow)
+  tokenMarkets: boolean; // anybody launches a market on a token: PushFeed + launcher + relay + risk controller
 }
 
 const pk = (v: unknown, what: string): PublicKey => {
@@ -68,14 +61,20 @@ const rec = (v: unknown, what: string): Rec => { if (!v || typeof v !== "object"
 const progId = (programs: Rec, name: string): PublicKey | undefined => (programs[name] == null ? undefined : pk(rec(programs[name], `programs.${name}`).id, `programs.${name}.id`));
 const single = (singletons: Rec, name: string): PublicKey | undefined => (singletons[name] == null ? undefined : pk(singletons[name], `singletons.${name}`));
 
+/** a slot written as a number or as digits; anything else is a manifest that nobody checked */
+const slotOf = (v: unknown, what: string): bigint | undefined => {
+  if (v === undefined || v === null) return undefined;
+  if ((typeof v === "number" && Number.isSafeInteger(v) && v >= 0) || (typeof v === "string" && /^\d{1,19}$/.test(v))) return BigInt(v);
+  throw new Error(`add-on manifest: ${what} must be a slot number`);
+};
+const stakeLock = (program: PublicKey | undefined, from: unknown, what: string): AddonDeployment["openingStake"] => { const fromSlot = slotOf(from, what); return program ? { program, ...(fromSlot === undefined ? {} : { fromSlot }) } : undefined; };
+
 /** Our add-ons from a stack manifest (schema percolator-lean-stack/1): programs.<name>.id, singletons, pythFeeds. Only the schema major is checked; unknown keys are ignored. */
 export function addonDeploymentFromStack(json: unknown): AddonDeployment {
   const j = rec(json, "manifest");
   if (j.schema !== STACK_SCHEMA) throw new Error(`stack manifest: schema "${String(j.schema)}" is not "${STACK_SCHEMA}"`);
   const programs = rec(j.programs, "programs"), singletons = rec(j.singletons ?? {}, "singletons");
-  const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller"), custody = progId(programs, "position_custody"), earn = progId(programs, "earn_tranche");
-  const btranche = progId(programs, "buffer_tranche"), ltv = progId(programs, "long_tail_vault");
-  const gateCfg = single(singletons, "betaGateCfg"), gateProg = progId(programs, "betagate");
+  const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller"), push = progId(programs, "push_feed"), pushSet = single(singletons, "pushSet");
   let pyth: AddonDeployment["pyth"];
   if (j.pythFeeds && typeof j.pythFeeds === "object") {
     const feeds: Record<string, PythFeed> = {};
@@ -86,26 +85,28 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     }
     pyth = { pushProgram: pk(j.pythPushProgram, "pythPushProgram"), receiver: j.pythReceiver == null ? undefined : pk(j.pythReceiver, "pythReceiver"), feeds };
   }
+  const lcfg = launcher && single(singletons, "launcherCfg"), older = Object.keys(singletons).filter((k) => /^launcherCfg./.test(k)).sort().flatMap((k) => { const x = single(singletons, k); return x && lcfg && !x.equals(lcfg) ? [x] : []; });
   return {
-    launcher: launcher ? { program: launcher, cfg: pk(singletons.launcherCfg, "singletons.launcherCfg"), feedRegistry: single(singletons, "launcherFeedRegistry") } : undefined,
+    // a launcher program whose canonical cfg is not listed yet is off (never a flow on an unknown cfg); a malformed one is refused
+    launcher: launcher && lcfg ? { program: launcher, cfg: lcfg, ...(older.length ? { older } : {}), feedRegistry: single(singletons, "launcherFeedRegistry") } : undefined,
     feedRelay: relay, relayRoot: single(singletons, "relayRoot"),
-    betaGate: gateCfg ? { program: gateProg, cfg: gateCfg } : undefined,
     pyth,
-    custody: custody ? { program: custody } : undefined,
-    earn: earn ? { program: earn } : undefined,
     risk: risk ? { program: risk } : undefined,
-    bufferTranche: btranche ? { program: btranche, pins: single(singletons, "btranchePins") } : undefined,
-    longTailVault: ltv ? { program: ltv } : undefined,
+    pushFeed: push && pushSet ? { program: push, set: pushSet, registrar: single(singletons, "relayRegistrar") } : undefined,
+    openingStake: stakeLock(progId(programs, "opening_stake"), j.openingStakeFromSlot, "openingStakeFromSlot"),
+    orderServers: orderServersOf(j.orderServers),
   };
 }
 
-/** The base Lean manifest (what `deploymentFromManifest` of @percolator/lean reads) out of a stack manifest: Toly's six programs, dex and mint come from its `legacy` block. Markets are created through the launcher, so none are listed. */
+/**
+ * The base Lean manifest out of a stack manifest: `deploymentFromManifest` of @percolator/lean reads the stack manifest as it is
+ * (`programs.<name>.id`, dex, mint, markets, maker), so this only checks the schema. A `legacy` block is never read.
+ */
 export function leanManifestFromStack(json: unknown): Rec {
   const j = rec(json, "manifest");
   if (j.schema !== STACK_SCHEMA) throw new Error(`stack manifest: schema "${String(j.schema)}" is not "${STACK_SCHEMA}"`);
-  const l = rec(j.legacy, "legacy");
-  return { abi: "v2", commit: l.commit, cluster: j.network, percolator: l.percolator, oracleAdapter: l.oracleAdapter, rewardModule: l.rewardModule,
-    insuranceModule: l.insuranceModule, oracleAmmMatcher: l.oracleAmmMatcher, percolatorVault: l.percolatorVault, dex: l.dex, usdc: l.usdc, markets: {} };
+  rec(j.programs, "programs");
+  return j;
 }
 
 /**
@@ -116,7 +117,8 @@ export function checkedAddonDeployment(json: unknown, cluster: LeanCluster = lea
   assertManifestCluster(json, cluster);
   const d = addonDeploymentFromManifest(json);
   assertAddonPin(d, cluster);
-  return d;
+  const servers = orderServersFromEnv(process.env.NEXT_PUBLIC_LEAN_ORDER_SERVERS);
+  return servers ? { ...d, orderServers: servers } : d;
 }
 
 export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
@@ -124,31 +126,22 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
   if (isStackManifest(json)) return addonDeploymentFromStack(json);
   const j = json as Record<string, unknown>;
   return {
-    launcher: opt(j.launcher, (x) => ({ program: pk(x.program, "launcher.program"), cfg: pk(x.cfg, "launcher.cfg"), feedRegistry: x.feedRegistry == null ? undefined : pk(x.feedRegistry, "launcher.feedRegistry") })),
+    launcher: opt(j.launcher, (x) => ({ program: pk(x.program, "launcher.program"), cfg: pk(x.cfg, "launcher.cfg"), ...(Array.isArray(x.older) && x.older.length ? { older: x.older.map((c, i) => pk(c, `launcher.older[${i}]`)) } : {}), feedRegistry: x.feedRegistry == null ? undefined : pk(x.feedRegistry, "launcher.feedRegistry") })),
     feedRelay: j.feedRelay == null ? undefined : pk(j.feedRelay, "feedRelay"),
     relayRoot: j.relayRoot == null ? undefined : pk(j.relayRoot, "relayRoot"),
-    betaGate: opt(j.betaGate, (x) => ({ program: x.program == null ? undefined : pk(x.program, "betaGate.program"), cfg: pk(x.cfg, "betaGate.cfg") })),
-    tranches: Array.isArray(j.tranches)
-      ? j.tranches.map((t: Record<string, unknown>, i) => ({ program: pk(t.program, `tranches[${i}].program`), cfg: pk(t.cfg, `tranches[${i}].cfg`), label: typeof t.label === "string" ? t.label : undefined }))
-      : undefined,
-    custody: opt(j.custody, (x) => ({ program: pk(x.program, "custody.program") })),
-    earn: opt(j.earn, (x) => ({ program: pk(x.program, "earn.program") })),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),
-    bufferTranche: opt(j.bufferTranche, (x) => ({ program: pk(x.program, "bufferTranche.program"), pins: x.pins == null ? undefined : pk(x.pins, "bufferTranche.pins") })),
-    longTailVault: opt(j.longTailVault, (x) => ({ program: pk(x.program, "longTailVault.program") })),
+    pushFeed: opt(j.pushFeed, (x) => ({ program: pk(x.program, "pushFeed.program"), set: pk(x.set, "pushFeed.set"), registrar: x.registrar == null ? undefined : pk(x.registrar, "pushFeed.registrar") })),
+    openingStake: opt(j.openingStake, (x) => stakeLock(pk(x.program, "openingStake.program"), x.fromSlot, "openingStake.fromSlot")),
+    orderServers: orderServersOf(j.orderServers),
   };
 }
 
 export function addonCapabilities(d: AddonDeployment | null | undefined): AddonCapabilities {
   return {
     createMarket: !!d?.launcher,
-    earnTranches: !!d?.tranches?.length || !!d?.earn,
-    stake: !!d?.launcher,
-    custody: !!d?.custody,
     funding: !!d?.feedRelay || !!d?.launcher,
     leverageLimits: !!d?.risk,
-    bufferTranche: !!d?.bufferTranche,
-    longTailVaultListed: !!d?.longTailVault,
+    tokenMarkets: !!d?.pushFeed && !!d.launcher && !!d.feedRelay && !!d.risk,
   };
 }
 

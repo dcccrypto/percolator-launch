@@ -1,3 +1,5 @@
+import { PageLoading } from "@/components/lean/app/PageLoading";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 /**
@@ -6,6 +8,7 @@ import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
  * so navigation shows instant feedback without a layout jump on swap-in.
  */
 export default function DashboardLoading() {
+  if (isLeanEngine()) return <PageLoading />;
   return (
     <div className="min-h-[calc(100dvh-48px)] relative">
       <div className="relative mx-auto max-w-[1440px] space-y-4 px-4 py-6 lg:px-6">

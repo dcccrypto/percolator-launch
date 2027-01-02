@@ -49,7 +49,7 @@ import { ConnectButton } from "@/components/wallet/ConnectButton";
 function openPicker() {
   render(<ConnectButton />);
   const button = screen.getByTestId("wallet-connect");
-  expect(button.textContent).toBe("Connect Wallet");
+  expect(button.textContent).toBe("Connect wallet");
   fireEvent.click(button);
 }
 

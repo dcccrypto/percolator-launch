@@ -58,6 +58,24 @@ export function normalizePriceWsUrl(
   return null;
 }
 
+/**
+ * The live price stream (lib/live), a second socket with its own URL: LIVE_PRICE_WS_URL (server env, read per request), else NEXT_PUBLIC_LIVE_WS_URL. Same predicate as above, so what is served is what the CSP allows.
+ * Unset = no live stream: the page shows the chain's price, as before.
+ */
+export function resolveServerLiveWsUrl(env: Record<string, string | undefined>): string {
+  const opts = { allowLocalWs: env.NODE_ENV !== "production" };
+  return normalizePriceWsUrl(env.LIVE_PRICE_WS_URL, opts) ?? normalizePriceWsUrl(env.NEXT_PUBLIC_LIVE_WS_URL, opts) ?? "";
+}
+
+/** Browser: the live stream URL the server handed over, else the build-time NEXT_PUBLIC_LIVE_WS_URL, else "" (off). */
+export function getLiveWsUrl(): string {
+  if (typeof window !== "undefined") {
+    const cfg = (window as unknown as Record<string, unknown>)[PRICE_WS_RUNTIME_GLOBAL];
+    if (cfg && typeof cfg === "object" && typeof (cfg as { liveWsUrl?: unknown }).liveWsUrl === "string") return normalizePriceWsUrl((cfg as { liveWsUrl: string }).liveWsUrl) ?? "";
+  }
+  return normalizePriceWsUrl(process.env.NEXT_PUBLIC_LIVE_WS_URL) ?? "";
+}
+
 /** Server, per request. `env` is passed in so tests (and the middleware) say exactly what they read. */
 export function resolveServerPriceWsUrl(env: Record<string, string | undefined>): string {
   const opts = { allowLocalWs: env.NODE_ENV !== "production" };
@@ -65,8 +83,8 @@ export function resolveServerPriceWsUrl(env: Record<string, string | undefined>)
 }
 
 /** The body of /api/runtime-config: sets a frozen config object on window. `<` is escaped so it can't close a tag. */
-export function runtimeConfigScript(priceWsUrl: string): string {
-  const json = JSON.stringify({ priceWsUrl }).replace(/</g, "\\u003c");
+export function runtimeConfigScript(priceWsUrl: string, liveWsUrl = ""): string {
+  const json = JSON.stringify(liveWsUrl ? { priceWsUrl, liveWsUrl } : { priceWsUrl }).replace(/</g, "\\u003c");
   return `window[${JSON.stringify(PRICE_WS_RUNTIME_GLOBAL)}]=Object.freeze(${json});`;
 }
 

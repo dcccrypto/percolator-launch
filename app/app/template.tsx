@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { isLeanEngine } from "@/lib/engine/config";
 
 // Single motion owner for route transitions. Next.js remounts `template.tsx`
 // on every navigation (unlike layout.tsx, which persists across routes) — that
@@ -12,7 +13,8 @@ export default function Template({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    // the Lean app shows a page at once: a fade on every step of a terminal is only a wait
+    if (!el || isLeanEngine()) return;
 
     // Respect reduced-motion: render in place, no animation.
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -29,5 +31,5 @@ export default function Template({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
-  return <div ref={ref}>{children}</div>;
+  return <div ref={ref} className="h-full">{children}</div>;
 }

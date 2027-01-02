@@ -47,6 +47,11 @@ describe("#59: light-mode secondary text contrast", () => {
     expect(lightRatio).toBeGreaterThanOrEqual(darkRatio);
   });
 
+  it("--text-dim passes 4.5:1 on every surface, light and dark", () => {
+    for (const [name, theme] of [["light", light], ["dark", dark]] as const)
+      for (const bg of ["bg", "bg-elevated", "bg-surface", "panel-bg"]) expect(contrast(token(theme, "text-dim"), token(theme, bg)), `${name} ${bg}`).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("the grey steps stay ordered: secondary > muted > dim", () => {
     const bg = token(light, "bg");
     const [secondary, muted, dim] = ["text-secondary", "text-muted", "text-dim"].map((t) => contrast(token(light, t), bg));

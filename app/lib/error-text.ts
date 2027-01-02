@@ -27,3 +27,18 @@ export function errorText(e: unknown): string {
   }
   return String(e);
 }
+
+const REFUSED_AFTER_SIGNING = Symbol.for("percolator.refusedAfterSigning");
+/** Marks the error of a signed transaction the RPC refused for rate until the re-sends ran out (lib/tx.ts sendSignedBytes). Returns the same Error. */
+export function markRefusedAfterSigning(e: unknown): Error {
+  const err = e instanceof Error ? e : new Error(errorText(e));
+  Object.defineProperty(err, REFUSED_AFTER_SIGNING, { value: true, enumerable: false });
+  return err;
+}
+/** True when a retry would ask the user for a second signature only because the RPC was busy: say so and let the user press again. */
+export function isRefusedAfterSigning(e: unknown): boolean {
+  for (let cur: unknown = e, depth = 0; cur instanceof Error && depth < 5; cur = (cur as { cause?: unknown }).cause, depth++) {
+    if ((cur as unknown as Record<symbol, unknown>)[REFUSED_AFTER_SIGNING] === true) return true;
+  }
+  return false;
+}

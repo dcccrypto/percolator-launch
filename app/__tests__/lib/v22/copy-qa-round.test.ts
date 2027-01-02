@@ -288,15 +288,15 @@ describe("wiring (source-level, as the U-2 test does for the hooks)", () => {
     expect(src("app/trade/[slab]/RustPage.tsx")).toContain("<MultiAssetNotice show={isMultiAssetMarket(slabRaw)}");
   });
   it("item 3: the landing page and the market page take the burn copy from one module", () => {
-    expect(src("app/page.tsx")).toContain("ADMIN_BURN_COPY.landing");
+    expect(src("app/RustPage.tsx")).toContain("ADMIN_BURN_COPY.landing");
     const p = src("app/trade/[slab]/RustPage.tsx");
     expect(p).toContain("ADMIN_BURN_COPY.burned");
     expect(p).not.toMatch(/no one can change/i);
-    expect(src("app/page.tsx")).not.toMatch(/no one can change/i);
+    expect(src("app/RustPage.tsx")).not.toMatch(/no one can change/i);
   });
   it("items 6 + 7: the pages use the plain copy modules", () => {
     // Product review 2026-10-28: both now read through stakeCopy() (v2.2 wording when the flag is on).
-    expect(src("app/stake/page.tsx")).toContain("copy.risk.lead");
+    expect(src("app/stake/RustPage.tsx")).toContain("copy.risk.lead");
     expect(src("components/trade/AnalyticsDock.tsx")).toContain("stakeCopy().waterfallStakeNote");
     expect(src("components/create/StepControlRoom.tsx")).toContain("PAYOUT_RESERVE_COPY.readout");
     expect(src("components/create/LaunchSuccess.tsx")).not.toMatch(/counterparty backing|both domains/i);

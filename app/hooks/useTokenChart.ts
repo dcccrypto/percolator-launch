@@ -104,6 +104,8 @@ function mergeCandles(...batches: CandleData[][]): CandleData[] {
   return Array.from(byTimestamp.values()).sort((a, b) => a.timestamp - b.timestamp);
 }
 
+const defaultGet = (url: string): Promise<Response> => fetch(url);
+
 /**
  * PERC-512: Hook that fetches external OHLCV candle data for a Solana token.
  *
@@ -120,7 +122,11 @@ export function useTokenChart(
   slabAddress?: string | null,
   /** The route that serves the bars (same answer shape); the Lean markets read the index route. */
   basePath: string = "/api/chart",
+  /** how a page of bars is asked for: a Lean market shares the request with its chart (lib/tv/lean/early.ts) */
+  get: (url: string) => Promise<Response> = defaultGet,
 ): UseTokenChartResult {
+  const getRef = useRef(get);
+  getRef.current = get;
   const slab = slabAddress ?? "";
   const slabRef = useRef(slab);
   slabRef.current = slab;
@@ -189,9 +195,17 @@ export function useTokenChart(
         setStatus("success");
         setError(null);
       } else {
+        // The bars on hand belong to another token or timeframe: they go at once, not when the new ones arrive.
+        // Else one token's 24 h high and low stand beside another's price, and loadOlder pages back from the wrong series.
+        const others = lastGoodKeyRef.current !== key && candlesRef.current.length > 0;
+        if (others) {
+          candlesRef.current = [];
+          setCandles([]);
+          setPoolAddress(null);
+        }
         // Don't flip to loading on a repoll that already has candles — keep
         // showing them to avoid flicker every 60s. Only the very first fetch for a key sees "loading".
-        setStatus((prev) => (prev === "success" ? "success" : "loading"));
+        setStatus((prev) => (prev === "success" && !others ? "success" : "loading"));
         setError(null);
       }
 
@@ -199,7 +213,7 @@ export function useTokenChart(
       const url = `${basePath}/${mint}?timeframe=${apiTf}&aggregate=${aggregate}&limit=${limit}${venueQs()}`;
 
       try {
-        const res = await fetch(url);
+        const res = await getRef.current(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
 

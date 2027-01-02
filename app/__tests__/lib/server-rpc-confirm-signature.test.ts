@@ -125,11 +125,11 @@ describe('confirmServerSignature', () => {
       ServerSignatureTimeoutError,
     );
 
-    // 1.5s initial sleep + 5s bounded poll + 1.5s loop sleep +
-    // 2s bounded final check = <= 10s total under fake timers.
+    // 0.5s initial sleep + 5s bounded poll + 0.5s loop sleep + 1s poll cut
+    // at the deadline + 2s bounded final check = <= 10s total under fake timers.
     await vi.advanceTimersByTimeAsync(10_000);
     await assertion;
 
-    expect(getSignatureStatus).toHaveBeenCalledTimes(2);
+    expect(getSignatureStatus).toHaveBeenCalledTimes(3);
   });
 });

@@ -23,6 +23,7 @@
  */
 import { ACCOUNT_KIND, LAYOUTS_BY_VERSION, SAME_VERSION_MARKET_ROWS, WRAPPER_ACCOUNT_MAGIC, knownVersionedMarketLength, readWrapperHeader, resolveMarketGeometry } from "./sdk/layout";
 import { staleResolveStatusV22 } from "./stale-resolve";
+import { slotMs } from "@/lib/engine/slot-time";
 
 export type MarketLifecycleState = "live" | "stale" | "settling" | "settled" | "retired";
 
@@ -49,9 +50,6 @@ const CFG_LAST_GOOD_ORACLE_SLOT = 152;
 /** Engine `MarketMode` bytes. */
 const MODE_LIVE = 0;
 const MODE_RESOLVED = 1;
-
-/** Seconds per slot used for time copy (400 ms), the same figure lib/v22/stale-resolve.ts uses. */
-export const LIFECYCLE_SLOT_SECONDS = 0.4;
 
 export interface MarketLifecycleFields {
   /** Account kind byte: 1 market, 8 CloseSlab tombstone. */
@@ -160,7 +158,7 @@ export function formatStoppedAt(ms: number, nowMs: number): string {
 
 /** Wall-clock estimate of when the last good price landed, from its age in slots at `nowMs`. */
 export function stoppedAtMs(ageSlots: bigint, nowMs: number): number {
-  return nowMs - Math.round(Number(ageSlots) * LIFECYCLE_SLOT_SECONDS * 1000);
+  return nowMs - Number(ageSlots) * slotMs();
 }
 
 export const LIFECYCLE_LABELS: Record<MarketLifecycleState, string> = {

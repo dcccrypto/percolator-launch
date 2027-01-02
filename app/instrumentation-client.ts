@@ -3,6 +3,7 @@
 import * as Sentry from "@sentry/nextjs";
 import { buildSentryOptions, scrubEvent } from "./lib/obs/scrub";
 import { installClientErrorReporter } from "./lib/obs/client-error-browser";
+import { countStep } from "./lib/obs/steps";
 
 const opts = buildSentryOptions({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
@@ -21,5 +22,7 @@ if (opts) {
 
 // Fallback while Sentry refuses events (free quota used up): our own server log. Inert unless NEXT_PUBLIC_LEAN_ERROR_FALLBACK=1 at build time.
 installClientErrorReporter();
+// where visitors stop (lib/obs/steps.ts): the first step is that the app was opened
+countStep("page");
 
 export const onRouterTransitionStart = opts ? Sentry.captureRouterTransitionStart : () => {};

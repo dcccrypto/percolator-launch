@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("home page loss-order claim", () => {
-  const src = readFileSync(resolve(process.cwd(), "app/page.tsx"), "utf8");
+  const src = readFileSync(resolve(process.cwd(), "app/RustPage.tsx"), "utf8");
 
   it("does not promise that losses never reach other traders", () => {
     expect(src).not.toMatch(/never other traders/i);

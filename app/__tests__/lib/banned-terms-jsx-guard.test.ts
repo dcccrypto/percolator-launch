@@ -32,7 +32,7 @@ function tsx(dir: string, out: string[] = []): string[] {
 }
 
 /** Attributes that never render as text. */
-const NON_TEXT_ATTR = /^(className|class|href|src|srcSet|key|id|type|role|style|target|rel|fill|stroke|d|viewBox|xmlns|name|value|htmlFor|as|mode|variant|size|tone|side|kind|align|method|action|inputMode|autoComplete|pattern|accept|dir|lang|media|sizes|loading|decoding|referrerPolicy|crossOrigin|strokeLinecap|strokeLinejoin|strokeWidth|fillRule|clipRule|gradientUnits|transform|points|x|y|cx|cy|r|rx|ry|width|height|offset|stopColor|preserveAspectRatio|prefix|suffix|icon|slab|symbol|mintAddress|mainnetCa|highlight|data|testId|legacyTestId|data-.*|aria-(?!label).*|on[A-Z].*)$/;
+const NON_TEXT_ATTR = /^(className|class|href|src|srcSet|key|id|type|role|style|target|rel|fill|stroke|d|viewBox|xmlns|name|value|htmlFor|as|mode|variant|size|tone|side|kind|align|method|action|inputMode|autoComplete|pattern|accept|dir|lang|media|sizes|loading|decoding|referrerPolicy|crossOrigin|strokeLinecap|strokeLinejoin|strokeWidth|fillRule|clipRule|gradientUnits|transform|points|x|y|cx|cy|r|rx|ry|width|height|offset|stopColor|preserveAspectRatio|prefix|suffix|icon|slab|symbol|mintAddress|mainnetCa|highlight|data|testid|testId|legacyTestId|data-.*|aria-(?!label).*|on[A-Z].*)$/;
 
 /**
  * Visible strings of a .tsx source, parsed with the TypeScript compiler (comments never count):

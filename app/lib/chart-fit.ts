@@ -59,3 +59,11 @@ export function shouldFitViewport(input: FitDecisionInput): boolean {
     input.prevFitData !== input.nextFitData
   );
 }
+
+/** a candle this wide can be read; the whole history (about 1,000 bars) would draw each one a pixel wide */
+export const OPENING_BAR_PX = 8;
+/** the bars a chart opens on: the newest ones that fit at a readable width, with a little room on the right. null = fewer than that, show all */
+export function openingRange(bars: number, widthPx: number): { from: number; to: number } | null {
+  const fit = Math.floor(widthPx / OPENING_BAR_PX);
+  return fit > 0 && bars > fit ? { from: bars - fit + 4, to: bars + 4 } : null;
+}

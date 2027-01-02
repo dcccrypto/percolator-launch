@@ -2,6 +2,7 @@
 
 import { FC, useEffect, useState, type ReactNode } from "react";
 import { usePrivyBridge } from "@/hooks/usePrivyBridge";
+import { isLeanEngine } from "@/lib/engine/config";
 import { Modal } from "@/components/ui/Modal";
 
 const WAITLIST_URL = "https://percolator.trade/waitlist";
@@ -116,25 +117,28 @@ export const AccountSecurityModal: FC<AccountSecurityModalProps> = ({ onClose, w
           </dl>
         </Row>
 
-        <Row title="Referral code" testId="account-referral">
-          {refCode === undefined ? (
-            <p className="mt-1 text-[12px] text-[var(--text-muted)]">Loading…</p>
-          ) : refCode ? (
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[14px] text-[var(--text)]">{refCode}</span>
-              <SmallButton onClick={() => copy("code", refCode)}>{copied === "code" ? "Copied" : "Copy code"}</SmallButton>
-              <SmallButton onClick={() => copy("link", `${REFERRAL_LINK_BASE}${refCode}`)}>{copied === "link" ? "Copied" : "Copy link"}</SmallButton>
-            </div>
-          ) : (
-            <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-              Your referral code is on your{" "}
-              <a href={WAITLIST_URL} target="_blank" rel="noreferrer" className="text-[var(--accent-text)] hover:text-[var(--accent)]">
-                waitlist page
-              </a>
-              .
-            </p>
-          )}
-        </Row>
+        {/* an open devnet has no waitlist to send anybody to: there the row stands only for a code that is here */}
+        {isLeanEngine() && !refCode ? null : (
+          <Row title="Referral code" testId="account-referral">
+            {refCode === undefined ? (
+              <p className="mt-1 text-[12px] text-[var(--text-muted)]">Loading…</p>
+            ) : refCode ? (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[14px] text-[var(--text)]">{refCode}</span>
+                <SmallButton onClick={() => copy("code", refCode)}>{copied === "code" ? "Copied" : "Copy code"}</SmallButton>
+                <SmallButton onClick={() => copy("link", `${REFERRAL_LINK_BASE}${refCode}`)}>{copied === "link" ? "Copied" : "Copy link"}</SmallButton>
+              </div>
+            ) : (
+              <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
+                Your referral code is on your{" "}
+                <a href={WAITLIST_URL} target="_blank" rel="noreferrer" className="text-[var(--accent-text)] hover:text-[var(--accent-text)]">
+                  waitlist page
+                </a>
+                .
+              </p>
+            )}
+          </Row>
+        )}
 
         <Row
           title={

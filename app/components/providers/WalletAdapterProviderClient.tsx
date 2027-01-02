@@ -23,13 +23,12 @@ import { Connection, Transaction } from "@solana/web3.js";
 // bs58 v6: default export is the codec object
 import _bs58 from "bs58";
 import { getConfig } from "@/lib/config";
-import { walletAdapterNetwork } from "@/lib/wallet-adapter-network";
+import { ANDROID_WALLET_LINK, walletAdapterNetwork, walletEndpoint } from "@/lib/wallet-adapter-network";
 import { WalletApiContext, type WalletApi } from "@/hooks/walletApiContext";
 import { useConnectionCompat } from "@/hooks/useWalletCompat";
-import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { guardSign, noteBlockhash, SIGN_CHAIN_DEVNET } from "@/lib/v22/sign-guard";
 import { markNotBroadcast, sendMayHaveBroadcast } from "@/lib/tx";
-import { chainSignerNote, standardDevnetSigner } from "@/lib/v22/standard-sign";
+import { assertForDevnet, chainSignerNote, standardDevnetSigner } from "@/lib/v22/standard-sign";
 
 const bs58 = _bs58 as { decode(str: string): Uint8Array };
 
@@ -37,9 +36,12 @@ interface Props {
   children: ReactNode;
 }
 
+/** the wallet used last is connected again, but not the link that cannot sign (lib/wallet-adapter-network.ts); read on each load, so it must stay the same function */
+const notAndroidLink = async (a: { name: string }): Promise<boolean> => a.name !== ANDROID_WALLET_LINK;
+
 export const WalletAdapterProviderClient: FC<Props> = ({ children }) => {
   const endpoint = useMemo(() => {
-    return getConfig().rpcUrl || "https://api.devnet.solana.com";
+    return walletEndpoint(getConfig().rpcUrl || "https://api.devnet.solana.com", getConfig().network);
   }, []);
 
   const wallets = useMemo(
@@ -63,7 +65,7 @@ export const WalletAdapterProviderClient: FC<Props> = ({ children }) => {
 
   return (
     <ConnectionProvider endpoint={endpoint}>
-      <SolanaWalletProvider wallets={wallets} autoConnect>
+      <SolanaWalletProvider wallets={wallets} autoConnect={notAndroidLink}>
         <AdapterWalletApiBridge>{children}</AdapterWalletApiBridge>
       </SolanaWalletProvider>
     </ConnectionProvider>
@@ -92,15 +94,17 @@ const AdapterWalletApiBridge: FC<{ children: ReactNode }> = ({ children }) => {
   const { connection: appConnection } = useConnectionCompat();
 
   // v2.2 QA NB-2: every signature goes through guardSign (devnet genesis + blockhash origin, logged), and Wallet
-  // Standard wallets are told the chain. Flag off: guardSign is a pass-through and no chain signer is built.
+  // Standard wallets are told the chain. Flag off: guardSign is a pass-through. The chain is told on EVERY devnet build, flag or not: a wallet
+  // that is not told previews the transaction on the network it stands on, and for most people that is Mainnet, where our programs do not exist.
   // The decision is taken PER REQUEST from the live adapter (`adapter.wallet.accounts` is a live getter): it used to be
   // memoised on [wallet, publicKey], i.e. frozen at connect time, so a wallet whose accounts were (re)listed later
   // (autoConnect before the Standard wallet registered, a `change` event) kept the stale answer for the whole session.
   const adapterRef = useRef<{ adapter: unknown; publicKey: typeof publicKey }>({ adapter: wallet?.adapter, publicKey });
   adapterRef.current = { adapter: wallet?.adapter, publicKey };
   const decideChain = useCallback((): { chainSigner: ReturnType<typeof standardDevnetSigner>; note: string | undefined } => {
-    if (!isDevnetV22Enabled()) return { chainSigner: null, note: undefined };
+    if (getConfig().network !== "devnet") return { chainSigner: null, note: undefined };
     const { adapter, publicKey: pk } = adapterRef.current;
+    assertForDevnet(adapter, pk);
     return { chainSigner: standardDevnetSigner(adapter, pk), note: chainSignerNote(adapter, pk) };
   }, []);
   const guarded = useMemo(

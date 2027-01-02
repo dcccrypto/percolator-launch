@@ -42,10 +42,10 @@ describe("the hook hands the page the flag of the LATEST read", () => {
     await waitFor(() => expect(listIncomplete(result.current.items)).toBe(false));
   });
 });
-describe("an unlisted market left out because its position could not be read", () => {
+describe("an unlisted market left out because its seat could not be read", () => {
   it("replaces an equal (empty) list from a read that showed none", async () => {
     const market = Keypair.generate().publicKey;
-    reads.hidden = (n) => [{ address: market, unlisted: true, position: null, positionUnknown: n > 0 }];
+    reads.hidden = (n) => [{ address: market, unlisted: true, position: null, bySeat: true, walletUnknown: n > 0 }];
     const { result } = renderHook(() => useMarketLimits(ctx, me, 600_000), { wrapper });
     await waitFor(() => expect(result.current.items).toEqual([]));
     expect(feedUnchecked(result.current.items, market.toBase58())).toBe(false);

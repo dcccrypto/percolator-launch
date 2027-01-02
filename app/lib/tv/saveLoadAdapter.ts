@@ -135,7 +135,8 @@ export class LocalStorageSaveLoadAdapter implements TvSaveLoadAdapter {
     let list = this.index().filter((r) => r.id !== id);
     list.push(record);
     if (list.length > MAX_STORED_CHARTS) {
-      list.sort((a, b) => a.timestamp - b.timestamp);
+      // the per-market autosaves go first, oldest first; a layout the user named stays
+      list.sort((a, b) => Number(!a.id.startsWith("slab:")) - Number(!b.id.startsWith("slab:")) || a.timestamp - b.timestamp);
       const evicted = list.slice(0, list.length - MAX_STORED_CHARTS);
       for (const r of evicted) this.s.removeItem(chartKey(r.id));
       list = list.slice(list.length - MAX_STORED_CHARTS);

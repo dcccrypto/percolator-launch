@@ -1,4 +1,5 @@
 import { MAX_PRICE_E6 } from "@/lib/oraclePrice";
+import { slotMs } from "./engine/slot-time";
 
 /**
  * Normalize token decimals received across typed and untyped data boundaries.
@@ -180,6 +181,15 @@ export function formatMarkPrice(priceUsd: number | null | undefined, fallback = 
 }
 
 /**
+ * The price limit of an order (6 decimals), in the digits of formatMarkPrice but never stricter than what was signed: a buy's limit is rounded up, a sell's down.
+ */
+export function limitPriceText(atoms: bigint, buys: boolean): string {
+  const v = Number(atoms) / 1e6, text = formatMarkPrice(v), shown = Number(text.replace(/[^0-9.]/g, "")), step = 10 ** -(text.split(".")[1]?.length ?? 0);
+  if (!(buys ? shown < v : shown > v)) return text;
+  return formatMarkPrice(buys ? shown + step : shown - step, text);
+}
+
+/**
  * Derive a lightweight-charts `priceFormat: { type: 'price', precision, minMove }`
  * pair from a reference price, mirroring formatMarkPrice's magnitude bands.
  *
@@ -320,15 +330,15 @@ export function formatStatValue(
  * @returns Human-readable duration (e.g. "30s", "5.2m", "2.1h") or "—" if inputs invalid
  *
  * @example
- * formatSlotAge(1000n, 990n) // → "4s" (10 slots / 2.5 slots-per-sec)
- * formatSlotAge(1000n, 750n) // → "1.7m" (250 slots / 2.5 slots-per-sec)
+ * formatSlotAge(1000n, 990n) // → "4s" (10 slots at 0.4 s, until the chain has told its own)
+ * formatSlotAge(1000n, 750n) // → "1.7m" (250 slots at 0.4 s)
  * formatSlotAge(null, 500n) // → "—"
  */
 export function formatSlotAge(currentSlot: bigint | null | undefined, targetSlot: bigint | null | undefined): string {
   if (currentSlot == null || targetSlot == null) return "—";
   const diff = currentSlot - targetSlot;
   if (diff <= 0n) return "0s";
-  const seconds = Number(diff) / 2.5;
+  const seconds = (Number(diff) * slotMs()) / 1000;
   if (seconds < 60) return `${seconds.toFixed(0)}s`;
   if (seconds < 3600) return `${(seconds / 60).toFixed(1)}m`;
   return `${(seconds / 3600).toFixed(1)}h`;
