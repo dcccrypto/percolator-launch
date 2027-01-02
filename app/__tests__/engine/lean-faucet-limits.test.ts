@@ -145,6 +145,17 @@ describe("durable faucet limits", () => {
     } finally { delete process.env.LEAN_FAUCET_USDC_UNITS; }
   });
 
+  it("the answer to a wallet that holds enough also says that there is one claim a day: spending does not open a second one", async () => {
+    const w = Keypair.generate().publicKey.toBase58(), m = capture();
+    process.env.LEAN_FAUCET_USDC_UNITS = "1000";
+    try {
+      expect(await claim(conn(), key, w, mint.toBase58(), m.send, NOW, { durable: true, ip: null })).toMatchObject({ ok: true });
+      resetFaucetLimiter(); // another instance: it knows this day's claim only by the chain
+      const r = await claim(conn({ held: new Map([[w, 1_000_000_000n]]) }), key, w, mint.toBase58(), m.send, NOW + 1, { durable: true, ip: null });
+      expect(r).toMatchObject({ ok: false, status: 429, error: expect.stringContaining("one claim a day for each wallet") });
+    } finally { delete process.env.LEAN_FAUCET_USDC_UNITS; }
+  });
+
   it("a refused claim frees the wallet's slot (it can claim as soon as the reason is gone)", async () => {
     const w = wal(); const m = capture();
     const busy = Array.from({ length: 60 }, () => grant(null, 10 * MIN));
