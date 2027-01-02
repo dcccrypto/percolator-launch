@@ -1,9 +1,9 @@
-import { PageLoading } from "@/components/lean/app/PageLoading";
+import { PortfolioFrame } from "@/components/lean/app/PortfolioFrame";
 import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 export default function PortfolioLoading() {
-  if (isLeanEngine()) return <PageLoading what="Your portfolio is loading." />;
+  if (isLeanEngine()) return <PortfolioFrame />;
   return (
     <div className="min-h-[calc(100dvh-48px)] relative">
       <div className="absolute inset-x-0 top-0 h-48 bg-grid pointer-events-none" />

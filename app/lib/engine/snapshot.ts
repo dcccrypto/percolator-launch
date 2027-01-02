@@ -330,11 +330,15 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
 export const HELD_KEY = "lean-held", HELD_ATTR = "data-held";
 const HELD = `try{if(localStorage.getItem(${js(HELD_KEY)}))document.documentElement.setAttribute(${js(HELD_ATTR)},"")}catch(e){}`;
 
+/** set on <html> where this browser remembers no wallet (the wallet library's own key): nothing will connect by itself, and /portfolio's first picture may say so (PortfolioFrame). Privy keeps its own record: never set there */
+export const NO_WALLET_ATTR = "data-no-wallet";
+const noWallet = (): string => (process.env.NEXT_PUBLIC_PRIVY_APP_ID ? "" : `try{if(!localStorage.getItem("walletName"))document.documentElement.setAttribute(${js(NO_WALLET_ATTR)},"")}catch(e){}`);
+
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
 export function bootScript(manifestUrl: string | undefined): string {
   // `c` in the script, for the funds: `no-cache` = the server answers for them in this load. Their age is counted from the answer's own headers, and those of a stored answer are old ones
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
   // a time limit: a request that never ends would hold the page's first reads back for good
-  return `${HELD}try{var g=function(u,c){var o=c?{cache:c}:{};if(window.AbortSignal&&AbortSignal.timeout)o.signal=AbortSignal.timeout(8000);return(o.cache||o.signal?fetch(u,o):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
+  return `${HELD}${noWallet()}try{var g=function(u,c){var o=c?{cache:c}:{};if(window.AbortSignal&&AbortSignal.timeout)o.signal=AbortSignal.timeout(8000);return(o.cache||o.signal?fetch(u,o):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
     + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={t0:Date.now(),stats:/^\\/markets\\/?$/.test(location.pathname)?g(${js(STATS_PATH)}):0,bars:t?g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||"")):0,trend:/^\\/create\\/?$/.test(location.pathname)?g(${js(QUALIFYING_PATH)}):0,head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,funds:/^\\/stake\\/?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?funds=1")},"no-cache"):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
 }
