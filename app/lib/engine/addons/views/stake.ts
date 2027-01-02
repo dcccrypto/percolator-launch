@@ -40,7 +40,7 @@ export async function readFunds(ctx: AddonsContext, markets: readonly PublicKey[
   let unread = 0;
   const seen = markets.flatMap((key, i) => {
     const a = accounts[i];
-    try { if (!a || !a.owner.equals(programs.percolator)) return []; const m = parseMarket(Buffer.from(a.data)); return m.bufferAuth ? [{ key, data: a.data, m, at: m.bufferAuth }] : []; } catch { unread++; return []; }
+    try { if (!a || !a.owner.equals(programs.percolator)) return []; const m = parseMarket(Buffer.from(a.data)); return m.bufferAuth && /* a market of another exchange has no fund of this site, and no later read changes that */ m.dex.equals(dex) ? [{ key, data: a.data, m, at: m.bufferAuth }] : []; } catch { unread++; return []; }
   });
   const pools = await read(seen.map((s) => s.at));
   const records = rows.flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return isOurs(cfgs, rec) ? [{ rec, record: r.pubkey }] : []; } catch { return []; } });

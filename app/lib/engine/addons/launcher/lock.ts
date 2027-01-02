@@ -6,8 +6,9 @@
  */
 import { PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram, TransactionInstruction, type AccountMeta } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createApproveInstruction } from "@solana/spl-token";
-import { STATUS, companions, parseInsPool, parseMarket, parseModuleInsReceipt, type Market } from "@percolator/lean";
+import { STATUS, companions, discoverPortfolios, parseInsPool, parseMarket, parseModuleInsReceipt, type Market } from "@percolator/lean";
 import type { AddonsContext } from "../context";
+import { scanning } from "../../scan";
 import { clockSecs, lockOf as noticeOf } from "../views/lock";
 import { isOurs, launcherRecordRows, ourCfgs, recordOfNow, userMarketsOf } from "./reads";
 
@@ -83,9 +84,17 @@ export function stakeFree(m: { key: PublicKey; account: Account }, cfg: Account,
 const same = (a: Uint8Array, i: number, b: Uint8Array, j: number, n: number): boolean => a.length >= i + n && b.length >= j + n && a.subarray(i, i + n).every((x, k) => x === b[j + k]);
 
 /** a stake in a lock as the chain shows it now */
-export interface Held { lock: Lock; free: Free; market: Market | null; /** the creator never made settings for a pool in this market */ unopened: boolean; /** its receipt's shares, and of them those that are asked for */ shares: bigint; asked: bigint }
+export interface Held { lock: Lock; free: Free; market: Market | null; /** nothing shows that the creator opened this market: no settings for a pool in it, and no vault's account */ unopened: boolean; /** ... and both were answered: only then is the shorter wait given (my-money.ts endAfter) */ sure: boolean; /** it got a price after the stake went in */ priced: boolean; /** its receipt's shares, and of them those that are asked for */ shares: bigint; asked: bigint }
 /** has the owner of `cfg`'s address made settings for a pool there? An account that only belongs to the program proves nothing: anybody can leave an empty one at any wallet's address (views/opening-stake.ts) */
 export const hasPool = (cfg: Account, risk: PublicKey): boolean => !!cfg?.owner.equals(risk) && [0x50, 0x4c, 0x52, 0x43].every((x, i) => cfg.data[i] === x);
+/**
+ * Has the creator's controller a vault's account in this market? The opening makes it (InitRisk), under an address of the controller's that comes from the market and the creator, so only the controller can put
+ * one there. Asked beside the settings account: the market's own account says nothing of an opening, InitRisk cannot write it. Null: the list was not answered
+ */
+export async function hasVault(ctx: Pick<AddonsContext, "conn" | "lean">, risk: PublicKey, market: PublicKey, creator: PublicKey): Promise<boolean | null> {
+  const owner = RC.deriveRcPda(risk, RC.deriveRiskCfg(risk, market, creator)[0])[0];
+  try { return (await discoverPortfolios(scanning(ctx.conn), ctx.lean.deployment.programs.percolator, { owner })).length > 0; } catch { return null; }
+}
 /**
  * The stakes that these creators have in the locks of these markets: read by address, never from a list of the program's accounts, so nothing is missing because a list came back short.
  * Only a lock that counts for the market that is there now is returned. A read that fails throws: it is not "none".
@@ -96,13 +105,18 @@ export async function readHeld(ctx: AddonsContext, of: readonly { market: Public
   const at = of.map((x) => stakeLockOf(o.program, x.market, x.creator)), first = await get(at), locks = at.flatMap((k, i) => { const l = readLock(ctx, k, first[i]); return l && l.market.equals(of[i]!.market) && l.creator.equals(of[i]!.creator) ? [l] : []; });
   if (!locks.length) return [];
   const [clock, ...rest] = await get([SYSVAR_CLOCK_PUBKEY, ...locks.flatMap((l) => [l.market, l.receipt, RC.deriveRiskCfg(o.controller, l.market, l.creator)[0]])]), now = clockSecs(clock?.data), core = ctx.lean.deployment.programs;
-  return locks.flatMap((lock, i): Held[] => {
+  const out = locks.flatMap((lock, i): Held[] => {
     const [ma, ra, ca] = [rest[3 * i], rest[3 * i + 1], rest[3 * i + 2]], account = ma?.owner.equals(core.percolator) && ma.data.length ? ma : null;
     let market: Market | null = null; try { market = account ? parseMarket(Buffer.from(account.data)) : null; } catch { market = null; }
     if (!market || !market.dex.equals(ctx.lean.deployment.dex) || !lockedIn(lock, { key: lock.market, marketId: market.marketId, bufferAuth: market.bufferAuth }, lock.creator) || !ra?.owner.equals(core.insuranceModule)) return [];
-    const { shares, pendingWithdrawShares, owner } = parseModuleInsReceipt(Buffer.from(ra.data)); if (!owner.equals(lock.address)) return [];
-    return [{ lock, market, shares, asked: pendingWithdrawShares, unopened: !hasPool(ca, o.controller), free: stakeFree({ key: lock.market, account }, ca, o.controller, now) }];
+    const { shares, pendingWithdrawShares, owner, lastDepositSlot } = parseModuleInsReceipt(Buffer.from(ra.data)); if (!owner.equals(lock.address)) return [];
+    return [{ lock, market, shares, asked: pendingWithdrawShares, unopened: !hasPool(ca, o.controller), sure: false, priced: market.lastOracleSlot > lastDepositSlot, free: stakeFree({ key: lock.market, account }, ca, o.controller, now) }];
   });
+  return Promise.all(out.map(async (h): Promise<Held> => {
+    const vault = h.unopened ? await hasVault(ctx, o.controller, h.lock.market, h.lock.creator) : true;
+    if (!h.unopened || vault !== true) return { ...h, sure: vault === false };
+    const { noPool: _, ...free } = h.free; return { ...h, unopened: false, free }; // the vault's account is there: the market was opened
+  }));
 }
 /** the markets of our launcher that this wallet made: where its locks can be */
 const launchedBy = async (ctx: AddonsContext, creator: PublicKey): Promise<{ market: PublicKey; creator: PublicKey }[]> => {

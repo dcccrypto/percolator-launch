@@ -47,9 +47,9 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
 /**
  * a part of a loss buffer. `lock`: the wallet's opening stake, which the program holds (launcher/lock.ts Free). `end`: the date of the notice that was given for its pool, chain time; null = none.
  * `amount`: what went in. `ends`: what stands between it and the end of the market, where nobody else may ever do it (seat/plans.ts planStakeEnd)
- * `unopened`: the stake is in the lock of a market that was never opened; `endsIn`: slots until its creator may end it, while nobody is in it and it gets no price
+ * `unopened`: the stake is in the lock of a market that was never opened; `endsIn`: slots until its creator may end it, while nobody is in it and it gets no price; `priced`: it got a price after the stake went in; `unchecked`: its vault's account could not be asked for, so it may have been opened
  */
-export type HeldStake = Stake & { lock?: Free & { amount: bigint; ends?: StakeEnd }; unopened?: { endsIn?: bigint }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
+export type HeldStake = Stake & { lock?: Free & { amount: bigint; ends?: StakeEnd }; unopened?: { endsIn?: bigint; priced?: true; unchecked?: true }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
 export type StakeEnd = "end" | "settle";
 /** nobody has a position in this market or waits for a gain from one */
 export const nobodyIn = (m: Market): boolean => !m.activeLegs && !m.oiLong && !m.oiShort && !m.rawBasisLong && !m.rawBasisShort && m.realizedPool >= m.totalPosPnl;
@@ -67,10 +67,10 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
   const read = async (key: PublicKey, held?: Held): Promise<HeldStake[]> => {
     try {
       const { stake } = await readStake(conn, keys, key); if (!held) return [stake];
-      const m = held.market, ends = m && held.free.at !== "free" ? stakeEnd(m, stake.pool.slot, held.unopened) : undefined;
+      const m = held.market, ends = m && held.free.at !== "free" ? stakeEnd(m, stake.pool.slot, held.sure) : undefined;
       // said before it is due: only of a market that the shorter wait is for
-      const endsIn = held.unopened && !ends && m?.status === STATUS.ACTIVE && nobodyIn(m) ? m.lastOracleSlot + endAfter(m, true) + 1n - stake.pool.slot : undefined;
-      return [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) }, ...(held.unopened ? { unopened: endsIn === undefined ? {} : { endsIn } } : {}) }];
+      const endsIn = held.sure && !ends && m?.status === STATUS.ACTIVE && nobodyIn(m) ? m.lastOracleSlot + endAfter(m, true) + 1n - stake.pool.slot : undefined;
+      return [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) }, ...(held.unopened ? { unopened: { ...(endsIn === undefined ? {} : { endsIn }), ...(held.priced ? { priced: true as const } : {}), ...(held.sure ? {} : { unchecked: true as const }) } } : {}) }];
     } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; }
   };
   const out = await Promise.all([...at.map((key) => read(key)), ...locks.map((l) => read(l.lock.receipt, l))]);

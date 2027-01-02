@@ -32,7 +32,7 @@ import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTx
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { launchSol, rentPerByte, solUp } from "./cost";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
-import { askingRent, claimLaunch, dropPending, hasBuffer, dropRent, isFresh, keepAsking, keepPending, keepRent, keysOf, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
+import { askingRent, claimLaunch, dropPending, hasBuffer, dropRent, isFresh, keepAsking, keepPending, keepRent, keysOf, lookedFor, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
 export type TokenStage = "check" | "feed" | "market" | "price" | "open" | "ready";
 export interface TokenLaunchDeps extends OpenDeps {
@@ -205,13 +205,20 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
   return open;
 }
 
-/** launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten */
-export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }): Promise<{ launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[]> {
+/**
+ * launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten. `only`: for a page that only lists, no note is written or
+ * dropped: the note has the only keys to finish that launch
+ */
+export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store" | "now"> & { creator: PublicKey }, only = false): Promise<{ launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[]> {
   const out: { launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[] = [];
   for (const launch of await notesOf(d, d.creator)) {
-    const height = await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record), receiptOf(launch));
+    const height = only ? 0 : await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record), receiptOf(launch));
     const open = state.stage === "priced" && (await readEnableChain(d.ctx, state.market!, d.creator)).stage !== "no-risk";
-    if (open || state.stage === "closed" || (state.stage === "none" && height > (await endOf(d, d.creator, launch)))) dropPending(d.store, bookOf(d), d.creator, launch.record);
+    // an ended market in which the creator's stake still is keeps its note: it is what names it
+    // where this answer has no market at the record's address the note is kept for a while (state.ts lookedFor): a node that is behind answers the same, and the note has the only keys
+    // (a page that only lists says that the market was seen, where the note waits for that, and nothing else)
+    if (state.stage !== "none" && !(only && state.missing)) lookedFor(d.store, bookOf(d), d.creator, launch, !!state.missing && !state.buffered, (d.now ?? Date.now)());
+    if (open || state.stage === "closed" || (!only && state.stage === "none" && height > (await endOf(d, d.creator, launch)))) { if (!only && !(state.stage === "closed" && (state.buffered || state.missing))) dropPending(d.store, bookOf(d), d.creator, launch.record); }
     else out.push({ launch, state, unsure: state.stage === "none" });
   }
   return out;
@@ -505,6 +512,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
   if (!a.stakeLocked && !a.plainOk && note?.saidLocked && (st.stage === "made" || (late && !!st.lockReady)) && (await readAgain(d, () => stakeLockThere(ctx)))) throw new LaunchPaused(LOCK_UNSEEN);
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
+  /** its market is over, as `st` was read. Where that answer had no market at all the note stays for now (unfinishedHere) */ const forgetOver = () => { if (!st.missing) forget(); };
   const filled = (how: "opening" | "found", notice?: EnableChain["notice"] | null) => endedFilled(how, notice) + (st.buffered ? stakeAfter(st.locked) : "");
   /** a launch whose market is over. Money in its vault, from another tab or an earlier press, is named with the way to it (#4255). The look has 2 seconds; where it fails, nothing is said of the vault */
   const overSays = async (): Promise<string> => {
@@ -513,7 +521,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
     return st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine(!!now);
   };
   const finish = (state: TradingState & Pick<EnableChain, "closed" | "notice">, how: "opening" | "found" = "opening"): TokenLaunchResult => { forget(); if (state.closed) throw new Error(filled(how, state.notice)); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
-  if (st.stage === "closed") { forget(); throw new Error(await overSays()); }
+  if (st.stage === "closed") { forgetOver(); throw new Error(await overSays()); }
   if (record && st.stage === "none") {
     if (note && (await settle(d, note)) === "gone") { forget(); throw new Error("Your last launch did not reach the network and no market was made. You can launch again."); }
     throw new LaunchPaused(UNKNOWN_FIRST);
@@ -568,7 +576,7 @@ async function launch(d: TokenLaunchDeps, a: TokenLaunchArgs, checked: PlainOk):
     const receipt = launchKeys(relay).receipt.publicKey;
     if (batch && made.sure) st = { stage: "market", market: made.market, relay: relay.publicKey, buffered: true, ...(made.locked ? { locked: true } : {}) };
     else for (let i = 0; (st = await readAgain(d, () => readTokenLaunch(ctx, creator, record!, receipt))).stage === "none" || st.stage === "made" || /* its stake is in, by a later transaction than the market */ (made.sure && !st.buffered && st.stage !== "closed"); i++) { if (i > 20) throw new LaunchPaused(UNKNOWN_MARKET); await sleepOf(d)(500); }
-    if (st.stage === "closed") { forget(); throw new Error(await overSays()); }
+    if (st.stage === "closed") { forgetOver(); throw new Error(await overSays()); }
     if (saidLocked && !st.locked) plainStake = true;
     if (!st.buffered) batch = undefined; // it was signed for a market that has its stake
   }
