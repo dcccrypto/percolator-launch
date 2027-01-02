@@ -43,10 +43,10 @@ const items = [sol, wif, bonk, dust], funds = [fund(wif, 2n * U), fund(bonk, 900
 const ids = (rows: { k: string }[]) => rows.map((r) => r.k), key = (it: MarketItem) => it.address.toBase58();
 
 describe("the rows of the first picture", () => {
-  it("open markets first, then the most money; under a cent waits behind the press; sums and shares as the page writes them", () => {
+  it("the most money first; under a cent waits behind the press; an ended market's fund takes no stake and waits for the page; sums and shares as the page writes them", () => {
     const got = fundRows(funds, items);
-    expect(got.funds).toEqual([{ k: key(sol), n: "SOL", m: "$1,234.00", s: "–" }, { k: key(wif), n: "WIF", m: "$2.00", s: "30%" }, { k: key(bonk), n: "BONK", m: "$900.00", s: "30%" }]);
-    expect(got.away).toBe(1);
+    expect(got.funds).toEqual([{ k: key(sol), n: "SOL", m: "$1,234.00", s: "–" }, { k: key(wif), n: "WIF", m: "$2.00", s: "30%" }]);
+    expect(got).toMatchObject({ away: 1, more: 1 });
   });
   it("where every fund is that small, none is put aside", () => { expect(fundRows([fund(dust, 1n)], items)).toMatchObject({ away: 0, funds: [{ m: "<$0.01" }] }); });
   it("a market that has no name of its own yet has an empty one, and no address stands in its place", () => {
@@ -54,7 +54,7 @@ describe("the rows of the first picture", () => {
     expect(fundRows([fund(nameless, U)], [nameless]).funds[0]!.n).toBe("");
   });
   it("a fund of a market that is not on the list is left out, as the page leaves it out", () => { expect(fundRows([fund(sol, U)], [wif]).funds).toEqual([]); });
-  it(`at most ${FIRST_FUNDS} rows`, () => { const many = Array.from({ length: 30 }, (_, i) => item(`T${i}`)); expect(fundRows(many.map((x) => fund(x, U)), many).funds).toHaveLength(FIRST_FUNDS); });
+  it(`at most ${FIRST_FUNDS} rows, and how many are still to come`, () => { const many = Array.from({ length: 30 }, (_, i) => item(`T${i}`)), got = fundRows(many.map((x) => fund(x, U)), many); expect(got.funds).toHaveLength(FIRST_FUNDS); expect(got.more).toBe(10); });
 });
 
 const win = window as unknown as { __LEAN_BOOT__?: Record<string, unknown> };
@@ -78,13 +78,14 @@ beforeEach(() => { h.items = undefined; h.funds = funds; vi.stubGlobal("fetch", 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ""; delete win.__LEAN_BOOT__; window.history.replaceState(null, "", "/"); });
 
 describe("the <head> script on /stake", () => {
+  it("says nothing about a wallet that it can not know", () => { document.body.innerHTML = renderToString(<StakeFramePage />); expect(document.querySelector('[data-testid="stake-early-mine"]')!.textContent).toContain("Your stakes come with the page."); });
   it("writes the funds into the server's frame, with the time they were read; rows it has nothing for go", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date(2027, 0, 2, 14, 5, 30));
     const get = await open(answer(20_000));
     const shown = rows().filter((r) => r.style.display !== "none");
-    expect(shown.map((r) => [slot(r, "n"), slot(r, "m"), slot(r, "s")])).toEqual([["SOL", "$1,234.00", "–"], ["WIF", "$2.00", "30%"], ["BONK", "$900.00", "30%"]]);
+    expect(shown.map((r) => [slot(r, "n"), slot(r, "m"), slot(r, "s")])).toEqual([["SOL", "$1,234.00", "–"], ["WIF", "$2.00", "30%"]]);
     expect(shown[0]!.querySelector('[data-early="n"]')!.getAttribute("href")).toBe(`/trade/${key(sol)}`);
-    expect(asof()).toBe("Read at 14:05"); expect(note()).toBe("1 fund with less than $0.01 not shown. ");
+    expect(asof()).toBe("Read at 14:05"); expect(note()).toBe("1 more fund comes with the page. 1 fund with less than $0.01 not shown. ");
     expect(document.querySelector("[data-early-funds-asof]")!.hasAttribute("aria-busy")).toBe(false);
     expect(get.mock.calls.filter((c) => c[0] === FUNDS)).toHaveLength(1);
   });
@@ -102,6 +103,7 @@ describe("the <head> script on /stake", () => {
     ["refused", () => new Response("", { status: 503 })],
     ["nonsense", () => new Response("<html>")],
     ["half an answer", () => new Response(JSON.stringify({ v: 1, at: Date.now() }))],
+    ["without a single row", answer(0, { funds: [], away: 0, more: 0 })],
   ])("an answer that is %s writes nothing: the frame goes on saying that it is loading", async (_, reply) => {
     vi.useFakeTimers(); await open(reply);
     expect(rows().map((r) => slot(r, "m"))).toEqual(rows().map(() => "")); expect(asof()).toBe("The list is loading.");
@@ -131,6 +133,6 @@ describe("the app on top of the first picture", () => {
     page();
     await waitFor(() => expect(screen.getAllByTestId("fund-row")).toHaveLength(3));
     expect(screen.queryByTestId("stake-early-funds")).toBeNull(); expect(screen.queryByTestId("stake-early-asof")).toBeNull();
-    expect(screen.getAllByTestId("fund-row").map((r) => r.getAttribute("data-market"))).toEqual(ids(fundRows(funds, items).funds));
+    expect(screen.getAllByTestId("fund-row").map((r) => r.getAttribute("data-market")).slice(0, 2)).toEqual(ids(fundRows(funds, items).funds));
   });
 });

@@ -60,7 +60,7 @@ export const EarlyFunds: FC = () => (
 export const StakeFrame: FC = () => (
   <div className="flex min-h-dvh flex-col gap-1">
     {/* whether a wallet will connect is not known here: words that hold either way, in the place of the notice or of the wallet's stakes */}
-    <Notice testid="stake-early-mine" action={<ConnectButtonPlaceholder />}>Your stakes show once a wallet is connected.</Notice>
+    <Notice testid="stake-early-mine" action={<ConnectButtonPlaceholder />}>Your stakes come with the page.</Notice>
     <Card right={<EarlyAsOf />} title={<>Insurance funds <HelpMark /></>}>
       <div className="px-3 pb-2"><SearchField label="Search funds by token or market address" placeholder="Token or market address" value="" onChange={() => {}} disabled className="max-w-sm" /></div>
       <EarlyFunds />

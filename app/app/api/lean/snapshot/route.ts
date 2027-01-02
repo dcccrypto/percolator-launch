@@ -110,7 +110,7 @@ async function fundsAnswer(req: NextRequest): Promise<NextResponse> {
     if (!funds || Date.now() - funds.got >= FUNDS_MEMO_MS) {
       if (!fundsFlight) {
         // the market list comes with the page file that the same visitor asks for: handleGet builds it once for both
-        const build = handleGet(new NextRequest(new URL("/api/lean/snapshot", req.nextUrl.origin))).then(async () => buildFunds({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), base: youngest() }));
+        const build = handleGet(new NextRequest(new URL("/api/lean/snapshot", req.nextUrl.origin))).then(async () => buildFunds({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), base: youngest(), feeds: feedsNow }));
         let timer: ReturnType<typeof setTimeout> | undefined;
         // a node that never answers does not hold the next request's build back
         fundsFlight = Promise.race([build, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("late")), ANSWER_MS); })]).then((file) => { funds = { got: Date.now(), file }; }).finally(() => { clearTimeout(timer); fundsFlight = null; });
