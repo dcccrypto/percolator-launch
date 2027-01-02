@@ -9,6 +9,7 @@ import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type 
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { PROGRAM_LOADER } from "@/lib/engine/addons/views/programs-now";
 import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst, readEarnings } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS, creatorFeeAccount } from "@/lib/engine/addons/launcher/fee-account";
 import { rentFloor, resetRentCache } from "@/lib/engine/rent";
@@ -238,6 +239,25 @@ describe("the creator's shown part of the fees that wait", () => {
     w.set(buffer, { owner: ins, lamports: 1, data: pool });
     const e = (await readEarnings(w.ctx, [w.record])).get(market.toBase58())!;
     expect(e.claimable).toBe(7_000_000n);
+  });
+});
+
+/** 5,000 shares are enough for the Launcher of now and too few for the one of before */
+describe("the creator's shown part where it hangs on which Launcher is there", () => {
+  const world5000 = (space: number | null, vaultPart = 1_000n) => {
+    const w = world(), buffer = key(50), m = w.of(w.market)!.data; buffer.toBuffer().copy(m, MktOff.bufferAuth); w.of(w.record)!.data.writeBigUInt64LE(vaultPart, 208);
+    const pool = Buffer.alloc(168); pool.writeUInt32LE(0x50534e49, 0); pool[5] = 1; key(10).toBuffer().copy(pool, 24); key(13).toBuffer().copy(pool, 56); w.market.toBuffer().copy(pool, 88); mint.toBuffer().copy(pool, 120); pool.writeBigUInt64LE(1n, 160); pool.writeBigUInt64LE(5_000n, 16);
+    w.set(buffer, { owner: key(15), lamports: 1, data: pool });
+    (w.ctx.conn as unknown as { _rpcRequest: unknown })._rpcRequest = async () => { if (space === null) throw new Error("502"); return { result: { value: { owner: PROGRAM_LOADER.toBase58(), space, data: ["", "base64"] } } }; };
+    return w;
+  };
+  it("read: shown by that Launcher's line; not read: the market is left out, as any that is not known", async () => {
+    const now = world5000(100_000), before = world5000(72_373), unread = world5000(null);
+    expect((await readEarnings(now.ctx, [now.record])).get(now.market.toBase58())!.claimable).toBe(7_000_000n);
+    expect((await readEarnings(before.ctx, [before.record])).get(before.market.toBase58())!.claimable).toBe(9_000_000n);
+    expect((await readEarnings(unread.ctx, [unread.record])).has(unread.market.toBase58())).toBe(false);
+    // without a part for a vault the buffer's part is the protocol's when it cannot be paid: the creator's sum is the same either way, so it is shown
+    const same = world5000(null, 0n); expect((await readEarnings(same.ctx, [same.record])).get(same.market.toBase58())!.claimable).toBe(7_000_000n);
   });
 });
 

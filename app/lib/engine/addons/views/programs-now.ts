@@ -37,7 +37,9 @@ async function spaceOf(ctx: AddonsContext, program: PublicKey | undefined): Prom
 export const lockThere = async (ctx: AddonsContext): Promise<boolean> => { const n = await spaceOf(ctx, ctx.dep.risk?.program); return n === null || !NO_LOCK_SPACES.includes(n); };
 /** asked for a press that showed the words of a vault without the lock: null = they still hold, else what to say instead */
 export const stillUnlocked = async (ctx: AddonsContext): Promise<string | null> => { const n = await spaceOf(ctx, ctx.dep.risk?.program); return n === null ? RULE_UNREAD : NO_LOCK_SPACES.includes(n) ? null : RULE_CHANGED; };
-export const newSharesThere = async (ctx: AddonsContext): Promise<boolean> => { const n = await spaceOf(ctx, ctx.dep.launcher?.program); return n !== null && n !== OLD_LAUNCHER_SPACE; };
+/** which Launcher is there: true = the one that pays a fund of 2,000 shares, false = the one of before (or this site has none), null = not read */
+export const launcherVersion = async (ctx: AddonsContext): Promise<boolean | null> => { if (!ctx.dep.launcher?.program) return false; const n = await spaceOf(ctx, ctx.dep.launcher.program); return n === null ? null : n !== OLD_LAUNCHER_SPACE; };
+export const newSharesThere = async (ctx: AddonsContext): Promise<boolean> => (await launcherVersion(ctx)) === true;
 /** the OpeningStake build that this site was written for: percolator-lean companions, reproduced from its source by two builds. Any other one is not used, whatever it can do */
 export const STAKE_LOCK_BUILD = { bytes: 28_672, sha256: "e0e3b826ca7d9dfbcf8b0e8454d79362bc88192a68146cb3f0dfbf3f9c09f0b6" };
 /** what stands in front of a program's bytes in its data account: the kind (3), the slot it was put in, and who may change it */
