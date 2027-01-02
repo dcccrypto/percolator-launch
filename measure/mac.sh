@@ -15,7 +15,8 @@ while IFS== read -r name sha; do [ -n "$sha" ] || continue; i=$((i+1)); NAMES+=(
 done < measure/targets
 N=$i; M=54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC
 for i in $(seq $N); do u=https://localhost:$((4000+i)); for k in $(seq 90); do curl -skf "$u/markets" >/dev/null && break; sleep 2; done
-  for p in / /markets /stake "/trade/$M" "/api/lean/snapshot?bars=$M" "/api/lean/snapshot?head=$M" "/api/lean/snapshot?funds=1"; do curl -sk -m 30 "$u$p" >/dev/null || true; done; done
+  got=; for k in $(seq 20); do curl -sk -m 20 "$u/api/lean/snapshot?bars=$M" -o /tmp/bars.txt || true; if grep -q '"pic"' /tmp/bars.txt; then got=1; break; fi; sleep 12; done; [ -n "$got" ] || { echo "$u has no bars"; exit 1; }
+  for p in / /markets /stake "/trade/$M" "/api/lean/snapshot?head=$M" "/api/lean/snapshot?funds=1"; do curl -sk -m 30 "$u$p" >/dev/null || true; done; sleep 12; done
 : > out/mac.jsonl
 for page in "/trade/$M" /stake; do for n in 1 2 3 4 5; do for k in $(seq $N); do i=$k; [ $((n % 2)) = 0 ] && i=$((N+1-k))
   r=$(/tmp/wk "https://localhost:$((5000+i))$page" 22 2>/dev/null | tail -1) || r='{}'
