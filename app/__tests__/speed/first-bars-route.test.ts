@@ -48,8 +48,8 @@ it.each([["in one process", false], ["as two functions with a memory each", true
   const from = (who: string) => ({ headers: { "x-forwarded-for": who, "x-real-ip": who } }), chartOf = (m: string, who: string, page = "") => CHART(new NextRequest(`https://devnet.percolator.trade/api/chart/${m}?timeframe=minute&aggregate=15&limit=1000${page}`, from(who)), { params: Promise.resolve({ mint: m }) });
   vi.stubGlobal("fetch", vi.fn(async (u: string) => (u.startsWith("https://devnet.percolator.trade/api/chart/") ? chartOf(/chart\/(\w+)/.exec(u)![1]!, "10.0.0.1") : { ok: true, status: 200, json: async () => source(u) })));
   const bars = async (m: string, who: string) => !!((await (await GET(new NextRequest(`https://devnet.percolator.trade/api/lean/snapshot?bars=${m}`, from(who)))).json()) as { pic?: unknown }).pic;
-  for (const m of mints) await bars(m, "1.1.1.1"); expect(reads()).toBe(4); expect((await GET(new NextRequest(`https://devnet.percolator.trade/api/lean/snapshot?bars=${mints[9]}`, from("1.1.1.1")))).headers.get("cache-control")).toBe("no-store"); expect(await bars(mints[0]!, "1.1.1.1")).toBe(true); expect(await bars(mints[10]!, "2.2.2.2")).toBe(true); const other = 1;
-  for (let i = 0; i < 60; i++) await chartOf(mints[0]!, "1.1.1.1", `&before=${1_000_000 + i}`); expect(reads()).toBe(30 + other); // 4 + 26
-  for (const m of mints.slice(20)) await chartOf(m, "1.1.1.1"); expect(looked()).toBe(20 + other); // 4 + 16
+  for (const m of mints) await bars(m, "1.1.1.1"); expect(reads()).toBe(6); expect((await GET(new NextRequest(`https://devnet.percolator.trade/api/lean/snapshot?bars=${mints[9]}`, from("1.1.1.1")))).headers.get("cache-control")).toBe("no-store"); expect(await bars(mints[0]!, "1.1.1.1")).toBe(true); expect(await bars(mints[10]!, "2.2.2.2")).toBe(true); const other = 1;
+  for (let i = 0; i < 60; i++) await chartOf(mints[0]!, "1.1.1.1", `&before=${1_000_000 + i}`); expect(reads()).toBe(30 + other); // 6 + 24
+  for (const m of mints.slice(20)) await chartOf(m, "1.1.1.1"); expect(looked()).toBe(20 + other); // 6 + 14
   for (const m of mints.slice(20)) await bars(m, "1.1.1.1"); expect(reads()).toBe(30 + other);
 });

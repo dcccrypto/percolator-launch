@@ -7,7 +7,7 @@ import { callerAllowance } from "./caller-allowance";
 
 export const READS = 30, LOOKUPS = 20;
 /** the part of first pictures: a read of one can be a batch and a look-up. Nobody opens many new markets in a minute, and the chart finds the same bars in memory afterwards */
-export const EARLY_READS = 4;
+export const EARLY_READS = 6;
 /** new mints a minute that one caller's charts may have looked up */
 export const coldMints = callerAllowance(LOOKUPS - EARLY_READS);
 /** batches of candles a minute that one caller's charts may have fetched: a chart that is scrolled back takes one at a time */
