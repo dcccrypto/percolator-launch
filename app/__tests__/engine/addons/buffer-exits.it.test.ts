@@ -71,6 +71,22 @@ describe.skipIf(!SDK)("the ways out of a loss buffer, on the programs", () => {
     const s = await t.read(); expect(s.request!.most).toBe((s.receipt.shares * t.buffer()) / s.pool.pool.totalShares);
   }, 60_000);
 
+  it("a stake while fees wait whose part is large beside the fund: it goes in behind the payout, worth the amount typed", async () => {
+    const t = await staked(), { ctx, x, w, owner } = t;
+    for (const into of [{}, { receipt: t.receipt.receipt }]) { // a new receipt, then more into the one that is there
+      t.set({ fees: 100n * U });
+      const had = t.purse(), held = (await readBuffers(ctx, owner)).reduce((n, s) => n + s.receipt.shares, 0n);
+      invalidateReads(); forgetScans();
+      const plan = await planBufferAdd(ctx, { market: x.market, owner, amount: 10n * U, ...into });
+      expect(t.send(plan).code).toBeUndefined();
+      expect(w.market(x.market).rewardAccrued).toBe(0n);
+      expect(had - t.purse()).toBe(10n * U);
+      invalidateReads(); forgetScans();
+      const now = await readBuffers(ctx, owner), got = now.reduce((n, s) => n + s.receipt.shares, 0n) - held, { pool } = now[0]!;
+      expect((got * pool.money) / pool.pool.totalShares).toBeGreaterThan((10n * U * 99n) / 100n);
+    }
+  }, 60_000);
+
   it("a used-up buffer while fees wait: shown with its part, asked for and taken", async () => {
     const t = await staked(), { ctx } = t;
     t.set({ buffer: 0n, fees: 100n * U });
