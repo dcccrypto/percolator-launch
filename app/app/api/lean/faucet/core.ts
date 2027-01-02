@@ -371,7 +371,7 @@ export async function claim(
       const held = await getAccount(conn, ata, "confirmed").then((a) => a.amount).catch(() => 0n);
       if (alreadyHolds(held, amount)) {
         release(w);
-        return { ok: false, status: 429, error: `This wallet already holds ${(held / 10n ** BigInt(m.decimals)).toLocaleString("en-US")} test USDC. Spend some of it, then claim again when it is below ${(amount / 2n / 10n ** BigInt(m.decimals)).toLocaleString("en-US")}.` };
+        return { ok: false, status: 429, error: `This wallet already holds ${(held / 10n ** BigInt(m.decimals)).toLocaleString("en-US")} test USDC. You can claim again when it is below ${(amount / 2n / 10n ** BigInt(m.decimals)).toLocaleString("en-US")}; there is one claim a day for each wallet (UTC).` };
       }
       const sigs = await readHistory(conn, key, now);
       if (sigs === "flooded") console.error("[lean-faucet] others' transactions fill the history; the tickets decide alone");
