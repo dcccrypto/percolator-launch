@@ -23,3 +23,5 @@ for t in "${T[@]}"; do for k in $(seq 15); do curl -sk -m 20 "${t#*=}/api/lean/s
 (cd "$last" && pnpm exec playwright install --with-deps chromium webkit >/dev/null)
 set -- $1; s=$1; shift
 node "measure/$s" "$here/$last/app" "$@" "${T[@]}" | tee "out/$s.txt"
+# how often each early file was asked for, per built version and engine
+for f in out/front-*.log; do echo "== $f"; grep '^asked' "$f" | sort | uniq -c; done | tee -a "out/$s.txt" ${GITHUB_STEP_SUMMARY:+"$GITHUB_STEP_SUMMARY"}

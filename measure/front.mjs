@@ -5,6 +5,7 @@ const [, , PORT, APP] = process.argv, LIVE = "https://devnet.percolator.trade", 
 (process.env.H1 ? https.createServer.bind(https) : http2.createSecureServer.bind(http2))({ allowHTTP1: true, key: readFileSync(process.env.FRONT_KEY ?? "/tmp/front.key"), cert: readFileSync(process.env.FRONT_CRT ?? "/tmp/front.crt") }, async (req, res) => {
   const path = req.url, headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":") && !["host", "connection", "transfer-encoding"].includes(k)));
   const chunks = []; try { for await (const c of req) chunks.push(c); } catch { return; } const body = Buffer.concat(chunks);
+  if (/snapshot\?(head|bars)=|qualifying/.test(path)) console.log("asked", path.slice(0, 32), /Chrome\//.test(req.headers["user-agent"] ?? "") ? "chromium" : "webkit");
   try {
     const lib = path.startsWith("/charting_library/");
     // ?bars= is this build's own file: its server makes it, from the same /api/chart answer as everybody's (below, with the age the live site's cache gives it)

@@ -1,8 +1,8 @@
 # Builds each commit of measure/targets as a Lean build and times them in turn on a throttled phone. Not for merging.
-name: Chart server timing
+name: Safari and stake timing
 on:
   push:
-    branches: [measure/chart-server-0101]
+    branches: [measure/safari-stake-0102]
 permissions:
   contents: read
 jobs:
