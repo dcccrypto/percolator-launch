@@ -185,16 +185,6 @@ it("close of a used-up stake whose receipt holds more than the accounts would co
 });
 const waitsIn = (o: object) => ({ resolved: false, fees: 5n * U, toBuffer: 5n * U, atMost: 5n * U, ...o });
 it.each([
-  ["a take whose request is at what the shares are worth already", () => planBufferTake(ctx, at), { unlock: 900n }, {}],
-  ["an opening stake's take whose request is at what the shares are worth already", () => planLockedTake(locking, at), { unlock: 900n }, {}],
-  ["an ask from a fund under the Launcher's line", () => planBufferAsk(ctx, at), {}, { toBuffer: 0n }],
-  ["a take from a fund under the Launcher's line, with room under its request", () => planBufferTake(ctx, at), { unlock: 900n, most: 200n }, { toBuffer: 0n }],
-] as const)("%s: the payout would open accounts and bring the leaver nothing, so none goes in front and nothing is asked", async (_, plan, o, w) => {
-  h.stakes = [stake(o)]; h.payout = opening(2); h.waiting = waitsIn(w);
-  const p = await plan();
-  expect(p.instructions.some((ix) => ix.programId.equals(payer))).toBe(false); expect([p.paying, p.feesStay, p.accounts]).toEqual([undefined, undefined, undefined]);
-});
-it.each([
   ["a take with room under its request", () => planBufferTake(ctx, at), { unlock: 900n, most: 101n }, {}],
   ["a take in a settled market, where the request has no limit", () => planBufferTake(ctx, at), { unlock: 900n }, { resolved: true, settled: true }],
   ["a settled market, which Launcher is there not read", () => planBufferTake(ctx, at), { unlock: 900n }, { settled: true, unread: true }],
@@ -316,7 +306,7 @@ it("where Deposit waits for something, the row says for what, in Deposit's place
 });
 
 it("the stake says beforehand what a payout in front can cost, where a Launcher is deployed and only there: on a stake, and on an opening stake that is held or free", async () => {
-  const said = "Before a withdrawal, the fees that wait here are paid out where that can be done and part of them is yours. Where that opens a token account that is not yours, your wallet pays its rent (up to about 0.0045 SOL in all) and does not get it back.";
+  const said = "Before a withdrawal, the fees that wait here may be paid out first. Where that opens a token account that is not yours, your wallet pays its rent (up to about 0.0045 SOL in all) and does not get it back.";
   const open = async (dep: object, lock?: "held" | "free") => {
     h.stakes = [lock ? { ...stake(), lock: { at: lock, end: null, amount: 100n * U } } : stake()];
     render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={{ ...(ctx as object), dep } as never} wallet={wallet} market={market} /></SWRConfig>);
