@@ -48,9 +48,9 @@ function useOffRow() {
   });
   return { line, off: off ? off.split(",").map(Number) : [] };
 }
-/** what the row has no room for, one press away */
+/** what the row has no room for, one press away. Its button is drawn close to the row's end and to Info: what it takes, the row loses */
 const MoreFigures: FC<{ figs: Fig[] }> = ({ figs }) => (
-  <Menu label="More figures" testid="lean-figures-more" align="right" width={240} button={({ props }) => <Button {...props} kind="quiet" size="s" className="fig" data-testid="lean-figures-more-open" title="More figures" aria-label={`${figs.length} more figure${figs.length === 1 ? "" : "s"}`}>+{figs.length}</Button>}>
+  <Menu label="More figures" testid="lean-figures-more" align="right" width={240} className="-ml-2 -mr-3 shrink-0" button={({ props }) => <Button {...props} kind="quiet" size="s" className="fig" data-testid="lean-figures-more-open" title="More figures" aria-label={`${figs.length} more figure${figs.length === 1 ? "" : "s"}`}>+{figs.length}</Button>}>
     <div className="flex flex-col gap-3 p-2">{figs.map((f) => <div key={f.label} title={f.title}><Stat label={f.label}>{f.value}</Stat></div>)}</div>
   </Menu>
 );
