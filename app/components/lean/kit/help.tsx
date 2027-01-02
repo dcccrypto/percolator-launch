@@ -2,6 +2,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { reach, ring } from "./base";
 
+const mark = "inline-flex size-[15px] items-center justify-center rounded-full border border-line-strong font-sans text-[10px] font-semibold leading-none text-soft";
+/** the "?" alone, in a picture of a page that is not the page yet: nothing to press */
+export const HelpMark: FC = () => <span aria-hidden="true" className={mark}>?</span>;
+
 /**
  * A word of help behind a "?": closed until it is asked for, open until Escape or a press outside. For what explains; a warning that stands between a person and a loss stays on the page.
  * The words are in the page also while shut.
@@ -26,7 +30,7 @@ export const Help: FC<{ /** what it explains, for a screen reader */ label: stri
   return (
     <span ref={box} className="relative inline-flex">
       <button data-k="help" type="button" data-testid={testid} aria-label={`About ${label}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}
-        className={`${reach} inline-flex size-[15px] cursor-pointer items-center justify-center rounded-full border border-line-strong font-sans text-[10px] font-semibold leading-none text-soft transition-colors duration-[120ms] hover:border-act hover:text-act ${ring}`}>?</button>
+        className={`${reach} ${mark} cursor-pointer transition-colors duration-[120ms] hover:border-act hover:text-act ${ring}`}>?</button>
       <span ref={note} id={id} role="note" {...{ popover: "manual" }} hidden={!open} style={at ?? { left: 0, top: 0, visibility: "hidden" }} className="fixed inset-auto z-[80] m-0 max-h-[60dvh] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto whitespace-normal rounded-panel border border-line-strong bg-raised p-3 text-left font-sans text-[12.5px] font-normal normal-case leading-[18px] tracking-normal text-ink">{children}</span>
     </span>
   );

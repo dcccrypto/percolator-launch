@@ -1,6 +1,6 @@
 /**
  * GET /api/lean/snapshot -> the Lean app's first reads, recorded (lib/engine/snapshot.ts). Lean builds only.
- * Public. `?page=create` adds what that page reads; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
+ * Public. `?funds=1` is a file of its own for /stake's first picture (fundsAnswer). `?page=create` adds what that page reads; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
  * new one is built, so any number of visitors cost about one set of RPC calls per 10 s and page. One build at a time per instance. A read the RPC refuses is asked again for a while; when
  * the build fails or is late, the last good file is served: this instance's, or the one kept where every instance finds it (lib/engine/kept-server.ts), for up to 6 h. A page does not
  * take a number from an old file (it is only looked at, with its age said: lib/engine/look.ts), but it is never left without a list. 503 (never cached) only when there is none at all.
@@ -8,7 +8,8 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
-import { MAX_TOTAL_AGE_MS, snapshotPage, type BarsFile, type EarlyRow, type HeadFile, type Snapshot } from "@/lib/engine/snapshot";
+import { buildFunds } from "@/lib/engine/stake-first";
+import { MAX_TOTAL_AGE_MS, snapshotPage, type BarsFile, type FundsFile, type EarlyRow, type HeadFile, type Snapshot } from "@/lib/engine/snapshot";
 import { KEPT_MS, keptKey, keptStore, readKept, writeKept } from "@/lib/engine/kept-server";
 import { worthKeeping } from "@/lib/engine/kept";
 import { getServerConnection } from "@/lib/server-rpc";
@@ -70,6 +71,7 @@ let keptHeads: Pick<Snapshot, "at" | "heads" | "more" | "first"> | null = null;
 export const GET = observed("/api/lean/snapshot", async (req: NextRequest) => {
   const q = req.nextUrl.searchParams, wantRows = q.get("rows") === "1", wantHead = q.get("head"), wantBars = q.get("bars");
   if (wantBars !== null) return barsAnswer(req, wantBars);
+  if (q.get("funds") === "1") return fundsAnswer(req);
   const res = await handleGet(req);
   // ?rows=1 the list's first rows alone, ?head=<market> one market for the trade page's frame: a few KB from the same file. A phone has them while the 1 MB file is still on its way
   if ((!wantRows && wantHead === null) || !res.ok) return res;
@@ -98,6 +100,28 @@ async function barsAnswer(req: NextRequest, want: string): Promise<NextResponse>
   let refused = false; // this caller has had its part: what it gets then is for it alone, and never kept for everybody
   const bars = at ? await barsOf(k!, at, Date.now() - keptHist!.at < MAX_TOTAL_AGE_MS, urlOf, () => { refused = !mayReadEarly(getClientIp(req)); return !refused; }) : null;
   return NextResponse.json({ v: 1, at: Date.now(), ...(k ? { k } : {}), ...bars } satisfies BarsFile, { headers: { "Cache-Control": refused ? "no-store" : bars ? "public, s-maxage=20, stale-while-revalidate=40" : "public, s-maxage=10" } });
+}
+/** ?funds=1: the insurance funds for /stake's first picture (lib/engine/stake-first.ts). One build at a time, and one answer serves for FUNDS_MEMO_MS, however often it is asked */
+const FUNDS_MEMO_MS = 10_000;
+let funds: { got: number; file: FundsFile } | null = null, fundsFlight: Promise<void> | null = null;
+async function fundsAnswer(req: NextRequest): Promise<NextResponse> {
+  if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
+  try {
+    if (!funds || Date.now() - funds.got >= FUNDS_MEMO_MS) {
+      if (!fundsFlight) {
+        // the market list comes with the page file that the same visitor asks for: handleGet builds it once for both
+        const build = handleGet(new NextRequest(new URL("/api/lean/snapshot", req.nextUrl.origin))).then(async () => buildFunds({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), base: youngest(), feeds: feedsNow }));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        // a node that never answers does not hold the next request's build back
+        fundsFlight = Promise.race([build, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("late")), ANSWER_MS); })]).then((file) => { funds = { got: Date.now(), file }; }).finally(() => { clearTimeout(timer); fundsFlight = null; });
+      }
+      await fundsFlight;
+    }
+    return NextResponse.json(funds!.file, { headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=10" } });
+  } catch (e) {
+    console.warn("[funds] not read:", e instanceof Error ? e.message : e);
+    return NextResponse.json({ error: "funds unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
 }
 /** our own 24 h change and line, when at hand (never waited for) */
 const ownFigures = (k: string): { c?: string; pts?: string } => {
