@@ -233,7 +233,7 @@ export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alon
   const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan; leaves?: bigint; opens?: Opened } = {};
   const ready = async (alone: Alone): Promise<OutPlan> => {
     const p = await make(alone);
-    if (p.feesStay && (!yes || p.waiting! > yes.upTo || ownNow(p, yes) > yes.own)) throw new FeesStayFirst(p.waiting!, p.own!, p.fund);
+    if (p.feesStay && (!yes)) throw new FeesStayFirst(p.waiting!, p.own!, p.fund);
     built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; built.opens = p.accounts; return p;
   };
   /** in front of the words that go with the wallet's question */
