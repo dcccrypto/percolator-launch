@@ -8,7 +8,7 @@ import { useRef, useState, type FC, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { MODULE_INS_RECEIPT_SIZE } from "@percolator/lean";
 import { rentPerByte } from "@/lib/engine/addons/token-launch/cost";
-import { RENT_PER_BYTE } from "@/lib/rent";
+import { RENT_PER_BYTE, rentSol } from "@/lib/rent";
 import { holdSays, rentSays } from "@/lib/engine/addons/views/sol-needed";
 import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
@@ -36,6 +36,9 @@ import { STAKE_SAYS } from "@/lib/engine/addons/views/stake";
 import { MAY_STAY, staysHelp, askedTooMuch, heldInLock, heldUntil, keptOf, staysLine, type Own } from "@/lib/engine/addons/views/opening-stake";
 import { keptAtPress, mayTake, useStakeRule } from "./useStakeRule";
 
+/** said beside a stake, before any press: what the payout in front of a withdrawal can cost its owner. Three accounts at most: the protocol's, the creator's and the insurance fund's (planClaim) */
+const PAYOUT_SOL = (Math.ceil(rentSol(165, 165, 165) * 10_000) / 10_000).toFixed(4);
+const payoutCost = (ctx: AddonsContext): string => (ctx.dep?.launcher ? ` Before a withdrawal, the fees that wait here may be paid out first. Where that opens a token account that is not yours, your wallet pays its rent (up to about ${PAYOUT_SOL} SOL in all) and does not get it back.` : "");
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
 /** The header asks this for every wallet on every page, and it is a scan of the whole program. Who has no buffer gets one only by a press of their own, and that reads it again (LeanAppProvider MONEY_READS) */
 export const bufferPoll = (d?: { rows: readonly { request?: unknown }[]; unread: number }): number => (d?.rows.some((s) => s.request) ? LEAN_MARK_POLL_MS : d && !d.rows.length && !d.unread ? 10 * LEAN_SLOW_POLL_MS : LEAN_SLOW_POLL_MS);
@@ -160,7 +163,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
             return (
               <div key={k} data-testid="buffer-row" data-state={st.at} data-held={free ? undefined : ""} className={wrap}>
                 <div className={row ? "sm:min-w-52" : "contents"}><StatTile label={label} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(stakeNow(s))}
-                  help={`What you started this market with. ${free ? `It can leave now, all of it at once, ${bufferWait(s)} after you ask.` : `The program holds it, not only this page, and refuses a withdrawal ${till}. ${s.lock!.end === null && !never ? "You give that notice beside your vault, on this market's page under My markets. " : ""}It pays when a trader owes more than they have.`}`}
+                  help={`What you started this market with. ${free ? `It can leave now, all of it at once, ${bufferWait(s)} after you ask.` : `The program holds it, not only this page, and refuses a withdrawal ${till}. ${s.lock!.end === null && !never ? "You give that notice beside your vault, on this market's page under My markets. " : ""}It pays when a trader owes more than they have.`}${payoutCost(ctx)}`}
                   sub={stale && !free ? "Done. Reading your stake again…" : !free ? <span data-testid="buffer-locked">Held by the program {till}.</span> : st.at === "in" ? `Withdraw takes ${bufferWait(s)}` : <span className="text-ink">{st.at === "waiting" ? waitLine(st, !s.unopened) : s.unopened ? "Ready." : "Ready. Until you withdraw it still pays losses."}</span>} /></div>
                 <div className={`flex flex-wrap gap-2 ${row ? "sm:min-w-42 sm:justify-end" : ""}`}>
                   {ends === "end" ? barred ? null : <Button data-testid="buffer-end" disabled={off} busy={busy === `end${k}`} aria-expanded={asking} onClick={() => setOpen(asking ? null : { k, what: "end" })}>End the market</Button>
@@ -200,7 +203,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
             return (
               <div key={k} data-testid="buffer-row" data-state={st.at} className={wrap}>
                 <div className={row ? "sm:min-w-52" : "contents"}><StatTile label={mineLabel} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(stakeNow(s))}
-                  help={stays > 0n && !rule.why ? `${staysHelp(!!rule.notice)}${shut ? "" : ` What is above it can be withdrawn, ${bufferWait(s)} after you ask.`}` : st.at === "in" && !shut ? `The insurance fund pays first when a trader owes more than they have; if losses use it up, the market closes. You can withdraw ${bufferWait(s)} after you ask.` : "The insurance fund pays first when a trader owes more than they have."}
+                  help={`${stays > 0n && !rule.why ? `${staysHelp(!!rule.notice)}${shut ? "" : ` What is above it can be withdrawn, ${bufferWait(s)} after you ask.`}` : st.at === "in" && !shut ? `The insurance fund pays first when a trader owes more than they have; if losses use it up, the market closes. You can withdraw ${bufferWait(s)} after you ask.` : "The insurance fund pays first when a trader owes more than they have."}${payoutCost(ctx)}`}
                   sub={said ? <span data-testid="buffer-stays" className={st.at === "in" ? undefined : "text-ink"}>{said}</span> : st.at === "in" ? `Withdraw takes ${bufferWait(s)}` : <span className="text-ink">{asked && asked.stays >= 10_000n ? `You asked for ${usd(asked.pays)}, the other ${usd(asked.stays)} stays in. ` : ""}{st.at === "waiting" ? waitLine(st, true) : "Ready. Until you withdraw it still pays losses."}</span>} /></div>
                 <div className={`flex flex-wrap gap-2 ${row ? "sm:min-w-42 sm:justify-end" : ""}`}>
                   {st.at === "in" && !s.pool.closed && !over && <Button data-testid="buffer-deposit" aria-expanded={what === "in"} disabled={off} onClick={() => setOpen(what === "in" ? null : { k, what: "in" })}>Deposit</Button>}

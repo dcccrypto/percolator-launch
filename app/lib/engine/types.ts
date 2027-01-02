@@ -114,6 +114,8 @@ export interface EnginePlan {
   once?: PublicKey;
   /** a payout that goes to another account of the creator's than their usual one: the balance the app shows does not count it */
   aside?: boolean;
+  /** how many token accounts a payout opens that are not the payer's own: none is there now, and their rent does not come back to the payer */
+  opens?: number;
   /** the press that may end this one market for everybody (send.ts refuseEnd) */
   ends?: EndPress;
 }
