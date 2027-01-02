@@ -146,11 +146,11 @@ describe("F3: two tabs that see the first price together", () => {
   });
 });
 
-it("F5: one address that pages a known chart back all the time gets 30 batches a minute, so the site's own key lasts; others are not held up", async () => {
+it("F5: one address that pages a known chart back all the time gets 24 batches a minute, so the site's own key lasts (30 with the 6 of first pictures, lib/chart-allowance.ts); others are not held up", async () => {
   vi.stubEnv("COINGECKO_API_KEY", "not-a-real-key"); vi.stubEnv("TRUSTED_PROXY_DEPTH", "1"); let asked = 0; const pool = "8sLbNZoA1cfnvMJLPfp98ZLAnFSYCFApfJKMbiXNLwxj", mint = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
   vi.spyOn(globalThis, "fetch").mockImplementation(async (u) => { if (String(u).includes("/ohlcv/")) { asked++; return new Response(JSON.stringify({ data: { attributes: { ohlcv_list: [[1_700_000_000, 1, 1, 1, 1, 1]] } } })); } return new Response(JSON.stringify({ data: { relationships: { top_pools: { data: [{ id: `solana_${pool}` }] } } }, included: [] })); });
   const { GET } = await import("@/app/api/chart/[mint]/route"), page = (before: number, ip: string) => GET(new NextRequest(`http://app.test/api/chart/${mint}?timeframe=minute&before=${before}`, { headers: { "x-forwarded-for": ip } }), { params: Promise.resolve({ mint }) });
-  for (let i = 0; i < 600; i++) await page(1_700_000_000 + i, "203.0.113.7"); expect(asked).toBe(30);
+  for (let i = 0; i < 600; i++) await page(1_700_000_000 + i, "203.0.113.7"); expect(asked).toBe(24);
   expect(((await (await page(1_700_009_000, "198.51.100.3")).json()) as { candles: unknown[] }).candles).toHaveLength(1); // somebody else
   expect(((await (await page(1_700_000_005, "203.0.113.7")).json()) as { candles: unknown[] }).candles).toHaveLength(1); // what is known costs nothing
 });

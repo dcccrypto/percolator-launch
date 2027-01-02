@@ -1,7 +1,7 @@
 "use client";
 
 /** /markets on the Lean engine: every market of this deployment in one table. Hot, new, gainers, yours, starred; search; what does not trade stands behind its own filter. */
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
@@ -34,6 +34,8 @@ const TABS: readonly Option<Tab>[] = [
 const NONE: ReturnType<typeof justLaunched> = [];
 /** enough waiting rows to fill a screen: what stands under the list does not jump when the list arrives */
 const SKELETON_ROWS = 14;
+/** the first rows wait this long at most for the order they are to be drawn in */
+export const ORDER_WAIT_MS = 3_000;
 
 export default function LeanMarkets() {
   const app = useLeanApp();
@@ -82,6 +84,11 @@ export default function LeanMarkets() {
   const unread = !!m.failing || !!m.error || !!m.addonsError || (!!m.items && listPartial(m.items));
   // the page's file has no market for this person, and their own read is still on its way: that is no answer yet
   const loading = (!m.items && !m.error && !m.addonsError) || (!!m.isEarly && !m.ordered.length && !unread);
+  // the list is ordered by what was traded: until that is answered the rows of the first picture stay (each leads to its market), so that the list is drawn once and no row moves under a finger.
+  // Only where those rows stand with their prices, and not for longer than ORDER_WAIT_MS
+  const [waited, setWaited] = useState(() => typeof document === "undefined" || !document.querySelector("[data-early-row][data-painted]"));
+  useEffect(() => { const t = setTimeout(() => setWaited(true), ORDER_WAIT_MS); return () => clearTimeout(t); }, []);
+  const ordering = !!m.volumePending && !waited && !unread;
   // a market still being opened concerns its creator only; everybody else finds it under All. A state no market is in is not offered
   const filters = FILTERS.filter((f) => f.key === "all" || f.key === "live" || f.key === filter || (counts[f.key] > 0 && (f.key !== "pending" || m.ordered.some((it) => pageGroup(it) === "pending" && isCreator(it, wallet)))));
   // the deployment's own markets stand first; the line says where the ones anybody launched begin
@@ -91,7 +98,7 @@ export default function LeanMarkets() {
   return (
     <Page testid="lean-markets-page" title="Markets" width="full" actions={<ButtonLink href="/create" kind="act" data-testid="lean-markets-launch">Launch a market</ButtonLink>}>
       {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}
-      <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly} loading={<EarlyListPanel />}>
+      <DeploymentGate error={m.isEarly ? null : app.error} ready={(!!app.adapter || m.isEarly) && !ordering} loading={<EarlyListPanel />}>
         <LookNote m={m} />
         {wallet ? <Onboard /> : null}
         <div className="rounded-panel bg-panel">
