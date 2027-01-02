@@ -9,14 +9,16 @@ jobs:
   time:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      HEAD_REF: ""
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           ref: 4883df96e42a1219b29d052a5e28f798bca2d3c9
           path: base
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 3defebbcaa150009bab16b02cceaec7328c1b185
+          path: head
       - run: npm install -g pnpm@9
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:

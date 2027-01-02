@@ -8,10 +8,13 @@ export NEXT_PUBLIC_PERCOLATOR_ENGINE=lean NEXT_PUBLIC_LEAN_CLUSTER=devnet NEXT_P
   NEXT_PUBLIC_LEAN_ORDER_SERVERS=wss://devnet-price-1.percolator.trade,wss://devnet-price-2.percolator.trade,wss://devnet-price-3.percolator.trade
 NEXT_PUBLIC_LEAN_DEPLOYMENT="$(node measure/live-deployment.mjs)"; export NEXT_PUBLIC_LEAN_DEPLOYMENT
 MINT="$(node -e 'console.log(JSON.parse(process.env.NEXT_PUBLIC_LEAN_DEPLOYMENT).mint)')"; export MINT
+# both builds at once; the presses come after, when nothing builds any more
+builds=()
+for s in base head; do [ -d "$s" ] || continue; ( cd $s && pnpm install --frozen-lockfile && cd app && pnpm exec next build ) >"$here/build-$s.log" 2>&1 & builds+=("$s:$!"); done
+for b in "${builds[@]}"; do wait "${b#*:}" || { tail -60 "build-${b%%:*}.log"; exit 1; }; done
 targets=(); port=4001
 for s in base head; do
   [ -d "$s" ] || continue
-  ( cd $s && pnpm install --frozen-lockfile && cd app && pnpm exec next build ) >"$here/build-$s.log" 2>&1 || { tail -60 "build-$s.log"; exit 1; }
   (cd $s/app && nohup pnpm exec next start -p $((port - 1000)) >"$here/next-$s.log" 2>&1 &)
   (nohup node measure/front.mjs $port $((port - 1000)) >"$here/front-$s.log" 2>&1 &)
   targets+=("$s=$port"); port=$((port + 1))
