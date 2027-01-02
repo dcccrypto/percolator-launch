@@ -99,7 +99,8 @@ describe("F2: no page of the app is a box without a word while it is on its way"
   it("every route that has a loading page is looked at", () => { expect(all.length).toBeGreaterThanOrEqual(15); });
   it.each(all)("%s", async (f) => {
     __setEngineForTest("lean"); const Page = ((await import(`../../app/${f}`)) as { default: FC }).default, r = render(<Page />); expect(r.container.textContent).toMatch(/loading/i);
-    if (f.startsWith("portfolio")) expect(r.container.textContent).toBe("Your portfolio is loading.");
+    // /portfolio's first picture holds two sentences and the style shows one (components/lean/app/PortfolioFrame.tsx): the loading words where a wallet is remembered, else the page's own "Connect a wallet"
+    if (f.startsWith("portfolio")) { expect(r.container.querySelector(".k-known")!.textContent).toBe("Your portfolio is loading."); expect(r.container.querySelector(".k-visitor")!.textContent).toContain("Connect a wallet to see your portfolio."); }
   });
   it("rows and tables that nobody gave a word say it by themselves, once", () => {
     const r = render(<Rows n={3} />); expect(r.container.textContent).toBe("Loading…"); r.unmount();
