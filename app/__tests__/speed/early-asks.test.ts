@@ -27,21 +27,10 @@ describe("early asks", () => {
     const rule = (await links("lean")).filter((r) => r.source.startsWith(source));
     expect(rule).toHaveLength(1);
     // opening the page only: a page the router fetches ahead must not ask
-    expect(rule[0]!.has).toEqual([{ type: "header", key: "sec-fetch-dest", value: "document" }, { type: "header", key: "user-agent", value: ".*(Chrome|Firefox)/.*" }]);
+    expect(rule[0]!.has).toEqual([{ type: "header", key: "sec-fetch-dest", value: "document" }]);
     expect(rule[0]!.headers).toHaveLength(1);
     const files = rule[0]!.headers[0]!.value.split(", ").map((x) => /^<([^>]+)>; rel=preload; as=fetch; crossorigin=anonymous$/.exec(x)![1]!.replace(":slab", SLAB)), does = asked(page);
     expect(new Set(files).size).toBe(n); for (const x of files) expect(does.filter((u) => u === x)).toHaveLength(1);
-  });
-  // a `has` value is matched against the whole header, as Next does it
-  it.each([
-    ["Chrome on a desktop", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36", true],
-    ["Chrome on Android", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36", true],
-    ["Firefox", "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", true],
-    ["Safari on an iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", false],
-    ["Chrome on an iPhone (WebKit)", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/141.0.0.0 Mobile/15E148 Safari/604.1", false],
-    ["Firefox on an iPhone (WebKit)", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/143.0 Mobile/15E148 Safari/605.1.15", false],
-  ])("the preload goes to an engine that hands it to the script's fetch: %s", async (_, agent, gets) => {
-    for (const rule of await links("lean")) expect(new RegExp(`^${(rule.has as { key: string; value: string }[]).find((h) => h.key === "user-agent")!.value}$`).test(agent)).toBe(gets);
   });
   it("only an address of a market names one in the header", async () => {
     const source = (await links("lean")).find((r) => r.source.startsWith("/trade/"))!.source, part = new RegExp(`^${/\((.*)\)$/.exec(source)![1]}$`);

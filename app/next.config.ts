@@ -184,9 +184,8 @@ const nextConfig = {
       // A header and not a <link> in the page: the router fetches pages ahead from other pages, and a <link> there would be acted on; a header is only on a page that is opened.
       ...(LEAN_BUILD ? [["/create", "/api/lean/qualifying"], ["/trade/:slab([1-9A-HJ-NP-Za-km-z]{32,44})", "/api/lean/snapshot?head=:slab", "/api/lean/snapshot?bars=:slab"]].map(([source, ...files]) => ({
         source: source!,
-        // and only on an answer to opening the page: the browser acts on this header for a page fetched ahead too. And only to an engine that hands such an answer to the script's
-        // fetch: WebKit (every browser on an iPhone) asks a second time, so there the <head> script asks alone (lib/engine/snapshot.ts earlyScript)
-        has: [{ type: "header" as const, key: "sec-fetch-dest", value: "document" }, { type: "header" as const, key: "user-agent", value: ".*(Chrome|Firefox)/.*" }],
+        // and only on an answer to opening the page: the browser acts on this header for a page fetched ahead too
+        has: [{ type: "header" as const, key: "sec-fetch-dest", value: "document" }],
         headers: [{ key: "Link", value: files.map((file) => `<${file}>; rel=preload; as=fetch; crossorigin=anonymous`).join(", ") }],
       })) : []),
       // Unhashed public/ assets (art, icons, audio, PnL card art): next start / Vercel serve them

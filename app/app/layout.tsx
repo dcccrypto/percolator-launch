@@ -5,7 +5,7 @@ import localFont from "next/font/local";
 import Script from "next/script";
 import { RUNTIME_CONFIG_PATH } from "@/lib/price-ws-url";
 import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
-import { bootScript, earlyScript } from "@/lib/engine/snapshot";
+import { bootScript } from "@/lib/engine/snapshot";
 import "./globals.css";
 import { Providers } from "./providers";
 import {
@@ -106,8 +106,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth" className={`${geist.variable} ${jetbrainsMono.variable} ${outfit.variable} ${geistRest.variable} ${jetbrainsMonoRest.variable} ${outfitRest.variable}`}>
       <head>
-        {/* The first script of the page: the reads the page's headers name. A module marked async runs at once; a classic script, as all below, waits for the style sheets, and one that stood before this would hold it back too (earlyScript). */}
-        {isLeanEngine() ? <script id="lean-early" type="module" async dangerouslySetInnerHTML={{ __html: earlyScript() }} /> : null}
         {/* suppressHydrationWarning: browsers blank the nonce content attribute after
             parsing (nonce hiding), so React's hydration diff always sees nonce="" vs
             the server value and logs a mismatch error on every load. The nonce itself
