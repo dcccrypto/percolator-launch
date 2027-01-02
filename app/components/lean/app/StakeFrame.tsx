@@ -12,6 +12,7 @@ import { ConnectButtonPlaceholder } from "@/components/wallet/ConnectButtonPlace
 import { Card, Page } from "../kit/card";
 import { Button } from "../kit/button";
 import { SearchField } from "../kit/field";
+import { HelpMark } from "../kit/help";
 import { Notice, Skeleton } from "../kit/state";
 import { DataTable, type Column } from "../kit/table";
 
@@ -46,7 +47,7 @@ const columns: Column<number>[] = [
 const ROWS = Array.from({ length: LOADING_ROWS }, (_, i) => i);
 
 /** when the first picture's funds were read, beside the card's title */
-export const EarlyAsOf: FC = () => <span data-early-funds-asof="" data-testid="stake-early-asof" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "Loading…" }} className="text-label text-soft" />;
+export const EarlyAsOf: FC = () => <span role="status" aria-busy="true" data-early-funds-asof="" data-testid="stake-early-asof" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "The list is loading." }} className="text-label text-soft" />;
 /** the funds' rows, and under them what is left out of them */
 export const EarlyFunds: FC = () => (
   <div ref={paintEarly} data-early-funds="" data-testid="stake-early-funds" aria-busy="true" suppressHydrationWarning>
@@ -60,7 +61,7 @@ export const StakeFrame: FC = () => (
   <div className="flex min-h-dvh flex-col gap-1">
     {/* whether a wallet will connect is not known here: words that hold either way, in the place of the notice or of the wallet's stakes */}
     <Notice testid="stake-early-mine" action={<ConnectButtonPlaceholder />}>Your stakes show once a wallet is connected.</Notice>
-    <Card right={<EarlyAsOf />} title={<>Insurance funds <span aria-hidden="true" className="inline-flex size-[15px] items-center justify-center rounded-full border border-line-strong font-sans text-[10px] font-semibold leading-none text-soft">?</span></>}>
+    <Card right={<EarlyAsOf />} title={<>Insurance funds <HelpMark /></>}>
       <div className="px-3 pb-2"><SearchField label="Search funds by token or market address" placeholder="Token or market address" value="" onChange={() => {}} disabled className="max-w-sm" /></div>
       <EarlyFunds />
     </Card>

@@ -85,6 +85,7 @@ describe("the <head> script on /stake", () => {
     expect(shown.map((r) => [slot(r, "n"), slot(r, "m"), slot(r, "s")])).toEqual([["SOL", "$1,234.00", "–"], ["WIF", "$2.00", "30%"], ["BONK", "$900.00", "30%"]]);
     expect(shown[0]!.querySelector('[data-early="n"]')!.getAttribute("href")).toBe(`/trade/${key(sol)}`);
     expect(asof()).toBe("Read at 14:05"); expect(note()).toBe("1 fund with less than $0.01 not shown. ");
+    expect(document.querySelector("[data-early-funds-asof]")!.hasAttribute("aria-busy")).toBe(false);
     expect(get.mock.calls.filter((c) => c[0] === FUNDS)).toHaveLength(1);
   });
   it("says that some funds could not be read, where the server could not", async () => {
@@ -98,12 +99,12 @@ describe("the <head> script on /stake", () => {
     ["half an answer", () => new Response(JSON.stringify({ v: 1, at: Date.now() }))],
   ])("an answer that is %s writes nothing: the frame goes on saying that it is loading", async (_, reply) => {
     vi.useFakeTimers(); await open(reply);
-    expect(rows().map((r) => slot(r, "m"))).toEqual(rows().map(() => "")); expect(asof()).toBe("Loading…");
+    expect(rows().map((r) => slot(r, "m"))).toEqual(rows().map(() => "")); expect(asof()).toBe("The list is loading.");
   });
   it("a node that never answers leaves the frame as it is", async () => {
     vi.useFakeTimers(); window.history.replaceState(null, "", "/stake"); vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
     new Function(bootScript(undefined))(); document.body.innerHTML = renderToString(<StakeFramePage />); await vi.advanceTimersByTimeAsync(20_000);
-    expect(asof()).toBe("Loading…");
+    expect(asof()).toBe("The list is loading.");
   });
 });
 
