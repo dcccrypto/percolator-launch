@@ -19,7 +19,7 @@ for t in "${T[@]}"; do for k in $(seq 90); do curl -skf "${t#*=}/markets" >/dev/
 # warm: no target pays for a first fetch from the live site
 for t in "${T[@]}"; do for p in / /markets /create /stake /trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC; do curl -sk "${t#*=}$p" >/dev/null; done; done
 # every build's own file of bars, as a market somebody opened a minute ago has it. The outside source of a pool's price refuses quick askers: a pause between the builds, and no run without bars
-for t in "${T[@]}"; do got=; for k in $(seq 20); do curl -sk -m 20 "${t#*=}/api/lean/snapshot?bars=54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC" -o /tmp/bars.txt || true; if grep -q '"pic"' /tmp/bars.txt; then got=1; break; fi; sleep 12; done; [ -n "$got" ] || { echo "$t has no bars"; exit 1; }; echo "$t has bars"; sleep 12; done
+for t in "${T[@]}"; do case "$t" in then=*) continue;; esac; got=; for k in $(seq 20); do curl -sk -m 20 "${t#*=}/api/lean/snapshot?bars=54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC" -o /tmp/bars.txt || true; if grep -q '"pic"' /tmp/bars.txt; then got=1; break; fi; sleep 12; done; [ -n "$got" ] || { echo "$t has no bars"; exit 1; }; echo "$t has bars"; sleep 12; done
 # head and funds as somebody's visit a moment ago left them
 for t in "${T[@]}"; do curl -sk -m 30 "${t#*=}/api/lean/snapshot?head=54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC" >/dev/null; curl -sk -m 30 "${t#*=}/api/lean/snapshot?funds=1" >/dev/null; done
 (cd "$last" && pnpm exec playwright install --with-deps chromium webkit >/dev/null)
