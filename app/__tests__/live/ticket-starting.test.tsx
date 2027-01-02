@@ -49,6 +49,12 @@ describe("Buy just after a launch", () => {
     show(s); expect(button().disabled).toBe(true); expect(button().textContent).toContain("Starting…"); expect(button().textContent).not.toContain("down"); expect(stop()).toContain("still picking up this market");
     shut();
   });
+  it("at a limit of 0 the button does not say that it waits for the price", () => {
+    const { lane, shut } = open();
+    for (const i of [0, 1]) socks[i]!.say({ t: "ready", pool: pool.toBase58(), slot: "1000", price: `${P}`, capUsd: "0", minUsd: "5000000" });
+    show(lane.state(pool)); expect(button().disabled).toBe(true); expect(button().textContent).toContain("No room right now"); expect(stop()).toContain("limit is 0");
+    shut();
+  });
   it("servers that are really gone are still called down", () => {
     vi.useFakeTimers();
     try {
