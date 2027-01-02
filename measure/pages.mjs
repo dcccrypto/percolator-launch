@@ -1,5 +1,6 @@
 // node pages.mjs <appDir with playwright> name=origin ... : the change of page on a phone (390x844, 1.6 Mbit/s, 150 ms, CPU 4x slower), three times each, targets in turn.
 // /markets is loaded, left alone 10 s after its rows stand, then: a market row -> Launch -> Portfolio -> Markets (bottom bar), 6 s after each.
+// six runs, the order of the targets turned round in every second one
 // A change = ms from the tap until the new page's own content is visible (its placeholder does not count). shift = all layout shift in the 6 s after the tap.
 import { createRequire } from "module";
 import fs from "fs";
@@ -15,7 +16,7 @@ const STEPS = [
 // analytics are kept away by name (the live devnet site loads none); never by route(), which switches the browser's cache off. The front's key is trusted by its hash (SPKI): with ignoreHTTPSErrors nothing it answers is kept in the cache
 const b = await chromium.launch({ args: [`--ignore-certificate-errors-spki-list=${process.env.SPKI}`, "--host-resolver-rules=" + ["www.googletagmanager.com", "static.cloudflareinsights.com", "cloudflareinsights.com", "*.google-analytics.com", "cdn.vercel-insights.com"].map((h) => `MAP ${h} ~NOTFOUND`).join(",")], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) });
 const out = [];
-for (let run = 0; run < 3; run++) for (const t of targets) {
+for (let run = 0; run < 6; run++) for (const t of run % 2 ? [...targets].reverse() : targets) {
   const [name, origin] = t.split("=");
   const c = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const p = await c.newPage(), d = await c.newCDPSession(p);
