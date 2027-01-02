@@ -1,13 +1,13 @@
 // @vitest-environment node
 /** launch#4242, found and written by 0x-SquidSol: GET /api/lean/qualifying while each look can check only some of the tokens. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const s = vi.hoisted(() => ({ look: null as null | ((...a: unknown[]) => Promise<unknown>) }));
+const s = vi.hoisted(() => ({ look: null as null | ((...a: unknown[]) => Promise<unknown>), devnet: true }));
 vi.mock("@/lib/feeds/tokens", () => ({ QUALIFY_KEPT: 12, qualifyingTokens: (...a: unknown[]) => s.look!(...a) }));
 vi.mock("@/lib/feeds/registrar", () => ({ NOT_HERE: "no", readIds: () => ({}), readAdmin: () => ({}) }));
 vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => ({}) }));
-vi.mock("@/app/api/lean/faucet/core", () => ({ clusterAllowsFaucet: () => true, isDevnet: async () => true }));
+vi.mock("@/app/api/lean/faucet/core", () => ({ clusterAllowsFaucet: () => true, isDevnet: async () => s.devnet }));
 let GET: () => Promise<Response>;
-beforeEach(async () => { vi.useFakeTimers(); vi.resetModules(); vi.spyOn(console, "error").mockImplementation(() => {}); GET = (await import("@/app/api/lean/qualifying/route")).GET as never; });
+beforeEach(async () => { s.devnet = true; vi.useFakeTimers(); vi.resetModules(); vi.spyOn(console, "error").mockImplementation(() => {}); GET = (await import("@/app/api/lean/qualifying/route")).GET as never; });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 const row = (mint: string, priceUsd: number) => ({ mint, priceUsd }), ask = async () => { const r = await GET(), b = await r.json(); return b.results ? b.results.map((x: { mint: string; priceUsd: number }) => `${x.mint} ${x.priceUsd}`).join(", ") : `${r.status}`; };
 const part = (rows: object[], unchecked: string[]) => (unchecked.length ? Object.defineProperties(rows, { partial: { value: true }, unchecked: { value: unchecked } }) : rows);
@@ -76,4 +76,11 @@ it("the first rows written before the page is there carry no price of an earlier
   expect(early).toBeUndefined(); // no feed list here, so no row is known to have no market
   const { earlyTokens } = await import("@/lib/feeds/early");
   expect(earlyTokens([full("A"), { ...full("C"), priceAt: 1 }]).map((x) => [x.m, x.p, x.c])).toEqual([["A", "$1.0000", "+3.00%"], ["C", "", ""]]);
+});
+it.each([["fails as a whole", () => { s.look = async () => { throw new Error("away"); }; }], ["is not made, the network not answering", () => { s.devnet = false; }]] as const)("a list whose next look %s says with every row when it was checked", async (_, then) => {
+  vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
+  const at = async () => ((await (await GET()).json()) as { results: { mint: string; priceAt?: number }[] }).results.map((x) => [x.mint, x.priceAt]);
+  s.look = async () => [row("A", 1), row("C", 1)]; expect(await at()).toEqual([["A", undefined], ["C", undefined]]);
+  then(); await vi.advanceTimersByTimeAsync(12 * 60_000);
+  const first = Date.parse("2027-01-01T12:00:00Z"); expect(await at()).toEqual([["A", first], ["C", first]]);
 });
