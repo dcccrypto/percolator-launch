@@ -79,15 +79,27 @@ export function bufferState(s: StakeView): BufferState {
 /** how long it takes from now until the money can leave */
 export const bufferWait = (s: StakeView): string => { const asked = s.pool.slot + s.pool.withdrawDelaySlots; return slotsToText((asked > s.cooldownUntil ? asked : s.cooldownUntil) - s.pool.slot); };
 
+/**
+ * The fewest shares accepted by a stake that has the payout in front: that one goes first and makes a share dearer, so the stake is quoted on the fund as it leaves it.
+ * undefined: the quote of the fund as it stands (nothing is counted into it, or it was not read in time)
+ */
+async function leastBehind(ctx: AddonsContext, market: PublicKey, amount: bigint): Promise<bigint | undefined> {
+  const { pool, read } = await readPool(ctx.conn, keys(ctx), { market, kind: "buffer" });
+  const w = await waitingIn(ctx, market, pool.marketId, read.account(market), true), add = w?.toBuffer ?? 0n;
+  return add === 0n ? undefined : quoteDeposit({ ...pool, cash: pool.cash + add, money: pool.money + add }, amount).minShares;
+}
 /** more money in: into the wallet's receipt, or a new one. The fees that wait in the market are paid out in front of it, to those they were earned for */
 export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; owner: PublicKey; amount: bigint; receipt?: PublicKey }, /** nothing in front of it */ alone = false): Promise<EnginePlan> {
   const fresh = a.receipt ? null : Keypair.generate(), { mint } = await ctx.lean.client.vaultAccounts();
   // a stake does not wait for a node that is silent about the creator's account; a way out does (behindPayout)
   const payout = () => planPayoutFirst(ctx, { market: a.market, payer: a.owner }).catch((e: unknown) => { if (e instanceof Error && e.message === FEE_ACCOUNT_SILENT) return null; throw e; });
-  const [first, add] = await Promise.all([alone ? null : payout(), addTo()]), both = first ? mergePlans(add.label, first, add) : add;
-  return planWireSize(both, a.owner) <= MAX_TX_BYTES ? both : add; // three token accounts to make at the market's very first payout are too much with it: then the newcomer shares a few cents
-  async function addTo(): Promise<EnginePlan> { return { label: "stake in the insurance fund", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
-    { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) }; }
+  const least = alone ? Promise.resolve(undefined) : within(leastBehind(ctx, a.market, a.amount), PART_MS).catch(() => undefined);
+  const [first, add] = await Promise.all([alone ? null : payout(), least.then(addTo)]);
+  if (first) { const both = mergePlans(add.label, first, add); if (planWireSize(both, a.owner) <= MAX_TX_BYTES) return both; }
+  // nothing in front: three token accounts to make at the market's very first payout are too much with it, and then the newcomer shares a few cents
+  return (await least) === undefined ? add : addTo();
+  async function addTo(minShares?: bigint): Promise<EnginePlan> { return { label: "stake in the insurance fund", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
+    { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey, ...(minShares === undefined ? {} : { minShares }) }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) }; }
 }
 /** the launcher: nothing waits to be paid out */
 const PAID_ALREADY = 909;

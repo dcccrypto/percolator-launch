@@ -28,11 +28,7 @@ it("behind the payout: the fund's part of the waiting fees is counted into the p
   expect(p.instructions).toHaveLength(2); expect(named(p)).toBe(String(least(16n * U)));
   expect(least(16n * U)).toBeLessThan((10n * U * 200n) / 216n); // fewer than the fund as the payout leaves it gives
 });
-it("which Launcher pays was not read: the larger part is counted", async () => {
-  h.waiting = waits({ toBuffer: 0n, unread: true, unreadPart: true });
-  expect(named(await press())).toBe(String(least(16n * U)));
-});
-it.each([["nothing waits", waits({ fees: 0n, toBuffer: 0n, atMost: 0n })], ["the fund gets no part", waits({ toBuffer: 0n })], ["no such market", null]])("%s: the quote of the fund as it stands", async (_, w) => {
+it.each([["nothing waits", waits({ fees: 0n, toBuffer: 0n, atMost: 0n })], ["the fund gets no part", waits({ toBuffer: 0n })], ["which Launcher pays was not read", waits({ toBuffer: 0n, unread: true, unreadPart: true })], ["no such market", null]])("%s: the quote of the fund as it stands", async (_, w) => {
   h.waiting = w;
   expect(named(await press())).toBe("");
 });
