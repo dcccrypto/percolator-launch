@@ -14,6 +14,7 @@ import { PageLoading } from "./PageLoading";
 import { TradeFramePage } from "./trade/TradeFrame";
 import { EarlyHomeList, EarlyMarketsPage } from "./markets/EarlyRows";
 import { CreateFramePage } from "./CreateFrame";
+import { StakeFramePage } from "./StakeFrame";
 
 const words = (what?: string) => () => <PageLoading what={what} />;
 const skeleton = words();
@@ -63,7 +64,7 @@ export const LeanCreatorMarket = page("my-markets", () => import("./pages/LeanCr
 /** the old addresses of earning, /earn and /earn/<market>, lead to /stake */
 export const LeanEarn = page("earn", () => import("./pages/LeanToStake"));
 export const LeanEarnRisk = page("earn/risk", () => import("./pages/LeanEarnRisk"));
-export const LeanStake = page("stake", () => import("./pages/LeanStake"), () => <PageLoading tall />);
+export const LeanStake = page("stake", () => import("./pages/LeanStake"), () => <StakeFramePage />);
 export const LeanLeaderboard = page("leaderboard", () => import("./pages/LeanLeaderboard"));
 export const LeanAnalytics = page<{ market?: string }>("analytics", () => import("./pages/LeanAnalytics"));
 export const LeanFaucet = page("faucet", () => import("./pages/LeanFaucet"));

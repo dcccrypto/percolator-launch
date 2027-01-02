@@ -37,14 +37,14 @@ beforeEach(() => { h.adapter = {}; h.items = undefined; h.early = undefined; h.a
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("/stake while it loads", () => {
-  it("the route's loading box is a whole screen high", () => {
+  it("the route's loading frame is at least a whole screen high", () => {
     render(<StakeLoading />);
-    expect(screen.getByTestId("lean-page-loading").className).toContain("h-dvh");
+    expect(screen.getByTestId("stake-early-funds").closest(".min-h-dvh")).not.toBeNull();
   });
-  it("before the app is ready the box keeps a screen's height", () => {
+  it("before the app is ready the frame keeps a screen's height", () => {
     h.adapter = null;
     page();
-    expect(screen.getByTestId("lean-loading").parentElement!.className).toContain("min-h-dvh");
+    expect(screen.getByTestId("stake-early-funds").closest(".min-h-dvh")).not.toBeNull();
   });
   it("the funds table stands in with more rows than a screen holds", () => {
     page();
