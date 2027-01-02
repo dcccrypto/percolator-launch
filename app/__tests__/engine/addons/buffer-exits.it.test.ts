@@ -78,7 +78,7 @@ describe.skipIf(!SDK)("the ways out of a loss buffer, on the programs", () => {
       const had = t.purse(), held = (await readBuffers(ctx, owner)).reduce((n, s) => n + s.receipt.shares, 0n);
       invalidateReads(); forgetScans();
       const plan = await planBufferAdd(ctx, { market: x.market, owner, amount: 10n * U, ...into });
-      expect(t.send(plan).code).toBeUndefined();
+      expect(t.send(plan).code).toBeNull();
       expect(w.market(x.market).rewardAccrued).toBe(0n);
       expect(had - t.purse()).toBe(10n * U);
       invalidateReads(); forgetScans();
