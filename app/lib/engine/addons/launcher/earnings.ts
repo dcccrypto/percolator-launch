@@ -127,8 +127,9 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   const [there, creator] = await Promise.all([ctx.conn.getMultipleAccountsInfo([protocolTok!, bufTok!], "confirmed"), creatorFeeAccount(ctx.conn, { payer: a.payer, creator: rec.creator, mint })]);
   if (!creator) throw new Error(NO_ACCOUNT_FOR_CREATOR);
   const make = (i: number) => (nothingThere(there[i]) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
-  // an account that stands in two places (a creator who is the protocol's owner) is opened once
-  const opens = new Set([...[protocolTok!, bufTok!].filter((_, i) => nothingThere(there[i])), ...(creator.opens ? [creator.account] : [])].map(String)).size;
+  // those that are not the payer's own, whose rent the payer does not see again. One that stands in two places (a creator who is the protocol's owner) is opened once
+  const others = [...owners.flatMap((o, i) => (nothingThere(there[i]) && !o.equals(a.payer) ? [[protocolTok!, bufTok!][i]!] : [])), ...(creator.opens && !rec.creator.equals(a.payer) ? [creator.account] : [])];
+  const opens = new Set(others.map(String)).size;
   return {
     label: "claim your fees", signers: [], ...(opens ? { opens } : {}), ...(creator.once ? { once: creator.once } : {}), ...(creator.account.equals(getAssociatedTokenAddressSync(mint, rec.creator, true)) ? {} : { aside: true }),
     instructions: [

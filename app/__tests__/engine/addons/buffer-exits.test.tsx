@@ -6,8 +6,8 @@ import { SWRConfig, mutate as forget } from "swr";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, refuse: 0, no: "custom program error: 0x38d" as string | Error, asks: false, records: "" }));
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0], read: { account: () => null } }), poolWithdrawIxs: async () => [], poolRequestIxs: async () => [], poolCloseIxs: async () => [], poolDepositIxs: async () => [] }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, refuse: 0, no: "custom program error: 0x38d" as string | Error, asks: false, records: "", held: 0 }));
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0], read: { account: () => (h.held ? { lamports: h.held } : null) } }), poolWithdrawIxs: async () => [], poolRequestIxs: async () => [], poolCloseIxs: async () => [], poolDepositIxs: async () => [] }));
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => wallet }));
 vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async (_c: unknown, _m: unknown, _i: unknown, _a: unknown, part: boolean) => (h.records === "silent" && part ? new Promise(() => {}) : h.waiting), planPayoutFirst: async (_c: unknown, _a: unknown, stays?: () => void) => { if (h.payout === "silent") return new Promise(() => {}); if (h.payout === "none") { stays?.(); return null; } if (h.payout instanceof Error) throw h.payout; return h.payout; } }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
@@ -30,7 +30,7 @@ const stake = (o: { cash?: bigint; unlock?: bigint; most?: bigint } = {}): Stake
 const at = { receipt: key(), owner: wallet };
 // the panel reads again 1.5 s after a press, also when its row is over by then: a cache of one row's own is gone by that time, so the rows share SWR's and empty it
 const show = () => render(<SWRConfig value={{ dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
-beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; h.refuse = 0; h.no = "custom program error: 0x38d"; h.asks = false; h.records = ""; }); afterEach(() => { cleanup(); vi.useRealTimers(); });
+beforeEach(async () => { await forget(() => true, undefined, { revalidate: false }); h.stakes = []; h.sent = []; h.waiting = null; h.payout = null; h.refuse = 0; h.no = "custom program error: 0x38d"; h.asks = false; h.records = ""; h.held = 0; }); afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("a resolved market: the take is for the shares' full part, not the request's limit", async () => {
   h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = { resolved: true, fees: 0n, toBuffer: 0n };
@@ -166,6 +166,10 @@ it("the payout opens accounts: their SOL is said when the wallet is asked", asyn
 it("close of a used-up stake that would cost more SOL than it returns: nothing is sent, and it says both sums", async () => {
   h.stakes = [stake({ cash: 0n })]; h.payout = opening(1); h.waiting = { resolved: false, fees: 5n * U, toBuffer: 0n, atMost: 0n };
   await expect(planBufferClose(ctx, at)).rejects.toThrow(/opens a token account at your cost: about 0\.0015 SOL, and closing returns about 0\.0014 SOL\. Nothing was sent\./);
+});
+it("close of a used-up stake whose receipt holds more than the accounts would cost: it goes, behind the payout", async () => {
+  h.stakes = [stake({ cash: 0n })]; h.payout = opening(1); h.waiting = { resolved: false, fees: 5n * U, toBuffer: 0n, atMost: 0n }; h.held = 5_000_000;
+  expect((await planBufferClose(ctx, at)).instructions[0]!.programId).toEqual(payer);
 });
 it("what waits is under a cent: no sum is named", () => { expect(feesStayFirst(9_999n, 10_000n)).toMatch(/^Fees wait in this market/); expect(feesStayFirst(10_000n, 10_000n)).toMatch(/^\$0\.01 of fees wait/); });
 it("a payout too long to go with the step, and refused: the step goes alone", async () => {

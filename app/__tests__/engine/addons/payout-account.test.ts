@@ -135,6 +135,7 @@ describe("the creator's part of a payout", () => {
     const w = world(); expect((await w.claim()).plan.opens).toBe(3); expect((await w.claim()).plan.opens).toBeUndefined();
     w.set(w.ata(creator), w.token(key(40))); const a = await w.claim(); expect(a.plan.opens).toBe(1); // another account of the creator's, made anew
     expect((await w.claim()).plan.opens).toBeUndefined();
+    expect((await world().claim(creator)).plan.opens).toBe(2); // the creator's own is theirs to close: its rent is not counted
   });
   it("goes to the usual account, which is made when it is not there", async () => {
     const w = world(), a = await w.claim();

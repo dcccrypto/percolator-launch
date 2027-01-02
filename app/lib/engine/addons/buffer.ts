@@ -149,7 +149,7 @@ const accountsSay = (n: number): string => (n === 1 ? "a token account" : `${n} 
 /** said when the wallet is asked */
 export const opensSays = (o: Opened): string => `Your wallet also pays about ${rentSum(o.lamports)} to open ${accountsSay(o.n)} for the fee payout, and does not get that back.`;
 /** instead of a close of a used-up stake that would cost its owner more SOL than it returns */
-export const costsMore = (o: Opened, back: number): string => `The fees waiting in this market would have to be paid out first, and that opens ${accountsSay(o.n)} at your cost: about ${rentSum(o.lamports)}, and closing returns about ${rentSum(back)}. Nothing was sent. This costs no account once those fees have been paid out.`;
+export const costsMore = (o: Opened, back: number): string => `The fees waiting in this market would have to be paid out first, and that opens ${accountsSay(o.n)} at your cost: about ${rentSum(o.lamports)}, and closing returns about ${rentSum(back)}. Nothing was sent. Once those fees have been paid out, closing opens no account.`;
 /** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
 export type Alone = boolean | "refused";
 /** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that */
@@ -180,7 +180,8 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   if (!pay) return plan;
   const accounts = pay.opens ? { n: pay.opens, lamports: pay.opens * (await rentFor(ctx.conn, TOKEN_ACCOUNT_BYTES)) } : undefined;
   // the press that is there for the SOL does not cost more SOL than it returns
-  if (closing && accounts) { const back = await rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE); if (accounts.lamports >= back) throw new Error(costsMore(accounts, back)); }
+  // what comes back is what the receipt holds, which can be more than an account of its size costs now
+  if (closing && accounts) { const held = read?.account(s.address)?.lamports, back = held ?? (await rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)); if (accounts.lamports >= back) throw new Error(costsMore(accounts, back)); }
   const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}), ...(accounts ? { accounts } : {}) };
   return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
