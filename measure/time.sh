@@ -20,6 +20,8 @@ for t in "${T[@]}"; do for k in $(seq 90); do curl -skf "${t#*=}/markets" >/dev/
 for t in "${T[@]}"; do for p in / /markets /create /stake /trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC; do curl -sk "${t#*=}$p" >/dev/null; done; done
 # the branch's own file of bars, as a market somebody opened a minute ago has it
 for t in "${T[@]}"; do for k in $(seq 15); do curl -sk -m 20 "${t#*=}/api/lean/snapshot?bars=54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC" -w " %{http_code} %{time_total}s\n" | cut -c1-120 | tee /tmp/bars.txt; grep -q '"pic"' /tmp/bars.txt && break; sleep 2; done; done
+# head and funds as somebody's visit a moment ago left them
+for t in "${T[@]}"; do curl -sk -m 30 "${t#*=}/api/lean/snapshot?head=54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC" >/dev/null; curl -sk -m 30 "${t#*=}/api/lean/snapshot?funds=1" >/dev/null; done
 (cd "$last" && pnpm exec playwright install --with-deps chromium webkit >/dev/null)
 set -- $1; s=$1; shift
 node "measure/$s" "$here/$last/app" "$@" "${T[@]}" | tee "out/$s.txt"
