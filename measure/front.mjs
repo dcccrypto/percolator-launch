@@ -2,21 +2,22 @@
 // here); an answer is held 20 s (the library for good), so that all targets get the same ones.
 import http from "node:http"; import http2 from "node:http2"; import https from "node:https"; import { readFileSync } from "node:fs"; import { gzipSync } from "node:zlib";
 const [, , PORT, APP] = process.argv, LIVE = "https://devnet.percolator.trade", held = new Map();
+const send = (req, res, h, raw) => { if (h.etag && req.headers["if-none-match"] === h.etag) { res.writeHead(304, { etag: h.etag, "cache-control": h["cache-control"] }); res.end(); return; } res.writeHead(200, h); res.end(raw); }; // "not changed", as the site's cache says it
 const warm = new Set(), keepWarm = (path) => { if (warm.has(path)) return; warm.add(path); setInterval(() => http.get({ host: "127.0.0.1", port: APP, path, headers: { host: `localhost:${PORT}` } }, (r) => { const c = []; r.on("data", (x) => c.push(x)); r.on("end", () => { if (r.statusCode === 200 && !r.headers["cache-control"]?.includes("no-store")) held.set(path, { raw: Buffer.concat(c), h: { "content-type": "application/json", "cache-control": "public", ...(r.headers.etag ? { etag: r.headers.etag } : {}) }, t: Date.now() }); }); }).on("error", () => {}), 6_000).unref(); };
 (process.env.H1 ? https.createServer.bind(https) : http2.createSecureServer.bind(http2))({ allowHTTP1: true, key: readFileSync(process.env.FRONT_KEY ?? "/tmp/front.key"), cert: readFileSync(process.env.FRONT_CRT ?? "/tmp/front.crt") }, async (req, res) => {
   const path = req.url, headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":") && !["host", "connection", "transfer-encoding"].includes(k)));
   const chunks = []; try { for await (const c of req) chunks.push(c); } catch { return; } const body = Buffer.concat(chunks);
-  if (/snapshot\?(head|bars|funds)=|qualifying/.test(path)) console.log("asked", path.slice(0, 32), /Chrome\//.test(req.headers["user-agent"] ?? "") ? "chromium" : "webkit");
+  if (/snapshot\?(head|bars|funds)=|qualifying/.test(path)) console.log("asked", path.slice(0, 32), req.headers["if-none-match"] ? "cond" : "full", /Chrome\//.test(req.headers["user-agent"] ?? "") ? "chromium" : "webkit");
   try {
     const lib = path.startsWith("/charting_library/");
     // ?bars=, ?head= and ?funds=1 are this build's own files: its server makes them from the same reads of the node as everybody's. Sent on as the live site's cache sends its files (public, and the
     // server's own validator). The bars are kept for the run; head and funds 15 s, as their age is said
     const bars = path.startsWith("/api/lean/snapshot?bars="), own = bars || /^\/api\/lean\/snapshot\?(head=|funds=1)/.test(path), h0 = own ? held.get(path) : null;
-    if (h0 && (bars || Date.now() - h0.t < 15_000)) { res.writeHead(200, h0.h); res.end(h0.raw); return; }
+    if (h0 && (bars || Date.now() - h0.t < 15_000)) { send(req, res, h0.h, h0.raw); return; }
     if (own && !bars) keepWarm(path); // from the first ask on, as on a site with visitors: the cache has a young one for the next
     if ((!path.startsWith("/api/") || own) && !lib) {
       const up = http.request({ host: "127.0.0.1", port: APP, path, method: req.method, headers: { ...headers, host: `localhost:${PORT}` } }, (r) => {
-        if (own) { const c = []; r.on("data", (x) => c.push(x)); r.on("end", () => { const raw = Buffer.concat(c), h = { "content-type": "application/json", "cache-control": "public", ...(r.headers.etag ? { etag: r.headers.etag } : {}), ...(r.headers["content-encoding"] ? { "content-encoding": r.headers["content-encoding"] } : {}) }; if (r.statusCode === 200 && (bars ? !r.headers["cache-control"]?.includes("s-maxage=10") : !r.headers["cache-control"]?.includes("no-store"))) held.set(path, { raw, h, t: Date.now() }); res.writeHead(r.statusCode, h); res.end(raw); }); return; }
+        if (own) { const c = []; r.on("data", (x) => c.push(x)); r.on("end", () => { const raw = Buffer.concat(c), h = { "content-type": "application/json", "cache-control": "public", ...(r.headers.etag ? { etag: r.headers.etag } : {}), ...(r.headers["content-encoding"] ? { "content-encoding": r.headers["content-encoding"] } : {}) }; if (r.statusCode === 200 && (bars ? !r.headers["cache-control"]?.includes("s-maxage=10") : !r.headers["cache-control"]?.includes("no-store"))) held.set(path, { raw, h, t: Date.now() }); if (r.statusCode === 200) return send(req, res, h, raw); res.writeHead(r.statusCode, h); res.end(raw); }); return; }
         const h = { ...r.headers }; delete h.connection; delete h["keep-alive"]; delete h["transfer-encoding"]; res.writeHead(r.statusCode, h); r.pipe(res);
       });
       up.on("error", () => { res.writeHead(502); res.end(); }); up.end(body); return;
