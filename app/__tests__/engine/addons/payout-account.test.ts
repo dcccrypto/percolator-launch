@@ -7,8 +7,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions } from "@percolator/lean";
+import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions, parseMarket } from "@percolator/lean";
+import { asTheyPayNow } from "@/lib/engine/addons/stake-now";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+import { invalidateReads } from "@/lib/engine/poll";
+import { forgetScans } from "@/lib/engine/scan";
+import { PROGRAM_LOADER } from "@/lib/engine/addons/views/programs-now";
 import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst, readEarnings } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS, creatorFeeAccount } from "@/lib/engine/addons/launcher/fee-account";
 import { rentFloor, resetRentCache } from "@/lib/engine/rent";
@@ -128,6 +132,12 @@ const sol = (lamports: number): A => ({ owner: SystemProgram.programId, data: Bu
 
 describe("the creator's part of a payout", () => {
   beforeEach(() => resetRentCache());
+  it("says how many token accounts it opens: three at most, and none once they are there", async () => {
+    const w = world(); expect((await w.claim()).plan.opens).toBe(3); expect((await w.claim()).plan.opens).toBeUndefined();
+    w.set(w.ata(creator), w.token(key(40))); const a = await w.claim(); expect(a.plan.opens).toBe(1); // another account of the creator's, made anew
+    expect((await w.claim()).plan.opens).toBeUndefined();
+    expect((await world().claim(creator)).plan.opens).toBe(2); // the creator's own is theirs to close: its rent is not counted
+  });
   it("goes to the usual account, which is made when it is not there", async () => {
     const w = world(), a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into).toEqual(w.ata(creator)); expect(a.plan.once).toBeUndefined(); expect(a.plan.instructions).toHaveLength(4);
@@ -233,6 +243,45 @@ describe("the creator's shown part of the fees that wait", () => {
     w.set(buffer, { owner: ins, lamports: 1, data: pool });
     const e = (await readEarnings(w.ctx, [w.record])).get(market.toBase58())!;
     expect(e.claimable).toBe(7_000_000n);
+  });
+});
+
+describe("a node whose list of launch records comes back empty", () => {
+  it("no payout is built, and the one who asked for a way out is told that the fees may stay", async () => {
+    const w = world(); (w.ctx.conn as unknown as { getProgramAccounts: () => Promise<unknown[]> }).getProgramAccounts = async () => [];
+    invalidateReads(); forgetScans(); // neither the list of a minute nor a record seen before: a page that has just been opened
+    const stays = vi.fn();
+    expect(await planPayoutFirst(w.ctx, { market: w.market, payer }, stays)).toBeNull(); expect(stays).toHaveBeenCalledTimes(1);
+    invalidateReads(); // the empty list is not kept for the rows after this one
+  });
+});
+
+/** 5,000 shares are enough for the Launcher of now and too few for the one of before */
+describe("the creator's shown part where it hangs on which Launcher is there", () => {
+  const world5000 = (space: number | null, vaultPart = 1_000n) => {
+    const w = world(), buffer = key(50), m = w.of(w.market)!.data; buffer.toBuffer().copy(m, MktOff.bufferAuth); w.of(w.record)!.data.writeBigUInt64LE(vaultPart, 208);
+    const pool = Buffer.alloc(168); pool.writeUInt32LE(0x50534e49, 0); pool[5] = 1; key(10).toBuffer().copy(pool, 24); key(13).toBuffer().copy(pool, 56); w.market.toBuffer().copy(pool, 88); mint.toBuffer().copy(pool, 120); pool.writeBigUInt64LE(1n, 160); pool.writeBigUInt64LE(5_000n, 16);
+    w.set(buffer, { owner: key(15), lamports: 1, data: pool });
+    (w.ctx.conn as unknown as { _rpcRequest: unknown })._rpcRequest = async () => { if (space === null) throw new Error("502"); return { result: { value: { owner: PROGRAM_LOADER.toBase58(), space, data: ["", "base64"] } } }; };
+    return w;
+  };
+  it("read: shown by that Launcher's line; not read: the market is left out, as any that is not known", async () => {
+    const now = world5000(100_000), before = world5000(72_373), unread = world5000(null);
+    expect((await readEarnings(now.ctx, [now.record])).get(now.market.toBase58())!.claimable).toBe(7_000_000n);
+    expect((await readEarnings(before.ctx, [before.record])).get(before.market.toBase58())!.claimable).toBe(9_000_000n);
+    expect((await readEarnings(unread.ctx, [unread.record])).has(unread.market.toBase58())).toBe(false);
+    // without a part for a vault the buffer's part is the protocol's when it cannot be paid: the creator's sum is the same either way, so it is shown
+    const same = world5000(null, 0n); expect((await readEarnings(same.ctx, [same.record])).get(same.market.toBase58())!.claimable).toBe(7_000_000n);
+  });
+  it("a used-up stake beside waiting fees: not said to be read in full where the fund's line hangs on the version, and read in full where it does not", async () => {
+    const look = async (shares: bigint) => {
+      const w = world5000(null), marketId = parseMarket(Buffer.from(w.of(w.market)!.data)).marketId;
+      w.of(key(50))!.data.writeBigUInt64LE(shares, 16);
+      const used = { worth: 0n, request: null, receipt: { shares: 1_000n }, pool: { market: w.market, marketId, money: 0n, cash: 0n, pool: { totalShares: shares } } } as never;
+      return (await asTheyPayNow(w.ctx, [used], () => {}))[0]!;
+    };
+    expect(await look(5_000n)).toMatchObject({ unsure: true });
+    expect(await look(50_000n)).not.toHaveProperty("unsure");
   });
 });
 

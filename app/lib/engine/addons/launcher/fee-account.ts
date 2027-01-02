@@ -31,7 +31,7 @@ export const canTakeFees = (a: Info, mint: PublicKey, owner: PublicKey): boolean
 export const nothingThere = (a: Info): boolean => !a || (a.owner.equals(SystemProgram.programId) && a.data.length === 0);
 
 /** `setup` goes in front of the payout and makes `account`. `once`: set when it makes a further account, which can be made only once: a second transaction with the same `setup` fails after the first */
-export interface CreatorFeeAccount { account: PublicKey; setup: TransactionInstruction[]; once?: PublicKey }
+export interface CreatorFeeAccount { account: PublicKey; setup: TransactionInstruction[]; once?: PublicKey; /** `setup` opens it: it is not there now */ opens?: true }
 
 /** may only its owner close it? A stranger can make an account, name themselves as the one who may close it and hand it to the creator: the Token program keeps that, and they could close it under a payout */
 const onlyTheOwnerCloses = (d: Uint8Array, owner: PublicKey): boolean => d[129] === 0 || owner.equals(new PublicKey(d.subarray(133, 165)));
@@ -50,7 +50,7 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
   const usual = getAssociatedTokenAddressSync(a.mint, a.creator, true);
   const [at] = await inTime(conn.getMultipleAccountsInfo([usual], "confirmed"));
   // made in front also when it is there: the creator can close an empty one between this read and the payout, which the program then refuses (908)
-  if (canTakeFees(at, a.mint, a.creator) || nothingThere(at)) return { account: usual, setup: [createAssociatedTokenAccountIdempotentInstruction(a.payer, usual, a.creator, a.mint)] };
+  if (canTakeFees(at, a.mint, a.creator) || nothingThere(at)) return { account: usual, ...(nothingThere(at) ? { opens: true as const } : {}), setup: [createAssociatedTokenAccountIdempotentInstruction(a.payer, usual, a.creator, a.mint)] };
   const theirs = await held(conn, a.mint, a.creator);
   if (theirs) return { account: theirs, setup: [] };
 
@@ -69,7 +69,7 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
   const has = there[i] ? lamportsSaid(there[i]!.lamports, address) : 0;
   const short = (await rentFor(conn, TOKEN_ACCOUNT_SIZE)) - has;
   return {
-    account: address, once: address,
+    account: address, once: address, opens: true,
     setup: [
       ...(short > 0 ? [SystemProgram.transfer({ fromPubkey: a.payer, toPubkey: address, lamports: short })] : []),
       SystemProgram.allocate({ accountPubkey: address, basePubkey: a.payer, seed, space: TOKEN_ACCOUNT_SIZE, programId: TOKEN_PROGRAM_ID }),

@@ -6,11 +6,12 @@ import { Keypair, type PublicKey } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MODULE_INS_RECEIPT_SIZE, insCloseReceipt, insRequestWithdraw, insWithdraw, poolCancelIxs, poolCloseIxs, poolDepositIxs, poolRequestIxs, poolWithdrawIxs, quoteDeposit, quotePayout, readPool, readStake, type PoolPrograms, type PoolView, type StakeView } from "@percolator/lean";
 import type { EnginePlan } from "../types";
-import { rentFor } from "../rent";
+import { rentFor, rentLeast, rentWasSaid } from "../rent";
 import { slotsToText } from "../slot-time";
 import { mergePlans, runPlan, type AddonFlowDeps, type AddonsContext } from "./context";
 import { errorCodeOf } from "../send";
 import { knowsAsked } from "../stopped";
+import { SimulationRefusal } from "@/lib/tx";
 import { invalidateReads } from "../poll";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { within } from "../within";
@@ -136,16 +137,27 @@ type StakeRead = Awaited<ReturnType<typeof readStake>>;
 /**
  * `first`: the payout of the waiting fees, when it does not fit in front of the step: it is sent first, by itself. `paying`: a payout is in this plan. `onlyBehind`: what there is to take is
  * there only behind it. `feesStay`: the fees that wait, `waiting` in all, are left in the market, and with them up to `own` of the leaver's. `fund`: what of them the record gives the buffer,
- * null where it was not read; `ownOf`: what `own` is if that is this much
+ * null where it was not read; `ownOf`: what `own` is if that is this much. `accounts`: the token accounts that the payout opens at the leaver's cost
  */
-export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; own?: bigint; fund?: bigint | null; ownOf?: (fund: bigint | null) => bigint };
+export type OutPlan = EnginePlan & { first?: EnginePlan; paying?: true; onlyBehind?: true; feesStay?: true; waiting?: bigint; own?: bigint; fund?: bigint | null; ownOf?: (fund: bigint | null) => bigint; accounts?: Opened };
+/** token accounts that are opened, and what their rent comes to */
+export interface Opened { n: number; lamports: number }
+const TOKEN_ACCOUNT_BYTES = 165;
+/** four places, upwards: one account and one receipt differ in the fourth */
+const rentSum = (lamports: number): string => `${(Math.ceil(lamports / 1e5) / 1e4).toFixed(4)} SOL`;
+const accountsSay = (n: number): string => (n === 1 ? "a token account" : `${n} token accounts`);
+/** said when the wallet is asked */
+export const opensSays = (o: Opened): string => `Your wallet also pays up to ${rentSum(o.lamports)} to open ${accountsSay(o.n)} for the fee payout, and does not get that back.`;
+/** instead of a close of a used-up stake that would cost its owner more SOL than it returns */
+export const costsMore = (o: Opened, back: number): string => `The fees waiting in this market would have to be paid out first, and that opens ${accountsSay(o.n)} at your cost: about ${rentSum(o.lamports)}, and closing returns about ${rentSum(back)}. Nothing was sent. Try again once those fees have been paid out.`;
 /** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
 export type Alone = boolean | "refused";
 /** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that */
 const PART_MS = 8_000, PAYOUT_MS = 12_000;
 /**
  * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. The way out does not hang on
- * that payout: one that cannot be read or made is left out and the plan says `feesStay`. `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares.
+ * that payout: one that cannot be read or made is left out and the plan says `feesStay`. Where none of what waits would be the leaver's, no payout is put in front: it would cost them the accounts
+ * it opens and bring them nothing. `closing`: the step gives up a used-up stake, for which nothing has to be behind the shares.
  * `goes`: the shares that the step takes out or asks for, where that is not all that was asked for before, or all of the receipt
  */
 async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: Alone, step: (now: StakeView) => Promise<EnginePlan>, closing = false, goes?: bigint): Promise<OutPlan> {
@@ -153,7 +165,9 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
   const waits = (part: boolean) => waitingIn(ctx, s.pool.market, s.pool.marketId, read?.account(s.pool.market), part);
   const w = await within(waits(true), PART_MS).catch(() => waits(false));
   let left = alone === "refused";
-  const pay = alone || !w?.fees ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
+  // (a close counts all that waits, as the program does before it gives shares up: buffer-end.md, 516. The others what the market's record gives the buffer, where it was read)
+  const none = !!w?.fees && (s.receipt.shares * (closing ? w.fees : (w.atMost ?? w.fees))) / (s.pool.pool?.totalShares || 1n) === 0n;
+  const pay = alone || none || !w?.fees ? null : await within(planPayoutFirst(ctx, { market: s.pool.market, payer: owner }, () => { left = true; }), PAYOUT_MS).catch(() => { left = true; return null; });
   const stays = !pay && left && !!w?.fees, hangs = !closing && s.pool.money === 0n;
   if (stays && hangs) throw new Error(NEEDS_PAYOUT);
   if (stays && closing && (s.receipt.shares * w!.fees) / (s.pool.pool?.totalShares || 1n) > 0n) throw new Error(HELD_BY_FEES);
@@ -164,24 +178,34 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
     return { ...plan, feesStay: true, waiting: w!.fees, own: ownOf(fund), fund, ownOf };
   }
   if (!pay) return plan;
-  const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}) };
+  const accounts = pay.opens ? { n: pay.opens, lamports: pay.opens * (await rentFor(ctx.conn, TOKEN_ACCOUNT_BYTES)) } : undefined;
+  // the press that is there for the SOL does not cost more SOL than it returns
+  // what comes back is what the receipt holds, which can be more than an account of its size costs now. A rent that no node has said is the app's upper figure: no close is held back on that,
+  // only on the lowest the accounts can cost
+  if (closing && accounts) {
+    const held = read?.account(s.address)?.lamports, back = held ?? (await rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)), cost = rentWasSaid() ? accounts.lamports : accounts.n * rentLeast(TOKEN_ACCOUNT_BYTES);
+    if (cost >= back) throw new Error(costsMore({ n: accounts.n, lamports: cost }, back));
+  }
+  const both = mergePlans(plan.label, pay, plan), marks = { paying: true as const, ...(hangs ? { onlyBehind: true as const } : {}), ...(accounts ? { accounts } : {}) };
   return planWireSize(both, owner) <= MAX_TX_BYTES ? { ...both, ...marks } : { ...plan, first: pay, ...marks };
 }
-/** the program said no before anything was signed, or the wallet has too little for the accounts that a payout opens */
-const refusedByChain = (e: unknown): boolean => errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
+/** the test run or a program said no, or the wallet has too little for the accounts that a payout opens. Not a wallet with no account at all: that is no payout's doing */
+const refusedByChain = (e: unknown): boolean => (e instanceof SimulationRefusal && e.err !== "AccountNotFound") || errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
 /**
  * Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked.
  * A way out that leaves waiting fees behind is built for the wallet only with `yes`: the person has read the question and pressed again. Without it, or with more waiting, or more of that the leaver's, than it covers: `FeesStayFirst`.
  * With it, the sum that waits at this press is said with the wallet's own word, and returned as `waiting`
  */
 export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>, yes?: Yes): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true; waiting?: bigint }> {
-  const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan; leaves?: bigint } = {};
+  const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan; leaves?: bigint; opens?: Opened } = {};
   const ready = async (alone: Alone): Promise<OutPlan> => {
     const p = await make(alone);
     if (p.feesStay && (!yes || p.waiting! > yes.upTo || ownNow(p, yes) > yes.own)) throw new FeesStayFirst(p.waiting!, p.own!, p.fund);
-    built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; return p;
+    built.leaves = p.feesStay ? (p.waiting ?? 0n) : undefined; built.opens = p.accounts; return p;
   };
-  const say = d.onStatus, from: AddonFlowDeps = say ? { ...d, onStatus: (m) => say(m === label && built.leaves !== undefined ? `${built.leaves < CENT ? "Fees" : `${usdText(built.leaves)} of fees`} stay in the market. ${m}` : m) } : d;
+  /** in front of the words that go with the wallet's question */
+  const told = (): string => (built.leaves !== undefined ? `${built.leaves < CENT ? "Fees" : `${usdText(built.leaves)} of fees`} stay in the market. ` : built.opens ? `${opensSays(built.opens)} ` : "");
+  const say = d.onStatus, from: AddonFlowDeps = say ? { ...d, onStatus: (m) => say(m === label ? `${told()}${m}` : m) } : d;
   const gone = <T,>(sent: T) => (built.leaves === undefined ? sent : { ...sent, feesStay: true as const, waiting: built.leaves });
   let again: Alone = true;
   try {

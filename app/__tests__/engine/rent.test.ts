@@ -85,6 +85,19 @@ describe("rentFor: web3.js returns 0 on an RPC error; a 0-lamport createAccount 
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("a node that is silent at a later ask: the price of a byte it gave before is used, so the account costs what the page showed", async () => {
+    vi.useFakeTimers();
+    expect(await rentFor(conn(async () => (33_900 + 128) * 2_575), 33_900)).toBe((33_900 + 128) * 2_575); // what the page counts its SOL with
+    const got = rentFor(conn(() => new Promise<number>(() => {})), 9_347); // the press: another size, and no answer
+    await vi.advanceTimersByTimeAsync(4_001);
+    expect(await got).toBe((9_347 + 128) * 2_575);
+  });
+
+  it("an answer that is no whole price for its bytes says nothing about other sizes", async () => {
+    expect(await rentFor(conn(async () => 1_000_165), 165)).toBe(1_000_165);
+    expect(await rentFor(conn(async () => { throw new Error("429"); }), 272)).toBe(rentFloor(272));
+  });
+
   it("the fallback is never below the cluster's rent for the sizes the launcher funds (devnet: market 464 B = 1,524,400; record 272 B = 1,030,000), so a fallback account is never short", () => {
     expect(rentFloor(464)).toBeGreaterThanOrEqual(1_524_400);
     expect(rentFloor(272)).toBeGreaterThanOrEqual(1_030_000);

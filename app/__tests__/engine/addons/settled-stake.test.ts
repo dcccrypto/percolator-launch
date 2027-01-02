@@ -66,6 +66,17 @@ describe("a request to leave a fund, and fees that came in after it", () => {
     const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner), [got] = await asTheyPayNow(w.ctx, [s!], () => {});
     expect(got).not.toHaveProperty("unsure");
   });
+  it("settled, and which programs are there is not read: the request's limit is shown, and the stake is not said to be read in full", async () => {
+    const w = world(STATUS.RESOLVED); (w.ctx as { conn: { _rpcRequest: unknown } }).conn._rpcRequest = async () => { throw new Error("502"); };
+    const [s] = await readBuffers(w.ctx, w.owner);
+    expect(s).toMatchObject({ unsure: true }); expect(bufferState(s!)).toMatchObject({ at: "ready", pays: 100n * U });
+  });
+  it.each([["with no request", true], ["with a request still standing", false]] as const)("settled, used up and no fees wait, %s: nothing hangs on which programs are there, so it is not said to be unsure when that is not read", async (_, cleared) => {
+    const w = world(STATUS.RESOLVED, 0n); const conn = (w.ctx as { conn: { _rpcRequest: unknown; getAccountInfo: (k: PublicKey) => Promise<{ data: Buffer }> } }).conn;
+    conn._rpcRequest = async () => { throw new Error("502"); }; if (cleared) (await conn.getAccountInfo(w.at.receipt)).data.fill(0, 80);
+    const [s] = await readBuffers(w.ctx, w.owner); expect(s!.worth).toBe(0n);
+    const [got] = await asTheyPayNow(w.ctx, [s!], () => {}); expect(got).not.toHaveProperty("unsure");
+  });
   it("nor is one whose market is gone: that is an answer, and nothing is tried again for it", async () => {
     const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner); (w.ctx as { conn: { getMultipleAccountsInfo: (k: PublicKey[]) => Promise<null[]> } }).conn.getMultipleAccountsInfo = async (k) => k.map(() => null);
     let unread = 0; expect(await asTheyPayNow(w.ctx, [s!], () => { unread++; })).toEqual([s]); expect(unread).toBe(0);

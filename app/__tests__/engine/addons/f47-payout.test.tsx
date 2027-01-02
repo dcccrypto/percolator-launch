@@ -16,7 +16,7 @@ vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<object>(
 vi.mock("@/lib/engine/addons/seat/flow", async (o) => ({ ...(await o<object>()), seatOrder: (...a: unknown[]) => m.seatOrder(...a) }));
 vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>()), planLeave: (...a: unknown[]) => m.planLeave(...a), planEnter: (...a: unknown[]) => m.planEnter(...a) }));
 vi.mock("@/lib/engine/addons/seat/keys", async (o) => ({ ...(await o<object>()), browserKeys: () => ({ get: async () => KEY, put: async () => {}, make: async () => KEY, drop: async () => {} }) }));
-import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { CLOSE_HELD, useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { freeOf } from "@/lib/engine/addons/seat/free";
@@ -141,6 +141,12 @@ describe("a new order, and more than one close or pay-out at a time", () => {
     fills({ size: 90n * U }); const said: string[] = []; await act(async () => { await press(r, true, 40n * U, false, undefined, undefined, (o) => said.push(o)); });
     expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]); expect(r.result.current.busy).toBeNull(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: MONEY_GOING, aside: "buy" });
     await act(async () => { land.open(); await one; }); await act(async () => { await press(r, true, 40n * U, false); }); expect(orders()).toEqual(["close", "close", "buy"]); // once it has landed the next press goes
+  }, 20_000);
+  it("a close pressed in the instant of a buy that is still going out is not made: it says so in a line of its own, which claims nothing about money", async () => {
+    const d = door(), r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); held(d, {}); let one!: Promise<unknown>; const said: string[] = [];
+    await act(async () => { one = press(r, true, 10n * U, false); await press(r, false, 10n * U, true, undefined, undefined, (o) => said.push(o)); });
+    expect(said).toEqual(["failed"]); expect(r.result.current.status).toMatchObject({ tone: "bad", text: CLOSE_HELD, aside: "close" });
+    await act(async () => { d.open(); await one; });
   }, 20_000);
   it("the same, pressed in the moment the rest is filled: the order does not go, and the rest is paid out", async () => {
     const land = door(), { r, w, one } = await signedPart([{ land: land.p }]); let buy!: Promise<unknown>, two!: Promise<unknown>;

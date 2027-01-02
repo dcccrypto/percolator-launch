@@ -9,15 +9,22 @@ import { RENT_PER_BYTE } from "./rent";
  * warning and returns 0. A createAccount with 0 lamports still succeeds, then the runtime deletes the empty account at the end of the
  * transaction: launch step 1 "landed" with no market on chain and step 2 failed with IllegalOwner (hosted walk 5, 21 Dec).
  * So one answer is never taken alone: it is compared with what is known. A whole number between the chain's price (2,575 a byte of size + 128, read 31 Dec) and the app's own
- * upper figure (5,080) is used and kept for a minute. Anything else, an error or silence: the app's figure, and nothing is kept. An account funded too high costs a little;
- * one funded under the chain's price is refused by the chain. Before the app's figure is used, one more is asked: on the devnet page, which reads through the app's own address, the
+ * upper figure (5,080) is used and kept for a minute. Anything else, an error or silence: nothing is kept for the size, and the price of a byte that a good answer gave last on this page
+ * (a whole one: rent is a price times the bytes) is used, which is what the page counted the SOL it showed with; before any good answer, the app's figure. An account funded too high costs a little; one funded under the chain's price
+ * (it was raised since that answer) is refused by the chain. Before that, one more is asked: on the devnet page, which reads through the app's own address, the
  * public node straight from the browser (another way to the chain); elsewhere the same node once more after a 0 or an error. Every place that asks for rent asks here.
  */
 const RENT_RETRY_MS = 500, RENT_WAIT_MS = 4_000, RENT_KEPT_MS = 60_000;
 /** the chain's price of a byte (with 128 bytes of overhead on every account) */
 const CHAIN_PER_BYTE = 2_575;
 const known = new Map<number, { v: number; at: number }>();
+/** what a byte cost in the last good answer, of whatever size; null before the first. Only an answer that is a whole price for its bytes says it: every true rent is one */
+let heard: number | null = null;
 export const rentFloor = (bytes: number): number => (bytes + 128) * RENT_PER_BYTE;
+/** the lowest an account of `bytes` costs, at the chain's price of a byte */
+export const rentLeast = (bytes: number): number => (bytes + 128) * CHAIN_PER_BYTE;
+/** has a node said on this page what a byte costs? false: what rentFor answers without it is the app's upper figure */
+export const rentWasSaid = (): boolean => heard !== null;
 const believed = (v: number, bytes: number): boolean => Number.isInteger(v) && v >= (bytes + 128) * CHAIN_PER_BYTE && v <= rentFloor(bytes);
 
 /** devnet's public node, and how long it is waited for */
@@ -34,7 +41,7 @@ async function askNext(bytes: number): Promise<number> {
 }
 
 export async function rentFor(conn: Pick<Connection, "getMinimumBalanceForRentExemption">, bytes: number): Promise<number> {
-  const keep = (v: number) => { known.set(bytes, { v, at: Date.now() }); return v; };
+  const keep = (v: number) => { known.set(bytes, { v, at: Date.now() }); const per = v / (bytes + 128); if (Number.isInteger(per)) heard = per; return v; };
   const hit = known.get(bytes);
   if (hit !== undefined && Date.now() - hit.at < RENT_KEPT_MS) return hit.v;
   for (let i = 0; i < 2; i++) {
@@ -47,7 +54,7 @@ export async function rentFor(conn: Pick<Connection, "getMinimumBalanceForRentEx
     if (silent || v > 0) break; // silence or a wrong answer: not asked again
     if (i === 0) await new Promise((r) => setTimeout(r, RENT_RETRY_MS));
   }
-  return rentFloor(bytes);
+  return heard === null ? rentFloor(bytes) : (bytes + 128) * heard;
 }
 
 /** lamports as a node states them: a whole number, not below nothing. Anything else is refused: no transfer and no limit is reckoned with it */
@@ -58,4 +65,4 @@ export function lamportsSaid(v: number, at: PublicKey): number {
 export const balanceAt = async (conn: Pick<Connection, "getBalance">, at: PublicKey, commitment: Commitment): Promise<number> => lamportsSaid(await conn.getBalance(at, commitment), at);
 
 /** test hook: forget the session's known rents */
-export const resetRentCache = () => known.clear();
+export const resetRentCache = () => { known.clear(); heard = null; };

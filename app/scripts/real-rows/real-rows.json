@@ -4,7 +4,8 @@
   "__tests__/engine/addons/stake-lock.it.test.ts": 30,
   "__tests__/engine/addons/payout-account.it.test.ts": 5,
   "__tests__/engine/addons/closing.it.test.ts": 11,
-  "__tests__/engine/addons/settled-press.it.test.ts": 7
+  "__tests__/engine/addons/settled-press.it.test.ts": 7,
+  "__tests__/engine/addons/buffer-exits.it.test.ts": 6
  },
  "next": {
   "name": "program update 2, percolator-lean#145",
