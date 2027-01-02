@@ -72,6 +72,43 @@ describe("email members", () => {
   });
 });
 
+describe("somebody on the mainnet list who did not press the link yet", () => {
+  const pending = (): FakeRow[] => [{ id: "row-p", email: "p@x.io", referral_code: "PENDCODE", source: "mainnet-2027" }];
+
+  it("counts as confirmed once they sign in with that address", async () => {
+    const rows = pending();
+    use(rows);
+    h.auth = auth({ email: "p@x.io", emails: ["p@x.io"] });
+    expect((await call()).body.found).toBe(true);
+    expect(rows[0].source).toBe("mainnet-2027-confirmed");
+  });
+
+  it.each(["mainnet-2027", "mainnet-2027-confirmed"])("is told no place number (%s): it would show whether others are new", async (source) => {
+    use([...fillerRows(2), { ...pending()[0], source }]);
+    h.auth = auth({ email: "p@x.io", emails: ["p@x.io"] });
+    expect((await call()).body).toMatchObject({ found: true, position: null });
+  });
+
+  it("does not tie the login to this row, so an earlier wallet row is still found with it", async () => {
+    const rows: FakeRow[] = [...pending(), { id: "row-w", pubkey: "OLDWALLET", referral_code: "OLDWCODE" }];
+    use(rows);
+    h.auth = auth({ email: "p@x.io", emails: ["p@x.io"] });
+    await call();
+    expect(rows[0].privy_did ?? null).toBeNull();
+    h.auth = auth({ email: "p@x.io", emails: ["p@x.io"], solanaWallets: ["OLDWALLET"] });
+    expect((await call()).body).toMatchObject({ referral_code: "OLDWCODE", position: 2 });
+  });
+
+  it("not through a login that does not prove the address", async () => {
+    const rows = pending();
+    rows[0].privy_did = "did:privy:me";
+    use(rows);
+    h.auth = auth({ email: "other@x.io", emails: ["other@x.io"] });
+    await call();
+    expect(rows[0].source).toBe("mainnet-2027");
+  });
+});
+
 describe("CONTROL", () => {
   it("an email with no row is found: false", async () => {
     use(fillerRows(3));

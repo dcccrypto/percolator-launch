@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
 import { isValidReferralCodeShape } from "@/lib/waitlist/referralCode";
+import { ONLY_EARLIER } from "@/lib/waitlist/mainnet-list";
 
 export const runtime = "nodejs";
 // Short cache — users will be refreshing this after sharing to watch
@@ -38,7 +39,10 @@ export async function GET(req: Request) {
     const { count, error } = await supabase
       .from("waitlist")
       .select("id", { count: "exact", head: true })
-      .eq("referred_by_code", code);
+      .eq("referred_by_code", code)
+      // Earlier sign-ups only: with a code made up for one address, this number
+      // would show what became of that address. The code itself stays stored.
+      .or(ONLY_EARLIER);
     if (error) {
       console.error("[my-referrals] query error", error);
       return NextResponse.json({ count: 0, reason: "query" });

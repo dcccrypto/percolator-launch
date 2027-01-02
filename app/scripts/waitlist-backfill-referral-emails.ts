@@ -23,6 +23,7 @@
 
 import { Resend } from "resend";
 import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
+import { ONLY_EARLIER } from "@/lib/waitlist/mainnet-list";
 
 const FROM = "Percolator <waitlist@percolator.trade>";
 const BATCH_SIZE = 100;
@@ -58,6 +59,7 @@ async function main() {
       .not("email", "is", null)
       .not("referral_code", "is", null)
       .is("referral_code_emailed_at", null)
+      .or(ONLY_EARLIER)
       .limit(BATCH_SIZE);
     if (error) {
       console.error("[backfill] select failed", error);
@@ -135,7 +137,7 @@ You're already on the waitlist — we just shipped referral codes and here's you
 
 Share your link: https://percolator.trade/r/${code}
 
-When someone joins through your link, you get attribution. Mainnet opens after our external audit clears (targeting Q3 2026).
+When someone joins through your link, you get attribution. There is no date for mainnet yet; an external audit comes first.
 
 @percolatortrade · github.com/dcccrypto
 
@@ -162,7 +164,7 @@ function renderHtml(code: string): string {
         <div style="margin-top: 10px; font-size: 12.5px; line-height: 1.55; color: #4A4B62;">Share your link: <a href="https://percolator.trade/r/${code}" style="color:#9945FF; text-decoration: underline; font-family: ui-monospace, SFMono-Regular, monospace;">percolator.trade/r/${code}</a></div>
       </div>
       <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.65; color: #4A4B62;">
-        When someone joins through your link, you get attribution. Mainnet opens after our external audit clears (targeting Q3 2026).
+        When someone joins through your link, you get attribution. There is no date for mainnet yet; an external audit comes first.
       </p>
       <hr style="margin: 22px 0; border:0; border-top: 1px solid #E0E0EC;">
       <p style="margin: 0; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; line-height: 1.7; color: #8A8BA8;">

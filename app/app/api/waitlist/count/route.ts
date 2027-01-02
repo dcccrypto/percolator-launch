@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getWaitlistSupabase } from "@/lib/waitlist/supabase";
+import { getWaitlistServiceSupabase } from "@/lib/waitlist/supabase";
+import { WITHOUT_PENDING } from "@/lib/waitlist/mainnet-list";
 
 export const runtime = "nodejs";
 
@@ -16,13 +17,16 @@ export async function GET() {
   }
 
   try {
-    const supabase = getWaitlistSupabase();
-    const { data, error } = await supabase.rpc("waitlist_count");
+    // Entering an address does not move this number; confirming it does.
+    const { count: rows, error } = await getWaitlistServiceSupabase()
+      .from("waitlist")
+      .select("id", { count: "exact", head: true })
+      .or(WITHOUT_PENDING);
     if (error) {
-      console.error("[waitlist count] rpc error", error);
+      console.error("[waitlist count] query error", error);
       return NextResponse.json({ count: 0 }, { status: 200 });
     }
-    const count = typeof data === "number" ? data : 0;
+    const count = rows ?? 0;
     _cache = { count, ts: Date.now() };
     return NextResponse.json(
       { count },

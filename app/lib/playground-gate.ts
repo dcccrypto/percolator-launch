@@ -20,6 +20,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PrivyAuthOk } from "@/lib/privy-auth";
 import { cohortCutoff, isWithinCohort } from "@/lib/playground-access";
+import { onMainnetList } from "@/lib/waitlist/mainnet-list";
 import { ensureReferralCode } from "@/lib/waitlist/ensureReferralCode";
 
 export type PlaygroundVerdict =
@@ -33,8 +34,9 @@ type WaitlistRow = {
   pubkey: string | null;
   email: string | null;
   referral_code: string | null;
+  source?: string | null;
 };
-const SELECT = "id, pubkey, email, referral_code, privy_did";
+const SELECT = "id, pubkey, email, referral_code, privy_did, source";
 
 /** Thrown internally so every Supabase error collapses into `unavailable`. */
 class LookupError extends Error {}
@@ -128,7 +130,8 @@ export async function decidePlaygroundAccess(
   try {
     const supabase = getSupabase();
     const row = await resolveRow(supabase, auth);
-    if (!row) return { kind: "not_member" };
+    // The mainnet list is for a mail, not for this gate.
+    if (!row || onMainnetList(row.source)) return { kind: "not_member" };
 
     const position = await positionOf(supabase, row);
     if (position == null || !Number.isFinite(position) || position < 1) {

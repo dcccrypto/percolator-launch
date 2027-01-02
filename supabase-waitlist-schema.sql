@@ -263,7 +263,14 @@ as $$
   select count(*) from public.waitlist;
 $$;
 
-grant execute on function public.waitlist_count() to anon;
+revoke execute on function public.waitlist_count() from public, anon;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke execute on function public.waitlist_count() from authenticated';
+  end if;
+end $$;
+grant execute on function public.waitlist_count() to service_role;
 
 -- Position lookup by pubkey ("you're #N on the list").
 -- row_number() runs over the ENTIRE table so wallet and email signups
@@ -285,8 +292,8 @@ $$;
 
 -- Revoked from anon (was previously granted): a public membership lookup
 -- by pubkey is a low-grade enumeration vector. The signup route is the only
--- legitimate caller and it now uses the service-role client. Counter is
--- still public via waitlist_count() — only individual-row probes are gated.
+-- legitimate caller and it now uses the service-role client. The public
+-- counter is /api/waitlist/count.
 revoke execute on function public.waitlist_position(text) from anon;
 
 -- Position lookup by email (case-insensitive). Used when the row was

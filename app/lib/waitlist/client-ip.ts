@@ -167,3 +167,18 @@ function normaliseIp(raw: string): string {
   }
   return s;
 }
+
+/**
+ * What a per-address limit should count: an IPv4 address as it is, an IPv6
+ * address by its first 64 bits, because one connection is given at least that
+ * many addresses and can change them at will.
+ */
+export function networkOf(ip: string): string {
+  if (!ip.includes(":") || ip.includes(".")) return ip;
+  const [left = "", right] = ip.toLowerCase().split("::");
+  const head = left ? left.split(":") : [];
+  const tail = right ? right.split(":") : [];
+  const groups =
+    right === undefined ? head : [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail];
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
