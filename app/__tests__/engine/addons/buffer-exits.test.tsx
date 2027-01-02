@@ -282,3 +282,16 @@ it("where Deposit waits for something, the row says for what, in Deposit's place
   expect((await screen.findByTestId("buffer-deposit-waits")).textContent).toBe("Deposit appears once the market list is read.");
   expect(screen.queryByTestId("buffer-deposit")).toBeNull(); expect(screen.getByTestId("buffer-ask")).toBeTruthy();
 });
+
+it("the stake says beforehand what a payout in front can cost, where a Launcher is deployed and only there", async () => {
+  const said = "Before a withdrawal, the fees that wait here are paid out where that can be done and part of them is yours. Where that opens a token account that is not yours, your wallet pays its rent (up to about 0.0045 SOL in all) and does not get it back.";
+  const open = async (dep: object) => {
+    h.stakes = [stake()];
+    render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={{ ...(ctx as object), dep } as never} wallet={wallet} market={market} /></SWRConfig>);
+    await screen.findByTestId("buffer-ask");
+    screen.getAllByRole("button", { name: /^About / }).forEach((b) => fireEvent.click(b));
+    const text = document.body.textContent; cleanup(); return text;
+  };
+  expect(await open({ launcher: key() })).toContain(said);
+  expect(await open({})).not.toContain("does not get it back");
+});

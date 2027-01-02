@@ -149,7 +149,7 @@ const accountsSay = (n: number): string => (n === 1 ? "a token account" : `${n} 
 /** said when the wallet is asked */
 export const opensSays = (o: Opened): string => `Your wallet also pays about ${rentSum(o.lamports)} to open ${accountsSay(o.n)} for the fee payout, and does not get that back.`;
 /** instead of a close of a used-up stake that would cost its owner more SOL than it returns */
-export const costsMore = (o: Opened, back: number): string => `The fees waiting in this market would have to be paid out first, and that opens ${accountsSay(o.n)} at your cost: about ${rentSum(o.lamports)}, and closing returns about ${rentSum(back)}. Nothing was sent. Once those fees have been paid out, closing opens no account.`;
+export const costsMore = (o: Opened, back: number): string => `The fees waiting in this market would have to be paid out first, and that opens ${accountsSay(o.n)} at your cost: about ${rentSum(o.lamports)}, and closing returns about ${rentSum(back)}. Nothing was sent. Try again once those fees have been paid out.`;
 /** what a way out is built without: false = nothing; true = the payout, somebody else has just sent it; "refused" = the payout, which did not go through */
 export type Alone = boolean | "refused";
 /** how long the part of the buffer in the waiting fees, and then the payout in front, are waited for: a way out goes without them after that */

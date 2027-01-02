@@ -38,7 +38,7 @@ import { keptAtPress, mayTake, useStakeRule } from "./useStakeRule";
 
 /** said beside a stake, before any press: what the payout in front of a withdrawal can cost its owner. Three accounts at most: the protocol's, the creator's and the insurance fund's (planClaim) */
 const PAYOUT_SOL = (Math.ceil(rentSol(165, 165, 165) * 10_000) / 10_000).toFixed(4);
-const payoutCost = (ctx: AddonsContext): string => (ctx.dep?.launcher ? ` Fees that wait here are paid out before a withdrawal. Where that opens a token account that is not yours, your wallet pays its rent (up to about ${PAYOUT_SOL} SOL in all) and does not get it back.` : "");
+const payoutCost = (ctx: AddonsContext): string => (ctx.dep?.launcher ? ` Before a withdrawal, the fees that wait here are paid out where that can be done and part of them is yours. Where that opens a token account that is not yours, your wallet pays its rent (up to about ${PAYOUT_SOL} SOL in all) and does not get it back.` : "");
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
 /** The header asks this for every wallet on every page, and it is a scan of the whole program. Who has no buffer gets one only by a press of their own, and that reads it again (LeanAppProvider MONEY_READS) */
 export const bufferPoll = (d?: { rows: readonly { request?: unknown }[]; unread: number }): number => (d?.rows.some((s) => s.request) ? LEAN_MARK_POLL_MS : d && !d.rows.length && !d.unread ? 10 * LEAN_SLOW_POLL_MS : LEAN_SLOW_POLL_MS);
