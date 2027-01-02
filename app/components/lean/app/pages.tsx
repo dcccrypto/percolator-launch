@@ -15,6 +15,7 @@ import { TradeFramePage } from "./trade/TradeFrame";
 import { EarlyHomeList, EarlyMarketsPage } from "./markets/EarlyRows";
 import { CreateFramePage } from "./CreateFrame";
 import { StakeFramePage } from "./StakeFrame";
+import { PortfolioFrame } from "./PortfolioFrame";
 
 const words = (what?: string) => () => <PageLoading what={what} />;
 const skeleton = words();
@@ -53,7 +54,7 @@ export const LeanHomeMarkets = dynamic(first(homeMarkets), { ssr: false, loading
 export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"), () => <EarlyMarketsPage />);
 export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"), () => <TradeFramePage />);
 if (isLeanEngine()) libraryForThisVisit();
-export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"), words("Your portfolio is loading."));
+export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"), () => <PortfolioFrame />);
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
 export const LeanWallet = page("wallet", () => import("./pages/LeanToWallet")); // a part of the portfolio
 export const LeanTrader = page<{ wallet?: string }>("trader", () => import("./pages/LeanTrader"));
