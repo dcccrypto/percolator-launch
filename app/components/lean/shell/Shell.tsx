@@ -12,7 +12,7 @@ import { PositionsRoom } from "./PositionsRoom";
 import { PhoneBar, RISK_TEXT, StatusLine } from "./StatusLine";
 import { TopBar } from "./TopBar";
 import { isBare, isTerminal } from "./places";
-// the list of pages asks for the code of the page that is open as soon as it runs: with the frame it runs before the route's own file is here
+// the list of pages asks for the code of the page that is open as soon as it runs; the app asks for the list before this frame is drawn (app/providers.tsx), and it is part of the frame too
 import "../app/pages";
 
 /** the radio of the old site: on the start page only */

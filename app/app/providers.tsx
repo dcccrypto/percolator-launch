@@ -19,6 +19,9 @@ import { isLeanEngine } from "@/lib/engine/config";
 // Lean build only: one engine adapter + add-on context shared by every page (components/lean/app). The rust build never loads the chunk.
 const LeanAppProvider = dynamic(() => import("@/components/lean/app/LeanAppProvider").then((m) => m.LeanAppProvider));
 const LEAN = isLeanEngine();
+// The list of pages asks for the open page's code as soon as it runs (components/lean/app/pages.tsx). Everything under WalletProvider waits for the wallet library's file, the frame among it:
+// asked for here, the page's code comes beside that file and not after it.
+if (LEAN && typeof window !== "undefined") import("@/components/lean/app/pages").catch(() => {});
 
 // The older engine only (Lean renders its own toasts and has no lot exponents): neither the toast animation nor the SDK behind the loader is in a Lean first load.
 const ToastContainer = dynamic(() => import("@/components/ui/Toast").then((m) => m.ToastContainer));

@@ -24,3 +24,16 @@ describe("the header's connect button", () => {
     expect(screen.getByTestId("wallet-connect").textContent).toBe("Connect wallet");
   });
 });
+
+describe("the open page's code", () => {
+  beforeEach(() => { vi.resetModules(); h.asked.length = 0; });
+
+  it("is asked for while the wallet library's file is still on its way", async () => {
+    vi.doMock("@/components/lean/app/pages", () => { h.asked.push("pages"); return {}; });
+    // the wallet library never arrives: nothing under it is drawn
+    vi.doMock("@/components/providers/WalletProvider", () => ({ WalletProvider: () => null }));
+    const { Providers } = await import("@/app/providers");
+    render(<Providers><p>page</p></Providers>);
+    await vi.waitFor(() => expect(h.asked).toEqual(["pages"]));
+  });
+});
