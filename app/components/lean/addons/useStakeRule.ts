@@ -5,7 +5,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { askedWorth, bufferState, freeWorth, readBuffers, type HeldStake, type StakeView } from "@/lib/engine/addons/buffer";
+import { askedWorth, bufferState, freeWorth, worthOf, readBuffers, type HeldStake, type StakeView } from "@/lib/engine/addons/buffer";
 import { MARKET_UNREAD, OPENING_READING, OPENING_UNREAD, UNREAD_AT_PRESS, askedTooMuch, heldInLock, keptOf, readHold, readOpening, readStand, type Own } from "@/lib/engine/addons/views/opening-stake";
 
 /**
@@ -29,7 +29,7 @@ export function useStakeRule(ctx: AddonsContext | null, wallet: PublicKey | null
 async function keptNow(hold: boolean, wallet: PublicKey, mine: readonly HeldStake[]): Promise<bigint[] | null> {
   if (!hold || heldInLock(mine)) return mine.map(() => 0n);
   const past = await readOpening(mine[0]!.pool.market.toBase58(), wallet.toBase58());
-  return typeof past === "bigint" ? keptOf(mine.map((s) => ({ worth: s.worth, asked: askedWorth(s) })), past) : null;
+  return typeof past === "bigint" ? keptOf(mine.map((s) => ({ worth: worthOf(s), asked: askedWorth(s) })), past) : null;
 }
 /**
  * The rule at a press. What the page drew can be a minute old, and another page may have asked for a part since: the market and the settings are read again, and where the rule holds also

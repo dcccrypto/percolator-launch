@@ -3,11 +3,13 @@
  * the protocol, the market's loss buffer, the creator's liquidity in it and the creator (program: Launcher.lean handleDistribute; the split is split.ts). Anybody may send it: the price keeper does once a market holds $1 (keeper rewrite/payouts.ts), and "Claim" does it at any time.
  * The amounts come from the chain: what waits is `market.rewardAccrued`, the split is the one written in the market's launch record, what was paid before is `record.cumCreator`.
  */
-import { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, SYSVAR_CLOCK_PUBKEY, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
+import { readsOf, sharedRead } from "../../poll";
+import type { AtEnd } from "./at-end";
 import { creatorFeeAccount, nothingThere } from "./fee-account";
 import { minPoolShares, creatorBps, feeParts, isOurBufferPool, parseCfg, parseRecord, type LauncherCfg, type Split } from "./split";
 import { isOurs, launcherRecordRows, ourCfgs, recordOfNow } from "./reads";
@@ -83,12 +85,12 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
 }
 
 /** Launcher op 2. The vendored SDK has this builder and does not export it; the account order is checked against it in __tests__/engine/addons/earnings.test.ts */
-export function distributeIx(program: PublicKey, a: { cfg: PublicKey; record: PublicKey; percolator: PublicKey; dex: PublicKey; market: PublicKey; splitPda: PublicKey; mint: PublicKey; dexVault: PublicKey; protocolTok: PublicKey; creatorTok: PublicKey; tokenProgram: PublicKey; bufTok: PublicKey; bufPool: PublicKey; /** for a record with a part for the liquidity: the config of the creator's pool at its one address and, when the pool is there, its account */ liquidity?: { cfg: PublicKey; portfolio?: PublicKey | null } }): TransactionInstruction {
+export function distributeIx(program: PublicKey, a: { cfg: PublicKey; record: PublicKey; percolator: PublicKey; dex: PublicKey; market: PublicKey; splitPda: PublicKey; mint: PublicKey; dexVault: PublicKey; protocolTok: PublicKey; creatorTok: PublicKey; tokenProgram: PublicKey; bufTok: PublicKey; bufPool: PublicKey; /** the market has ended and its config keeps the stakers' part: the program keeps only when asked to (1139) */ keep?: boolean; /** for a record with a part for the liquidity: the config of the creator's pool at its one address and, when the pool is there, its account */ liquidity?: { cfg: PublicKey; portfolio?: PublicKey | null } }): TransactionInstruction {
   const r = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false }), w = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true });
   return new TransactionInstruction({
     programId: program,
     keys: [r(a.cfg), w(a.record), r(a.percolator), r(a.dex), w(a.market), r(a.splitPda), r(a.mint), w(a.dexVault), w(a.protocolTok), w(a.creatorTok), r(a.tokenProgram), w(a.bufTok), r(a.bufPool), ...(a.liquidity ? [r(a.liquidity.cfg), ...(a.liquidity.portfolio ? [w(a.liquidity.portfolio)] : [])] : [])],
-    data: Buffer.from([2]),
+    data: Buffer.from(a.keep ? [2, 1] : [2]),
   });
 }
 
@@ -123,18 +125,21 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   const [splitPda] = L.deriveSplitPda(l.program, a.record);
   const [bufPool] = L.deriveBufferPool(ctx.lean.deployment.programs.insuranceModule, rec.market, cfg.bufCooldown, cfg.bufDelay);
   const owners = [cfg.protocolOwner, splitPda];
-  const [protocolTok, bufTok] = owners.map((o) => getAssociatedTokenAddressSync(mint, o, true));
+  const [protocolTok, transit] = owners.map((o) => getAssociatedTokenAddressSync(mint, o, true));
+  // while something is held for an ended market's stakers, the program takes no other account than the one that holds it (908)
+  const bufTok = rec.kept > 0n ? rec.keptAt : transit;
   const [there, creator] = await Promise.all([ctx.conn.getMultipleAccountsInfo([protocolTok!, bufTok!], "confirmed"), creatorFeeAccount(ctx.conn, { payer: a.payer, creator: rec.creator, mint })]);
   if (!creator) throw new Error(NO_ACCOUNT_FOR_CREATOR);
-  const make = (i: number) => (nothingThere(there[i]) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
+  // the account that holds something is there, whatever this node says, and it is not made here: it need not be the usual one
+  const make = (i: number) => (nothingThere(there[i]) && !(i === 1 && rec.kept > 0n) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
   // those that are not the payer's own, whose rent the payer does not see again. One that stands in two places (a creator who is the protocol's owner) is opened once
-  const others = [...owners.flatMap((o, i) => (nothingThere(there[i]) && !o.equals(a.payer) ? [[protocolTok!, bufTok!][i]!] : [])), ...(creator.opens && !rec.creator.equals(a.payer) ? [creator.account] : [])];
+  const others = [...owners.flatMap((o, i) => (make(i).length && !o.equals(a.payer) ? [[protocolTok!, bufTok!][i]!] : [])), ...(creator.opens && !rec.creator.equals(a.payer) ? [creator.account] : [])];
   const opens = new Set(others.map(String)).size;
   return {
     label: "claim your fees", signers: [], ...(opens ? { opens } : {}), ...(creator.once ? { once: creator.once } : {}), ...(creator.account.equals(getAssociatedTokenAddressSync(mint, rec.creator, true)) ? {} : { aside: true }),
     instructions: [
       ...make(0), ...creator.setup, ...make(1),
-      distributeIx(l.program, { cfg: rec.cfg, record: a.record, percolator: cfg.percolator, dex: cfg.dex, market: rec.market, splitPda, mint, dexVault: vault.vault, protocolTok: protocolTok!, creatorTok: creator.account, tokenProgram: TOKEN_PROGRAM_ID, bufTok: bufTok!, bufPool, ...(at ? { liquidity: { cfg: at, portfolio: poolOf(ctx, rec, pi)?.lpPortfolio } } : {}) }),
+      distributeIx(l.program, { cfg: rec.cfg, record: a.record, percolator: cfg.percolator, dex: cfg.dex, market: rec.market, splitPda, mint, dexVault: vault.vault, protocolTok: protocolTok!, creatorTok: creator.account, tokenProgram: TOKEN_PROGRAM_ID, bufTok: bufTok!, bufPool, keep: cfg.keepsAtEnd && m.status === STATUS.RESOLVED, ...(at ? { liquidity: { cfg: at, portfolio: poolOf(ctx, rec, pi)?.lpPortfolio } } : {}) }),
     ],
   };
 }
@@ -164,28 +169,58 @@ export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey
   });
 }
 
+/** of our configs, those that keep the stakers' part in an ended market. What a config says never changes, so they are read once an hour */
+async function keepingCfgs(ctx: AddonsContext): Promise<readonly PublicKey[]> {
+  const l = ctx.dep.launcher; if (!l) return [];
+  const cfgs = (await ourCfgs(ctx)).filter(Boolean);
+  if (!cfgs.length) return [];
+  const got = await sharedRead(`${readsOf(ctx.conn)}keeps:${cfgs.join()}`, 3_600_000, () => ctx.conn.getMultipleAccountsInfo([...cfgs], "confirmed"), (x) => x.every(Boolean));
+  return cfgs.filter((_, i) => { const a = got[i]; if (!a || !a.owner.equals(l.program)) return false; try { return parseCfg(Buffer.from(a.data)).keepsAtEnd; } catch { return false; } });
+}
+
 /**
  * `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's).
  * For what a leaver may lose, neither of which a second read can lower: `settled`, the market's own status; `atMost`, what of the fees its record gives the loss buffer; null: no record was read.
+ * `atEnd`: the market has ended and keeps the stakers' part (at-end.ts). `keeps`: it has not ended and will keep it.
+ * `keptUnread`: it has ended and may keep something, and what was not read: the record, its config, or that config among ours. `part`: what is kept, where the record says.
  * `unread`: which Launcher is there was not read, and what is said here depends on it: `resolved` and `toBuffer` are then the answers that promise less. `unreadPart`: `toBuffer` is one of them,
  * the line that says whether the fund is paid being that Launcher's
  */
-export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; unread?: true; unreadPart?: true }
-/** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records */
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null; settled: boolean; atMost: bigint | null; unread?: true; unreadPart?: true; atEnd?: AtEnd; keeps?: true; keptUnread?: { part?: bigint } }
+/** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records.
+ * The launcher names the Clock sysvar as `rentTo` of a market of a config that keeps, and of no other: such a market is never closed, and the program keeps nothing for one that can be */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
   const m = parseMarket(Buffer.from(a.data));
   if (m.marketId !== marketId) return null;
+  // only the launcher names the Clock, for a market of a config that keeps: any other has nothing kept for it, and that is known from the market alone
+  const stays = !!m.rentTo?.equals(SYSVAR_CLOCK_PUBKEY);
+  if (stays && m.status === STATUS.RESOLVED) {
+    const keeping = await keepingCfgs(ctx), row = await recordAt(ctx, market, marketId);
+    // the list of records is kept for a while; what is held moves with every payout and every way out, so it is read now
+    const now = row ? await ctx.conn.getAccountInfo(row.record, "confirmed") : null, rec = now ? parseRecord(Buffer.from(now.data)) : null;
+    const fees = m.rewardAccrued;
+    if (row && rec && keeping.some((c) => c.equals(rec.cfg))) {
+      // a config that keeps exists under no Launcher but the one whose floor is 2,000 shares (MIN_POOL_SHARES): which one is there is not asked
+      const pool = m.bufferAuth && fees ? await ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null;
+      const part = fees ? feeParts(rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(true)), pool: false }).buffer : 0n;
+      // its pool's program may count the request's limit also after the end: then the page must not promise more
+      return { resolved: false, settled: true, fees, toBuffer: 0n, atMost: fees ? feeParts(rec, fees, { buffer: true, pool: false }).buffer : 0n, atEnd: { record: row.record, cfg: rec.cfg, ...(rec.kept > 0n ? { keptAt: rec.keptAt } : {}), kept: rec.kept + part, unsplit: fees } };
+    }
+    // a node that answers a list in part, or not for the config, must not turn this into a market that keeps nothing. A payout in front puts nothing into the buffer here
+    const own = rec ? feeParts(rec, fees, { buffer: true, pool: false }).buffer : null, none = fees === 0n;
+    return { resolved: false, settled: true, fees, toBuffer: row || none ? 0n : null, atMost: none ? 0n : own, keptUnread: rec ? { part: rec.kept + own! } : {} };
+  }
   // the request's limit is lifted by the InsuranceModule of the same update as the launcher
-  const settled = m.status === STATUS.RESOLVED, update = settled ? await launcherVersion(ctx) : false, resolved = update === true, fees = m.rewardAccrued, none = fees === 0n ? 0n : null;
+  const settled = m.status === STATUS.RESOLVED, update = settled ? await launcherVersion(ctx) : false, resolved = update === true, fees = m.rewardAccrued, none = fees === 0n ? 0n : null, will = stays && !settled ? { keeps: true as const } : {};
   const unread = update === null ? { unread: true as const } : {};
-  if (fees === 0n || !part) return { resolved, settled, fees, toBuffer: none, atMost: none, ...unread };
+  if (fees === 0n || !part) return { resolved, settled, fees, toBuffer: none, atMost: none, ...unread, ...will };
   const row = await recordAt(ctx, market, marketId);
-  if (!row) return { resolved, settled, fees, toBuffer: null, atMost: null, ...unread };
+  if (!row) return { resolved, settled, fees, toBuffer: null, atMost: null, ...unread, ...will };
   const [pool, version] = await Promise.all([m.bufferAuth ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, launcherVersion(ctx)]);
   const buffer = (there: boolean) => feeParts(row.rec, fees, { buffer: there, pool: false }).buffer;
   const qualifies = takesBy(ctx, { key: market, data: a.data }, pool, version);
-  return { resolved, settled, fees, toBuffer: buffer(qualifies === true), atMost: buffer(true), ...unread, ...(qualifies === undefined ? { unread: true as const, unreadPart: true as const } : {}) };
+  return { resolved, settled, fees, toBuffer: buffer(qualifies === true), atMost: buffer(true), ...unread, ...(qualifies === undefined ? { unread: true as const, unreadPart: true as const } : {}), ...will };
 }
 
 /** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */
