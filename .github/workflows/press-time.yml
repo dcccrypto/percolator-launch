@@ -1,0 +1,32 @@
+# Times a press of Buy on devnet: the base and the head, both built here as Lean builds. Not for merging.
+name: Press timing
+on:
+  push:
+    branches: [measure/press-ahead-0102]
+permissions:
+  contents: read
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      HEAD_REF: ""
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: 4883df96e42a1219b29d052a5e28f798bca2d3c9
+          path: base
+      - run: npm install -g pnpm@9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: bash measure/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: press
+          path: |
+            press.jsonl
+            shot-*.png
+            *.log
