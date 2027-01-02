@@ -158,7 +158,7 @@ export function requestFile(url: string): Promise<Snapshot | null> {
   if (!p) { asking.set(url, (p = readFile(url))); void p.finally(() => asking.delete(url)); }
   return p;
 }
-/** the file the <head> script has coming. Where that script left the request to the app (a visitor's /portfolio and /create: their first picture draws nothing from it), the first to take it up asks */
+/** the file the <head> script has coming. Where that script left the request to the app (a visitor's /portfolio, which shows a visitor nothing from it), the first to take it up asks */
 function bootSnap(): Promise<unknown> | undefined {
   const b = boot();
   if (b?.ask) {
@@ -347,13 +347,13 @@ const noWallet = (): string => (process.env.NEXT_PUBLIC_PRIVY_APP_ID ? "" : `try
 
 /**
  * The inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies.
- * Except the market list of a visitor (NO_WALLET_ATTR) on /portfolio and /create: nothing of the first picture comes from it there, and on a slow line it takes a share from the scripts
- * the Connect button waits for. `b.ask` (bootSnap) then asks for it, once, when the app takes it up.
+ * Except the market list of a visitor (NO_WALLET_ATTR) on /portfolio: that page shows a visitor nothing from it, and on a slow line it takes a share from the scripts the Connect button
+ * waits for. `b.ask` (bootSnap) then asks for it, once, when the app takes it up.
  */
 export function bootScript(manifestUrl: string | undefined): string {
   // `c` in the script, for the funds: `no-cache` = the server answers for them in this load. Their age is counted from the answer's own headers, and those of a stored answer are old ones
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
   // a time limit: a request that never ends would hold the page's first reads back for good
   return `${HELD}${noWallet()}try{var g=function(u,c){var o=c?{cache:c}:{};if(window.AbortSignal&&AbortSignal.timeout)o.signal=AbortSignal.timeout(8000);return(o.cache||o.signal?fetch(u,o):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
-    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),A,u=${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""),b=window.${BOOT}={t0:Date.now(),stats:/^\\/markets\\/?$/.test(location.pathname)?g(${js(STATS_PATH)}):0,bars:t?g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||"")):0,trend:/^\\/create\\/?$/.test(location.pathname)?g(${js(QUALIFYING_PATH)}):0,head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,funds:/^\\/stake\\/?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?funds=1")},"no-cache"):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:/^\\/(portfolio|create)\\/?$/.test(location.pathname)&&document.documentElement.hasAttribute(${js(NO_WALLET_ATTR)})?new Promise(function(r){A=r}):g(u)${m}};if(A)b.ask=function(){delete b.ask;A(g(u))};${PAINT}}catch(e){}`;
+    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),A,u=${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""),b=window.${BOOT}={t0:Date.now(),stats:/^\\/markets\\/?$/.test(location.pathname)?g(${js(STATS_PATH)}):0,bars:t?g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||"")):0,trend:/^\\/create\\/?$/.test(location.pathname)?g(${js(QUALIFYING_PATH)}):0,head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,funds:/^\\/stake\\/?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?funds=1")},"no-cache"):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:/^\\/portfolio\\/?$/.test(location.pathname)&&document.documentElement.hasAttribute(${js(NO_WALLET_ATTR)})?new Promise(function(r){A=r}):g(u)${m}};if(A)b.ask=function(){delete b.ask;A(g(u))};${PAINT}}catch(e){}`;
 }

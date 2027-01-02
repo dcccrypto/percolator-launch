@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** app-list-0102: where the first picture draws nothing from the market list (a visitor's /portfolio and /create), the <head> script leaves its request to the app's first ask */
+/** app-list-0102: where the first picture draws nothing from the market list (a visitor's /portfolio), the <head> script leaves its request to the app's first ask */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetSnapshotForTest, armSnapshot, bootFile, bootFileAnyAge, bootScript, requestFile, snapshotUsable } from "@/lib/engine/snapshot";
 
@@ -17,7 +17,7 @@ beforeEach(() => { window.localStorage.clear(); document.documentElement.removeA
 afterEach(() => { __resetSnapshotForTest(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__; window.history.pushState({}, "", "/"); });
 
 describe("a visitor on a page whose first picture needs no market list", () => {
-  for (const [path, url] of [["/portfolio", "/api/lean/snapshot"], ["/create", "/api/lean/snapshot?page=create"], ["/create/", "/api/lean/snapshot?page=create"]] as const) {
+  for (const [path, url] of [["/portfolio", "/api/lean/snapshot"], ["/portfolio/", "/api/lean/snapshot"]] as const) {
     it(`${path}: not asked for by the <head> script, asked for once when the app takes it up`, async () => {
       const fetch = load(path);
       await settle();
@@ -79,7 +79,7 @@ describe("a visitor on a page whose first picture needs no market list", () => {
 });
 
 describe("asked for by the <head> script, as before", () => {
-  for (const path of ["/", "/markets", "/stake", "/trade", "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC", "/faucet", "/portfolio-help", "/create/other"]) {
+  for (const path of ["/", "/markets", "/stake", "/trade", "/trade/54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC", "/create", "/faucet", "/portfolio-help", "/portfolio/other"]) {
     it(path, () => {
       expect(listAsks(load(path))).toHaveLength(1);
     });
@@ -92,9 +92,7 @@ describe("asked for by the <head> script, as before", () => {
   });
   it("a browser that remembers a wallet: a connected wallet's page waits for nothing", () => {
     window.localStorage.setItem("walletName", '"Phantom"');
-    for (const path of ["/portfolio", "/create"]) {
-      expect(listAsks(load(path))).toHaveLength(1);
-    }
+    expect(listAsks(load("/portfolio"))).toHaveLength(1);
   });
   it("a build that signs in with Privy, which keeps its own record", () => {
     vi.stubEnv("NEXT_PUBLIC_PRIVY_APP_ID", "x");
