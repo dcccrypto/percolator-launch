@@ -17,9 +17,12 @@
  */
 
 import { keepFile } from "./kept";
+import type { Picture } from "@/lib/tv/lean/picture";
 
 /** the trending list of /create, asked for by the <head> script too */
 export const QUALIFYING_PATH = "/api/lean/qualifying";
+/** what was traded in 24 h, which the market list is ordered by: asked for by the <head> script on /markets (early-paint.ts takeEarlyStats) */
+export const STATS_PATH = "/api/lean/index-stats";
 /** the file the page asks for */
 export const SNAPSHOT_PATH = "/api/lean/snapshot";
 /** pages that read more than the market list have a file of their own, which also holds the market list */
@@ -55,6 +58,8 @@ export interface Snapshot {
   rows?: EarlyRow[];
   /** the same for the start page */
   home?: EarlyRow[];
+  /** where each market's bars come from (early-bars.ts). The server's own: no answer carries it */
+  hist?: Record<string, [path: string, mark: number | null]>;
 }
 /** the word on a market that a link leads to and the site does not list */
 export const NOT_LISTED = "Not listed";
@@ -64,6 +69,13 @@ export interface EarlyRow { k: string; n: string; p: string; c?: string }
 export interface MarketHead { n: string; p: string; o?: string; q?: string; l?: string }
 /** GET /api/lean/snapshot?head=<market>: what the trade page's frame draws, about 1 KB. c = our own 24 h change, pts = the points of our own 24 h price line in a 100 x 40 box */
 export interface HeadFile { v: 1; at: number; seenAt?: number; head?: MarketHead & { k: string; c?: string; pts?: string } }
+
+/** GET /api/lean/snapshot?bars=<market>: the newest bars of the chart's own history as a drawing, 2 to 5 KB. `at` = when they were read from their source. No `pic` = no bars. To look at only */
+export interface BarsFile { v: 1; at: number; seenAt?: number; k?: string; kind?: "dex" | "index"; pic?: Picture }
+/** bars read longer ago than this are not drawn at all; younger ones are drawn with the time they were read */
+export const BARS_MAX_AGE_MS = 15 * 60_000;
+/** our own price line stands in for the bars once it is known that there are none, or when they are not here after this long */
+export const LINE_WAIT_MS = 1_500;
 
 const sortKeys = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(sortKeys);
@@ -290,9 +302,13 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
   + `v=a.querySelector("[data-early-pick]");v.setAttribute("data-mint",h.m);v.setAttribute("aria-label","Pick "+h.s);v.setAttribute("aria-pressed",String(b.picked===h.m))}}return document.readyState==="loading"?0:c.length}`
   + `var r=b.list&&b.list.rows?b.list:s;if(r&&r.rows&&/^\\/(markets\\/?)?$/.test(location.pathname)){if(!(Date.now()-(r.seenAt||r.at)<${MAX_TOTAL_AGE_MS}))return 1;e=document.querySelectorAll("[data-early-row]");`
   + `for(i=0;i<e.length;i++){a=e[i];h=(location.pathname==="/"&&r.home||r.rows)[i];if(!h){a.style.display="none";continue}a.setAttribute("href","/trade/"+h.k);a.setAttribute("data-painted","");f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){v=h[f[j].getAttribute("data-early")]||"";f[j].textContent=v;if(v)f[j].setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}}return e.length}`
-  + `var H=b.head&&b.head.head,z=H?b.head:s;m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);if(!m||!z||(!H&&!s.heads)||!(Date.now()-(z.seenAt||z.at)<${MAX_TOTAL_AGE_MS}))return 1;`
-  + `h=H||s.heads[m[1]||s.first]||(s.more&&s.more[m[1]]);if(!h||typeof h.n!=="string"||typeof h.p!=="string"||(H&&m[1]&&H.k!==m[1]))return 1;e=document.querySelectorAll("[data-early]");`
-  + `for(i=0;i<e.length;i++){a=e[i];f=a.getAttribute("data-early");if(f==="line"){if(h.pts){a.setAttribute("points",h.pts);a.parentNode.setAttribute("data-painted","")}continue}v=f==="p"?h.p||h.o||"":h[f]||"";if(v||f==="n"||f==="p")a.textContent=v;`
+  + `var H=b.head&&b.head.head,z=H?b.head:s;m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);`
+  // the bars, with the time they were read: also where the price is too old to write. 0 = the frame is not there yet
+  + `var P=b.pic,u=1;if(m&&P&&P.pic&&P.k===(m[1]||(H?H.k:s&&s.first))&&Date.now()-(P.seenAt||P.at)<${BARS_MAX_AGE_MS}){e=document.querySelectorAll("[data-early-bars]");u=e.length;for(i=0;i<u;i++){f=e[i].querySelectorAll("[data-bar]");for(j=0;j<f.length;j++)f[j].setAttribute("d",String(P.pic[f[j].getAttribute("data-bar")]||""));e[i].setAttribute("data-painted","")}`
+  + `t=new Date(P.seenAt||P.at);b.asof=(P.kind==="index"?"Index price, read at ":"Pool price from CoinGecko, read at ")+("0"+t.getHours()).slice(-2)+":"+("0"+t.getMinutes()).slice(-2)+". ";e=document.querySelectorAll("[data-early-asof]");for(i=0;i<e.length;i++)e[i].textContent=b.asof}`
+  + `if(!m||!z||(!H&&!s.heads)||!(Date.now()-(z.seenAt||z.at)<${MAX_TOTAL_AGE_MS}))return u;`
+  + `h=H||s.heads[m[1]||s.first]||(s.more&&s.more[m[1]]);if(!h||typeof h.n!=="string"||typeof h.p!=="string"||(H&&m[1]&&H.k!==m[1]))return u;e=document.querySelectorAll("[data-early]");`
+  + `for(i=0;i<e.length;i++){a=e[i];f=a.getAttribute("data-early");if(f==="line"){if(h.pts&&(b.barsIn||Date.now()-b.t0>=${LINE_WAIT_MS})){a.setAttribute("points",h.pts);a.parentNode.setAttribute("data-painted","")}continue}v=f==="p"?h.p||h.o||"":h[f]||"";if(v||f==="n"||f==="p")a.textContent=v;`
   + `if(f==="p"){if(!h.p&&h.o)a.setAttribute("data-old","")}if(f==="c"&&v)a.setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}`
   // nothing to open there (closes only, setting up, ended, not on offer): the two buttons do not offer it
   + `a=document.querySelectorAll("[data-early-side]");for(i=0;i<a.length;i++)a[i].disabled=!!h.q;b.mark&&b.mark();if(e.length&&!m[1])b.said=H?H.k:s.first;return e.length};`
@@ -302,7 +318,7 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;`
   // a token pressed in the /create frame is kept, and the page takes it over (early-create.ts)
   + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-pick]"),m=t&&t.getAttribute("data-mint");if(!m)return;b.pick=b.picked=m;var e=document.querySelectorAll("[data-early-pick]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(e[i]===t))});`
   + `b.go=function(){var n=0;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()};b.snap.then(function(j){b.file=j;b.go()});`
-  + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});if(b.trend){b.trend.then(function(j){b.trending=j;b.trendAt=Date.now();b.go()});document.addEventListener("DOMContentLoaded",function(){b.go()})}`;
+  + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});if(b.bars){b.bars.then(function(j){b.pic=j;b.barsIn=1;b.go()});setTimeout(b.go,${LINE_WAIT_MS})}if(b.trend){b.trend.then(function(j){b.trending=j;b.trendAt=Date.now();b.go()});document.addEventListener("DOMContentLoaded",function(){b.go()})}`;
 
 /** this browser's wallet had open positions the last time (components/lean/shell/held.ts): the room for their bar is there from the first picture */
 export const HELD_KEY = "lean-held", HELD_ATTR = "data-held";
@@ -313,5 +329,5 @@ export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
   // a time limit: a request that never ends would hold the page's first reads back for good
   return `${HELD}try{var g=function(u){return(window.AbortSignal&&AbortSignal.timeout?fetch(u,{signal:AbortSignal.timeout(8000)}):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
-    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={trend:/^\\/create\\/?$/.test(location.pathname)?g(${js(QUALIFYING_PATH)}):0,head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
+    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={t0:Date.now(),stats:/^\\/markets\\/?$/.test(location.pathname)?g(${js(STATS_PATH)}):0,bars:t?g(${js(SNAPSHOT_PATH + "?bars=")}+(t[1]||"")):0,trend:/^\\/create\\/?$/.test(location.pathname)?g(${js(QUALIFYING_PATH)}):0,head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
 }

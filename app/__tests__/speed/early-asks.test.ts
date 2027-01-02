@@ -23,13 +23,14 @@ const asked = (page: string) => {
 const SLAB = "54Zepkt7yby91JVB6kyyPswpvjt8FFQaEfpmfhwvHHqC";
 
 describe("early asks", () => {
-  it.each([["/create", "/create"], [`/trade/${SLAB}`, "/trade/:slab("]])("%s: one preload, as a fetch without credentials of others, for what the script asks", async (page, source) => {
+  it.each([["/create", "/create", 1], [`/trade/${SLAB}`, "/trade/:slab(", 2]])("%s: each preload is a fetch without credentials of others, for what the script asks, and nothing else", async (page, source, n) => {
     const rule = (await links("lean")).filter((r) => r.source.startsWith(source));
     expect(rule).toHaveLength(1);
     // opening the page only: a page the router fetches ahead must not ask
     expect(rule[0]!.has).toEqual([{ type: "header", key: "sec-fetch-dest", value: "document" }]);
-    const m = /^<([^>]+)>; rel=preload; as=fetch; crossorigin=anonymous$/.exec(rule[0]!.headers[0]!.value)!;
-    expect(asked(page)).toContain(m[1]!.replace(":slab", SLAB));
+    expect(rule[0]!.headers).toHaveLength(1);
+    const files = rule[0]!.headers[0]!.value.split(", ").map((x) => /^<([^>]+)>; rel=preload; as=fetch; crossorigin=anonymous$/.exec(x)![1]!.replace(":slab", SLAB)), does = asked(page);
+    expect(new Set(files).size).toBe(n); for (const x of files) expect(does.filter((u) => u === x)).toHaveLength(1);
   });
   it("only an address of a market names one in the header", async () => {
     const source = (await links("lean")).find((r) => r.source.startsWith("/trade/"))!.source, part = new RegExp(`^${/\((.*)\)$/.exec(source)![1]}$`);

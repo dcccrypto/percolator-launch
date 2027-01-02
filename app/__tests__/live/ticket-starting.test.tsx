@@ -4,7 +4,7 @@
  * The lane is the real one over fake sockets; the desk is a stand-in that hands its state on.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
@@ -60,6 +60,19 @@ describe("Buy just after a launch", () => {
     try {
       const { lane, shut } = open(); socks[0]!.onclose!(); socks[1]!.onclose!(); vi.setSystemTime(Date.now() + 4_000);
       const s = lane.state(pool); expect(s.away).toBe(true); show(s); expect(button().textContent).toContain("Fast trading is down"); shut();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("each case has its own word on the button", () => {
+  /** a page that stands before the wallet's seat was read (first look): the market says so, and the desk has no view yet */
+  const unread = () => { const { lane, shut } = open(); noPool(0); noPool(1); cleanup(); __forgetTypedForTest(); render(<SeatTicket it={{ ...item, walletUnknown: true } as MarketItem} d={{ ...desk(lane.state(pool)), view: undefined } as unknown as SeatDesk} buys setBuys={() => {}} />); fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } }); return shut; };
+  it("the wallet is still being read: it says that, with no sentence about the servers; after 3 s the servers' word stands", () => {
+    vi.useFakeTimers();
+    try {
+      const shut = unread(); expect(button().disabled).toBe(true); expect(button().textContent).toContain("Reading your wallet"); expect(stop()).toBe("");
+      act(() => { vi.advanceTimersByTime(3_000); }); expect(button().disabled).toBe(true); expect(button().textContent).toContain("Starting…"); expect(stop()).toContain("still picking up this market");
+      shut();
     } finally { vi.useRealTimers(); }
   });
 });

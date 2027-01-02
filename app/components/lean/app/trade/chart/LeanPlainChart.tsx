@@ -106,7 +106,7 @@ export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: C
       <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-3 md:hidden">{head}<LiqEdgeChip edge={edge} price={liq} /></div>
       <div className="relative min-h-0 flex-1">
         <div ref={box} className="absolute inset-0" />
-        {state === "loading" ? <ChartPicture mint={mint} /> : state !== "bars" && (
+        {state === "loading" ? <ChartPicture mint={mint} slab={slab} /> : state !== "bars" && (
           <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-soft">
             {state === "empty" ? "No price history yet" : "Price history could not be loaded"}
             {state === "error" && <Button size="s" onClick={() => setRound((r) => r + 1)}>Retry</Button>}

@@ -63,7 +63,7 @@ export const LeanTvPanel: FC<Props> = (p) => {
           <LeanTvChart key={`${mode}:${round}:${p.atMark}`} slab={p.slab} provider={p.provider} lines={p.lines} marks={p.marks} mode={mode} handleRef={handle} onFailure={p.onFailure}
             onReady={() => { setReady(true); chartStands(); p.onStands?.(); }} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
         )}
-        {!ready && !full && <ChartPicture mint={p.mint} />}
+        {!ready && !full && <ChartPicture mint={p.mint} slab={p.slab} />}
         {failed && (
           <div role="alert" data-testid="chart-data-error" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-panel/85 text-soft">
             <span>Price history could not be loaded</span>

@@ -27,7 +27,7 @@ async function handleGet(req: NextRequest, { params }: { params: Promise<{ symbo
   if (!p) { p = indexCandles(symbol, secs, before); boundedSet(memo, key, { at: Date.now(), p }, MAX_ENTRIES); }
   try {
     const r = await p;
-    return NextResponse.json({ ...r, poolAddress: null }, { headers: { "Cache-Control": before ? "public, s-maxage=86400" : "public, s-maxage=20, stale-while-revalidate=60" } });
+    return NextResponse.json({ ...r, poolAddress: null, at: memo.get(key)?.at }, { headers: { "Cache-Control": before ? "public, s-maxage=86400" : "public, s-maxage=20, stale-while-revalidate=60" } });
   } catch {
     memo.delete(key);
     return NextResponse.json({ error: "price history unavailable" }, { status: 502, headers: NO_STORE });

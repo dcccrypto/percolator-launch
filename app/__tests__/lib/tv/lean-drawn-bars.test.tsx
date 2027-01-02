@@ -132,7 +132,8 @@ describe("drawn prices are for the eye only", () => {
   });
   const importers = (name: RegExp) => ["app", "components", "hooks", "lib"].flatMap((d) => sources(join(root, d))).filter((p) => name.test(readFileSync(p, "utf8"))).map((p) => relative(root, p)).sort();
   it("only the chart's own files read them", () => {
-    expect(importers(/from "(\.\/|@\/lib\/tv\/lean\/)drawn"/)).toEqual(["components/lean/app/trade/chart/ChartPicture.tsx", "lib/tv/lean/provider.ts"]);
+    expect(importers(/from "(\.\/|@\/lib\/tv\/lean\/)drawn"/)).toEqual(["lib/tv/lean/picture.ts", "lib/tv/lean/provider.ts"]);
+    expect(importers(/\bpictureOf\(/)).toEqual(["components/lean/app/trade/chart/ChartPicture.tsx", "lib/engine/early-bars.ts", "lib/tv/lean/picture.ts"]);
     expect(importers(/\bcreateLeanProvider\(/)).toEqual(["components/lean/app/trade/LeanChart.tsx", "lib/tv/lean/provider.ts"]);
   });
 });
