@@ -2,8 +2,8 @@
 
 /**
  * /stake before the app is there, and until its own reads are in: the title, the place of the wallet's stakes, and the insurance funds' table with empty slots. It is the server's HTML, and the
- * <head> script writes market, sum and share into the rows as soon as their file has arrived (lib/engine/snapshot.ts, ?funds=1), with the time they were read beside the title. To look at: nothing
- * here is pressed, and an old file writes nothing. It is in every page's first code, so it takes nothing of the engine with it.
+ * <head> script writes market, sum and share into the rows as soon as their file has arrived (lib/engine/snapshot.ts, ?funds=1), with the time they were read beside the title. To look at: the one
+ * thing to press is a market's name, which opens its market. An old file writes nothing. It is in every page's first code, so it takes nothing of the engine with it.
  */
 import type { FC } from "react";
 import { paintEarly } from "@/lib/engine/early-paint";
