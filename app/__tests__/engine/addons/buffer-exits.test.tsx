@@ -13,7 +13,7 @@ vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await or
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 /** what each send carried, by the program data of its instructions; `refuse`: so many sends are refused with `no` (909: somebody else has just paid the fees out); `asks`: the wallet is asked before the answer */
-vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (d: { wallet?: { signTransaction?: (x: unknown) => Promise<unknown> } }, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map((ix) => (ix.programId.equals(payer) ? "payout" : "step"))); if (h.asks) await d.wallet?.signTransaction?.({}); if (h.refuse) { h.refuse--; throw typeof h.no === "string" ? new Error(h.no) : h.no; } return { signature: "s" }; } }));
+vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (d: { wallet?: { signTransaction?: (x: unknown) => Promise<unknown> }; onStatus?: (m: string) => void }, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map((ix) => (ix.programId.equals(payer) ? "payout" : "step"))); if (h.asks) { d.onStatus?.(_l); await d.wallet?.signTransaction?.({}); } if (h.refuse) { h.refuse--; throw typeof h.no === "string" ? new Error(h.no) : h.no; } return { signature: "s" }; } }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { FEES_STAY, feesStayFirst, feesStayed, planBufferAdd, planBufferAsk, planBufferClose, planBufferTake, planLockedAsk, planLockedTake, sendBufferAdd, sendBufferOut, type Alone } from "@/lib/engine/addons/buffer";
 import { FEE_ACCOUNT_SILENT } from "@/lib/engine/addons/launcher/fee-account";
@@ -147,6 +147,25 @@ it("told, and the payout can be read at the second press: it goes in front and n
   show(); await press("buffer-take"); await waitFor(() => expect(saidNow()).toBe(TOLD));
   h.payout = front(); await press("buffer-take");
   await waitFor(() => expect(saidNow()).toBe("It is in your wallet.")); expect(h.sent).toEqual([["payout", "step", "step", "step"]]);
+});
+/** a payout in front that opens `opens` token accounts at the leaver's cost */
+const opening = (opens: number) => ({ ...front(), opens });
+it.each([["ask", () => planBufferAsk(ctx, at)], ["take", () => planBufferTake(ctx, at)], ["close", () => planBufferClose(ctx, at)]] as const)("%s: none of what waits would be the leaver's: no payout goes in front, and nothing is asked", async (name, plan) => {
+  const s = stake({ ...(name === "take" ? { unlock: 900n } : {}), ...(name === "close" ? { cash: 0n } : {}) });
+  h.stakes = [{ ...s, receipt: { shares: 50n * U }, request: s.request ? { ...s.request, shares: 50n * U } : null }];
+  h.payout = opening(2); h.waiting = { resolved: false, fees: 1n, toBuffer: 0n, atMost: name === "close" ? 0n : 1n };
+  const p = await plan();
+  expect(p.instructions.some((ix) => ix.programId.equals(payer))).toBe(false); expect([p.paying, p.feesStay, p.accounts]).toEqual([undefined, undefined, undefined]);
+});
+it("the payout opens accounts: their SOL is said when the wallet is asked", async () => {
+  running(); h.refuse = 0; h.payout = opening(2); h.asks = true;
+  const said: string[] = [], wallet_ = { publicKey: wallet, signTransaction: async (x: unknown) => x };
+  await sendBufferOut({ ctx, wallet: wallet_, onStatus: (m: string) => void said.push(m) } as never, "Waiting for your wallet…", take);
+  expect(said).toContainEqual(expect.stringMatching(/^Your wallet also pays about 0\.0030 SOL to open 2 token accounts for the fee payout, and does not get that back\. /));
+});
+it("close of a used-up stake that would cost more SOL than it returns: nothing is sent, and it says both sums", async () => {
+  h.stakes = [stake({ cash: 0n })]; h.payout = opening(1); h.waiting = { resolved: false, fees: 5n * U, toBuffer: 0n, atMost: 0n };
+  await expect(planBufferClose(ctx, at)).rejects.toThrow(/opens a token account at your cost: about 0\.0015 SOL, and closing returns about 0\.0014 SOL\. Nothing was sent\./);
 });
 it("what waits is under a cent: no sum is named", () => { expect(feesStayFirst(9_999n, 10_000n)).toMatch(/^Fees wait in this market/); expect(feesStayFirst(10_000n, 10_000n)).toMatch(/^\$0\.01 of fees wait/); });
 it("a payout too long to go with the step, and refused: the step goes alone", async () => {

@@ -128,6 +128,11 @@ const sol = (lamports: number): A => ({ owner: SystemProgram.programId, data: Bu
 
 describe("the creator's part of a payout", () => {
   beforeEach(() => resetRentCache());
+  it("says how many token accounts it opens: three at most, and none once they are there", async () => {
+    const w = world(); expect((await w.claim()).plan.opens).toBe(3); expect((await w.claim()).plan.opens).toBeUndefined();
+    w.set(w.ata(creator), w.token(key(40))); const a = await w.claim(); expect(a.plan.opens).toBe(1); // another account of the creator's, made anew
+    expect((await w.claim()).plan.opens).toBeUndefined();
+  });
   it("goes to the usual account, which is made when it is not there", async () => {
     const w = world(), a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into).toEqual(w.ata(creator)); expect(a.plan.once).toBeUndefined(); expect(a.plan.instructions).toHaveLength(4);
