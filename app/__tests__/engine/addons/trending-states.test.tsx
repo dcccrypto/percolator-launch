@@ -58,3 +58,11 @@ describe("the trending card has words for every state", () => {
     }
   });
 });
+describe("a price from an earlier look", () => {
+  it("stands with the time it is from, and a price of the last look stands alone", async () => {
+    const other = "So11111111111111111111111111111111111111112", then = new Date(2027, 0, 1, 14, 5).getTime();
+    vi.stubGlobal("fetch", vi.fn(async () => json({ results: [token, { ...token, mint: other, symbol: "OLD", priceAt: then }] }))); show();
+    expect((await screen.findByTestId(`trending-${other}`)).textContent).toMatch(/from .*0?2:05|from 14:05/);
+    expect(screen.getByTestId(`trending-${mint}`).textContent).not.toContain("from ");
+  });
+});

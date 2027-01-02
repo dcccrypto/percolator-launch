@@ -6,8 +6,9 @@ import { PORTFOLIO_SIZE, companions } from "@percolator/lean";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   defaultDials, validateEnable, planOpen, planProvide, planWireSize, tradingStateOf, tradeBlockReason, openTradingFlow, ENABLE_WAIT_TRIES, MAX_TX_BYTES, REFILL_HOLD_MS,
-  endedNow, ENDED_FILLED, MARKET_ENDED_SIGNED,
+  endedNow, depositUnclear, ENDED_FILLED, MARKET_ENDED_SIGNED,
 } from "@/lib/engine/addons/views/enable";
+import { addLiquidityFlow } from "@/lib/engine/addons/views/add-liquidity";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
 const { riskController: RC } = companions;
@@ -322,10 +323,10 @@ describe("openTradingFlow is chain-driven", () => {
   const said = async (reads: Read[], o: { refill?: boolean } = {}) => harness(reads).run({ ...o, market: k() }).then(() => "", (e: Error) => e.message); // a market of its own: no deposit hold of a case before it
   const end = 1_800_000_000n, first = (over: Partial<Read>): Read[] => [{ stage: "no-risk" }, { stage: "no-risk" }, { stage: "ready", closed: true, ...over }];
   it("who adds to a vault is not told the market ended while they were opening it", async () => {
-    expect(await said([{ stage: "no-liquidity" }, { stage: "ready", closed: true }], { refill: true })).toBe("This market ended while you were adding to it. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there and once nobody has a position.");
+    expect(await said([{ stage: "no-liquidity" }, { stage: "no-liquidity" } /* the look after the signature */, { stage: "ready", closed: true }], { refill: true })).toBe("This market ended while you were adding to it. Your USDC is in its vault. Press Manage on it under My markets: a locked vault pays 7 days after you give notice there and once nobody has a position.");
   });
   it("once the notice has run out there are no 7 days and no notice to give", async () => {
-    for (const [reads, o] of [[first({ notice: { end, ran: true } }), {}], [[{ stage: "no-liquidity" }, { stage: "ready", closed: true, notice: { end, ran: true } }], { refill: true }]] as const) {
+    for (const [reads, o] of [[first({ notice: { end, ran: true } }), {}], [[{ stage: "no-liquidity" }, { stage: "no-liquidity" }, { stage: "ready", closed: true, notice: { end, ran: true } }], { refill: true }]] as const) {
       const m = await said([...reads], o);
       expect(m).toContain("Your USDC is in its vault. Press Manage on it under My markets to see what you can take out.");
       expect(m).not.toMatch(/7 days|notice/);
@@ -397,4 +398,20 @@ describe("endedNow: whether the market has ended while the wallet asked (#4255)"
       expect(await late).toBe(false);
     } finally { vi.useRealTimers(); }
   });
+});
+
+describe("money into a vault: a market that ends while the wallet asks gets nothing sent, also on a vault that is filled again", () => {
+  const signedThen = async (closed: boolean, how: "open flow" | "add flow") => {
+    const market = k(), lpPortfolio = k(), reads = [{ closed: false }, { closed }, { closed: false }]; let n = 0;
+    const read = vi.fn(async () => ({ stage: n > 1 ? "ready" : "no-liquidity", cfg: { lpAuth: creator, lpPortfolio }, cfgAddress: null, market: M, lpEquity: 0n, lpAuth: null, walletBalance: 5000n * U, closed: reads[Math.min(n++, reads.length - 1)]!.closed }));
+    const sent: string[] = [], sender = vi.fn(async ({ plan, wallet }: { plan: { label: string }; wallet: { signTransaction: (t: unknown) => Promise<unknown> } }) => { await wallet.signTransaction({}); sent.push(plan.label); return "sig"; });
+    const d = { ctx: mkCtx(), wallet: { publicKey: creator, signTransaction: async (t: unknown) => t }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
+    const run = how === "add flow" ? addLiquidityFlow(d, { market, amount: 10n * U }, read as never) : openTradingFlow(d, { market, creator, lpAmount: 10n * U, refill: true }, { read: read as never });
+    return { said: await run.then(() => "", (e: Error) => e.message), sent, d, market };
+  };
+  it.each(["add flow", "open flow"] as const)("%s: ended after the signature, nothing is broadcast, and a next press is not held back", async (how) => {
+    const first = await signedThen(true, how);
+    expect(first.said).toBe(MARKET_ENDED_SIGNED); expect(first.sent).toEqual([]); expect(depositUnclear(first.market)).toBe(false);
+  });
+  it.each(["add flow", "open flow"] as const)("%s: a market that is still open is sent to as before", async (how) => { expect((await signedThen(false, how)).sent).toEqual(["add to your vault"]); });
 });
