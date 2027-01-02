@@ -41,15 +41,15 @@ it("/api/chart says when its candles were read: the time of the read, also when 
   vi.setSystemTime(t + 3_600_000); const none = await get(); expect(none.candles).toEqual([]); expect(none.at).toBeUndefined();
 });
 
-it("one caller has one allowance of outside reads for both routes, and first pictures are a small part of it; another caller is not held up, and what is in memory is free", async () => {
-  vi.resetModules(); const GET = (await import("@/app/api/lean/snapshot/route")).GET, CHART = (await import("@/app/api/chart/[mint]/route")).GET, mints = Array.from({ length: 60 }, () => Keypair.generate().publicKey.toBase58());
+it.each([["in one process", false], ["as two functions with a memory each", true]])("one caller has one allowance of outside reads over both routes, run %s; another caller is not held up, and what is in memory is free", async (_, apart) => {
+  vi.resetModules(); const GET = (await import("@/app/api/lean/snapshot/route")).GET; if (apart) vi.resetModules(); const CHART = (await import("@/app/api/chart/[mint]/route")).GET, mints = Array.from({ length: 60 }, () => Keypair.generate().publicKey.toBase58());
   s.build = async () => ({ ...file(), hist: Object.fromEntries(mints.map((m) => [m, [`/api/chart/${m}?timeframe=minute&aggregate=15&limit=1000`, 2]])) });
   const source = vi.fn(async (u: string) => (u.includes("top_pools") ? { data: { relationships: { top_pools: { data: [{ id: `solana_${/tokens\/(\w+)/.exec(u)?.[1] ?? "P"}` }] } } } } : { data: { attributes: { ohlcv_list: [[900, 1, 2, 1, 2, 3]] } } })), reads = () => source.mock.calls.filter((c) => c[0].includes("ohlcv")).length, looked = () => source.mock.calls.filter((c) => c[0].includes("top_pools")).length;
   const from = (who: string) => ({ headers: { "x-forwarded-for": who, "x-real-ip": who } }), chartOf = (m: string, who: string, page = "") => CHART(new NextRequest(`https://devnet.percolator.trade/api/chart/${m}?timeframe=minute&aggregate=15&limit=1000${page}`, from(who)), { params: Promise.resolve({ mint: m }) });
   vi.stubGlobal("fetch", vi.fn(async (u: string) => (u.startsWith("https://devnet.percolator.trade/api/chart/") ? chartOf(/chart\/(\w+)/.exec(u)![1]!, "10.0.0.1") : { ok: true, status: 200, json: async () => source(u) })));
   const bars = async (m: string, who: string) => !!((await (await GET(new NextRequest(`https://devnet.percolator.trade/api/lean/snapshot?bars=${m}`, from(who)))).json()) as { pic?: unknown }).pic;
-  for (const m of mints) await bars(m, "1.1.1.1"); expect(reads()).toBe(6); expect((await GET(new NextRequest(`https://devnet.percolator.trade/api/lean/snapshot?bars=${mints[9]}`, from("1.1.1.1")))).headers.get("cache-control")).toBe("no-store"); expect(await bars(mints[0]!, "1.1.1.1")).toBe(true); expect(await bars(mints[10]!, "2.2.2.2")).toBe(true); const other = 1;
-  for (let i = 0; i < 60; i++) await chartOf(mints[0]!, "1.1.1.1", `&before=${1_000_000 + i}`); expect(reads()).toBe(30 + other); // 6 + 24, not 6 + 30
-  for (const m of mints.slice(20)) await chartOf(m, "1.1.1.1"); expect(looked()).toBeLessThanOrEqual(20 + other);
+  for (const m of mints) await bars(m, "1.1.1.1"); expect(reads()).toBe(4); expect((await GET(new NextRequest(`https://devnet.percolator.trade/api/lean/snapshot?bars=${mints[9]}`, from("1.1.1.1")))).headers.get("cache-control")).toBe("no-store"); expect(await bars(mints[0]!, "1.1.1.1")).toBe(true); expect(await bars(mints[10]!, "2.2.2.2")).toBe(true); const other = 1;
+  for (let i = 0; i < 60; i++) await chartOf(mints[0]!, "1.1.1.1", `&before=${1_000_000 + i}`); expect(reads()).toBe(30 + other); // 4 + 26
+  for (const m of mints.slice(20)) await chartOf(m, "1.1.1.1"); expect(looked()).toBe(20 + other); // 4 + 16
   for (const m of mints.slice(20)) await bars(m, "1.1.1.1"); expect(reads()).toBe(30 + other);
 });
