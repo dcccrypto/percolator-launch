@@ -13,14 +13,16 @@ export const LASTS_MS = 10_000;
 export const RENEW_MS = 7_000;
 /** and no more often than this for one amount: somebody who has left it there asks the node nothing. 4 in all, good for about half a minute */
 export const RENEWALS = 3;
-/** a press waits so long for one that is still being made; then it goes the way without */
+/** a press waits so long for one that is still being made; then a second one is started beside it, and the first that is there counts */
 export const WAIT_MS = 1_500;
+/** and after this, counted from the press, it goes the way without */
+export const WAIT_MOST_MS = 5_000;
 
 export class Ahead<T> {
   private of: string | null = null;
   private make: (() => Promise<T | null>) | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private has: { of: string; at: number; is: Promise<T | null> } | null = null;
+  private has: { of: string; at: number; is: Promise<T | null>; make: () => Promise<T | null> } | null = null;
   private left = 0;
   constructor(private now: () => number = Date.now, private seen: () => boolean = () => typeof document === "undefined" || !document.hidden) {}
 
@@ -34,15 +36,18 @@ export class Ahead<T> {
   private young(of: string): boolean { return !!this.has && this.has.of === of && isFreshAge(this.has.at, RENEW_MS, this.now()); }
   private go(of: string): void {
     if (this.of !== of || !this.make) return;
-    if (this.seen()) { const is = this.make().catch(() => null); this.has = { of, at: this.now(), is }; }
+    if (this.seen()) { const make = this.make; this.has = { of, at: this.now(), make, is: make().catch(() => null) }; }
     if (this.left-- > 0) this.timer = setTimeout(() => this.go(of), RENEW_MS);
   }
   /** for one press, once. Null: there is none for this, it is too old, it failed, or it is not there in time */
   async take(of: string): Promise<T | null> {
     const h = this.has; this.has = null; this.want(null);
     if (!h || h.of !== of || !isFreshAge(h.at, LASTS_MS, this.now())) return null;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const r = await Promise.race([h.is, new Promise<null>((ok) => { t = setTimeout(() => ok(null), WAIT_MS); })]); clearTimeout(t); return r;
+    return new Promise((ok) => {
+      let out = 1; const end = (r: T | null) => { clearTimeout(second); clearTimeout(most); ok(r); }, hear = (r: T | null) => { out--; if (r !== null || !out) end(r); };
+      const second = setTimeout(() => { out++; void h.make().catch(() => null).then(hear); }, WAIT_MS), most = setTimeout(() => end(null), WAIT_MOST_MS);
+      void h.is.then(hear);
+    });
   }
   /** the page is gone, or another wallet or market is on it */
   stop(): void { this.want(null); this.has = null; this.make = null; }

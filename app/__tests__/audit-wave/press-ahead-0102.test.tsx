@@ -128,5 +128,17 @@ describe("looking for a deposit that was sent", () => {
   it("a node that says nothing: six questions, then the way it goes everywhere else", async () => {
     let silent = true; const c = chainOf(async () => (silent ? new Promise(() => {}) : at("confirmed"))), p = pollConfirmation(c.conn, "d", undefined, undefined, () => {}); await wait(2_300); expect(c.looks.length).toBe(6); silent = false; await p; expect(c.looks.length).toBeGreaterThan(6);
   }, 10_000);
+  it("a node that refuses the question is asked on", async () => { const c = chainOf(async (ms) => { if (ms < 400) throw new Error("429"); return at("confirmed"); }), t0 = Date.now(); await pollConfirmation(c.conn, "f", undefined, undefined, () => {}); expect(Date.now() - t0).toBeLessThan(900); });
   it("without somebody waiting it is asked as before", async () => { const c = chainOf(async (ms) => (ms < 200 ? null : at("confirmed"))); await pollConfirmation(c.conn, "e"); expect(c.looks.length).toBeLessThanOrEqual(3); });
+});
+
+describe("the test run ahead of the press", () => {
+  const run = async (over: { err?: unknown; down?: string } = {}) => {
+    const real = await vi.importActual<typeof import("@/lib/tx")>("@/lib/tx"), me = k(), list = [SystemProgram.transfer({ fromPubkey: me, toPubkey: k(), lamports: 1 })];
+    const say = (name: string, v: unknown) => vi.fn(async () => { if (over.down === name) throw new Error("fetch failed"); return v; });
+    const conn = { rpcEndpoint: `https://rpc-${me.toBase58()}.invalid`, getRecentPrioritizationFees: say("fee", []), getBalance: say("balance", 5e9), getLatestBlockhash: say("hash", { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1e7 }), simulateTransaction: say("run", { value: { err: over.err ?? null, logs: [], unitsConsumed: 1_000 } }) };
+    return { list, is: await real.testAhead(conn as never, me, list) };
+  };
+  it("green: it stands for that list", async () => { const { list, is } = await run(); expect(is?.of).toBe(list); expect(is?.balance).toBe(5e9); });
+  it("refused, or the node does not answer: none, so the press asks for itself", async () => { expect((await run({ err: { InstructionError: [0, { Custom: 9 }] } })).is).toBeNull(); for (const down of ["run", "balance"]) expect((await run({ down })).is, down).toBeNull(); });
 });

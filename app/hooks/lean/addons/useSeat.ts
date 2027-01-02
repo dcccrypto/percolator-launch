@@ -321,7 +321,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => () => { ahead.current?.stop(); }, [mine]);
   /** the pool has an end: from then on money would go in and the order after it be refused */
   const dated = !!it?.lock && it.lock.end !== null;
-  const makeReady = async (amount: bigint): Promise<Ready | null> => {
+  const makeReady = async (amount: bigint): Promise<Ready | null> => { const calm = hurry(false); try { return await makeNow(amount); } finally { calm(); } };
+  const makeNow = async (amount: bigint): Promise<Ready | null> => {
     if (!ctx || !cfg || !me || !at58) return null; if (!pools.current.has(cfg58!)) pools.current.set(cfg58!, (await readPool(ctx, cfg)).pool); const pool = pools.current.get(cfg58!)!;
     let key = await keysOf().get(at58) ?? spare.current.get(at58); if (!key) spare.current.set(at58, (key = await keysOf().make()));
     const [before, plan] = await Promise.all([readSeatView(ctx, pool, me, undefined, hearPool), planEnter({ ctx, pool, wallet: me, amount, fresh: !view, key: key.publicKey })]);
