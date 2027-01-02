@@ -147,8 +147,6 @@ interface BootGlobal { snap?: Promise<unknown>; ask?: () => void; manifest?: Pro
 const BOOT = "__LEAN_BOOT__";
 const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
 
-/** the file the <head> script has coming. Where that script left the request to the app (a visitor's /portfolio and /create: their first picture draws nothing from it), the first to take it up asks */
-const bootSnap = (): Promise<unknown> | undefined => { const b = boot(); b?.ask?.(); return b?.snap; };
 /** this device's time at which a file's reads were made */
 export const readsAt = (snap: Snapshot, now: number = Date.now()): number => Math.min(now, typeof snap.seenAt === "number" ? snap.seenAt : snap.at);
 /** the <head> script's file, however old; for the last list a page shows when nothing newer comes (look.ts) */
@@ -159,6 +157,17 @@ export function requestFile(url: string): Promise<Snapshot | null> {
   let p = asking.get(url);
   if (!p) { asking.set(url, (p = readFile(url))); void p.finally(() => asking.delete(url)); }
   return p;
+}
+/** the file the <head> script has coming. Where that script left the request to the app (a visitor's /portfolio and /create: their first picture draws nothing from it), the first to take it up asks */
+function bootSnap(): Promise<unknown> | undefined {
+  const b = boot();
+  if (b?.ask) {
+    b.ask();
+    // on its way like any other: whoever asks for this file meanwhile (useLook's retry, after 2 s without a list) is handed this one and not a second copy
+    const url = snapshotUrl(window.location.pathname), p = Promise.resolve(b.snap).then(parseSnapshot, () => null);
+    asking.set(url, p); void p.finally(() => asking.delete(url));
+  }
+  return b?.snap;
 }
 async function readFile(url: string): Promise<Snapshot | null> {
   try {
@@ -246,7 +255,7 @@ async function visitorSnapshot(): Promise<Snapshot | null> {
 }
 
 /** test seam */
-export function __resetSnapshotForTest(): void { visitor = false; roll = null; rollBusy = null; rollFailedAt = -Infinity; current = null; receivedAt = 0; disarmed = false; armedFor = null; hits = 0; pending = null; checkers.length = 0; }
+export function __resetSnapshotForTest(): void { asking.clear(); visitor = false; roll = null; rollBusy = null; rollFailedAt = -Infinity; current = null; receivedAt = 0; disarmed = false; armedFor = null; hits = 0; pending = null; checkers.length = 0; }
 export function __setSnapshotForTest(s: Snapshot | null, at: number): void { current = s; receivedAt = at; disarmed = false; }
 
 /**

@@ -155,10 +155,13 @@ describe("a visitor with no wallet", () => {
   });
   it("Create has its own file, asked for by the head script and by the page alike", () => {
     expect([snapshotUrl("/markets"), snapshotUrl("/create"), snapshotUrl("/earn/risk"), snapshotUrl("/earnings")]).toEqual(["/api/lean/snapshot", "/api/lean/snapshot?page=create", "/api/lean/snapshot", "/api/lean/snapshot"]);
+    // a browser that remembers a wallet: a visitor's /create leaves the request to the app (list-later.test.ts)
+    window.localStorage.setItem("walletName", '"Phantom"'); document.documentElement.removeAttribute("data-no-wallet");
     for (const at of ["/", "/create", "/earn/risk", "/earnings"]) {
       const f = vi.fn(() => Promise.resolve(new Response("null"))), w = {} as Record<string, unknown>;
       new Function("window", "location", "fetch", bootScript(undefined))(w, { pathname: at }, f);
       expect(f).toHaveBeenCalledWith(snapshotUrl(at));
     }
+    window.localStorage.removeItem("walletName");
   });
 });

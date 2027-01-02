@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** app-list-0102: where the first picture draws nothing from the market list (a visitor's /portfolio and /create), the <head> script leaves its request to the app's first ask */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { __resetSnapshotForTest, armSnapshot, bootFile, bootFileAnyAge, bootScript, snapshotUsable } from "@/lib/engine/snapshot";
+import { __resetSnapshotForTest, armSnapshot, bootFile, bootFileAnyAge, bootScript, requestFile, snapshotUsable } from "@/lib/engine/snapshot";
 
 const listAsks = (f: ReturnType<typeof vi.fn>) => f.mock.calls.map((c) => String(c[0])).filter((u) => /^\/api\/lean\/snapshot(\?page=\w+)?$/.test(u));
 /** the <head> script, run as the page runs it; `age` = how old the file's reads are when it is answered */
@@ -38,6 +38,24 @@ describe("a visitor on a page whose first picture needs no market list", () => {
     await settle();
     expect(snapshotUsable()).toBe(true);
   });
+  it("a second ask for the file while it is on its way (the list's 2 s retry) gets that one, not a second copy", async () => {
+    let answer!: (r: Response) => void;
+    const fetch = load("/portfolio", () => new Promise<Response>((r) => { answer = r; }));
+    armSnapshot(() => 0);
+    const again = requestFile("/api/lean/snapshot");
+    expect(listAsks(fetch)).toHaveLength(1);
+    answer(Response.json({ v: 1, at: Date.now(), entries: {} }));
+    expect(await again).not.toBeNull();
+  });
+  it("after a request that failed, the next ask goes to the server again", async () => {
+    let fails = true;
+    const fetch = load("/portfolio", async () => { if (fails) throw new Error("offline"); return Response.json({ v: 1, at: Date.now(), entries: {} }); });
+    armSnapshot(() => 0);
+    await settle();
+    fails = false;
+    expect(await requestFile("/api/lean/snapshot")).not.toBeNull();
+    expect(listAsks(fetch)).toHaveLength(2);
+  });
   it("whoever reads the file first asks for it", async () => {
     for (const read of [bootFile, bootFileAnyAge]) {
       delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__;
@@ -66,6 +84,12 @@ describe("asked for by the <head> script, as before", () => {
       expect(listAsks(load(path))).toHaveLength(1);
     });
   }
+  it("and there the list's retry still makes its own request beside a file that is slow to come", () => {
+    const fetch = load("/markets", () => new Promise<Response>(() => {}));
+    armSnapshot(() => 0);
+    void requestFile("/api/lean/snapshot");
+    expect(listAsks(fetch)).toHaveLength(2);
+  });
   it("a browser that remembers a wallet: a connected wallet's page waits for nothing", () => {
     window.localStorage.setItem("walletName", '"Phantom"');
     for (const path of ["/portfolio", "/create"]) {
